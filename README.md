@@ -83,7 +83,8 @@ Everything is shared C except the WebSocket transport (`src/ws.h`):
 ## Install
 
 Needs OBS 32.2 or newer (Tools → Faders is a Qt window built against the Qt 6.11 that OBS 32.2
-ships; on an older OBS the plugin logs why and doesn't load). Download the installer for your platform from the
+ships). An older OBS can't load it: its log says the faders module failed to load (Qt 6.8 lacks
+what the plugin uses), or, if it gets that far, the plugin logs that it needs OBS 32.2. Download the installer for your platform from the
 [latest release](https://github.com/j1philli/faders-obs/releases/latest) and run it, then restart
 OBS and open **Tools → Faders**:
 

@@ -1912,6 +1912,15 @@ static void open_settings(void *unused)
 		open_classic();
 }
 
+// At startup (first start, or a release to announce): straight to where the NEW sources and the
+// update notice are shown, which is still the settings window until the lanes reach the window.
+static void open_settings_at_start(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	os_atomic_inc_long(&dialog_opens);
+	open_classic();
+}
+
 // Once per release: open Tools → Faders at startup so the update notice is seen without a stream.
 static bool announce_update(obs_data_t *settings)
 {
@@ -1956,7 +1965,7 @@ static void on_finished_loading(void)
 	if (first || update || !obs_data_has_user_value(plugin_state, S_FIRST_START))
 		save_settings(settings);
 	if (first || update)
-		obs_queue_task(OBS_TASK_UI, open_settings, NULL, false);
+		obs_queue_task(OBS_TASK_UI, open_settings_at_start, NULL, false);
 	obs_data_release(settings);
 }
 

@@ -118,6 +118,7 @@ fi
 # Static libopus, built with clang-cl. Its CMake doesn't give clang-cl the per-file SSE4.1/AVX2
 # flags MSVC doesn't need, so those optional paths are off (Opus picks its paths at run time).
 if [ ! -f opus/lib/opus.lib ]; then
+  rm -rf opus-build # a MinGW (or other generator's) build of an older checkout
   curl -fSL -o opus.tar.gz "https://downloads.xiph.org/releases/opus/opus-${OPUS_VERSION}.tar.gz"
   echo "${OPUS_SHA256}  opus.tar.gz" | sha256
   tar xzf opus.tar.gz
@@ -127,6 +128,8 @@ if [ ! -f opus/lib/opus.lib ]; then
   cmake --build opus-build >/dev/null && cmake --install opus-build >/dev/null
 fi
 cd "$ROOT"
+# A build-win configured by an older checkout (MinGW, Makefiles) can't be reconfigured for clang-cl.
+grep -qs "CMAKE_TOOLCHAIN_FILE:.*clang-cl-xwin.cmake" build-win/CMakeCache.txt || rm -rf build-win
 cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/clang-cl-xwin.cmake -DCMAKE_BUILD_TYPE=Release \
   -DQT_HOST_PATH="$ROOT/.deps/win/qt6-host" -DQt6_DIR="$ROOT/.deps/win/qt6/lib/cmake/Qt6" >/dev/null
 cmake --build build-win --target faders
