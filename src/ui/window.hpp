@@ -78,6 +78,9 @@ public:
 	// Undo the last move (or set of moves): each source goes back where it was, NEW included.
 	bool undo();
 	const Snapshot &snapshot() const { return snap_; }
+	// The chips selected in the lanes (Ctrl/⌘ or Shift click, Space, Ctrl+A), in the order picked.
+	QStringList selectedChips() const { return selected_; }
+	void clearSelection();
 	SourcesPalette *sourcesPalette() const { return palette_; }
 
 signals:
@@ -86,6 +89,7 @@ signals:
 
 protected:
 	void changeEvent(QEvent *event) override;
+	void keyPressEvent(QKeyEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	void moveEvent(QMoveEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
@@ -100,6 +104,20 @@ private:
 
 	void keepOnScreen();
 	void applyTheme();
+	// The keyboard map (c-refined-4): 1–8 move, 0 / Del to Everything else, M menu, N next NEW,
+	// + / − all lanes, Ctrl+Z undo, Esc clears, Ctrl+F or / search. False: not ours (typing).
+	bool handleKey(QKeyEvent *event, bool fromPalette);
+	QStringList keyTargets(bool fromPalette) const;
+	void moveToNumber(const QStringList &uuids, int number);
+	void selectChip(const QString &uuid, Qt::KeyboardModifiers mods);
+	void setSelection(const QStringList &uuids);
+	void navigateFrom(const QString &uuid, int dx, int dy, bool extend);
+	void nextNew();
+	void startDrag(const QStringList &uuids);
+	void dropOnLane(int index, const QStringList &uuids, const QString &platform);
+	void autoScrollAt(const QPoint &viewportPos);
+	void stopAutoScroll();
+	Lane *laneOf(const QString &uuid) const;
 	void focusChip(const QString &uuid);
 	void fixTabOrder();
 	void buildStatus(QVBoxLayout *into);
@@ -151,6 +169,15 @@ private:
 	QLabel *footer_;
 	QPushButton *close_;
 	QHash<QString, QPointer<Chip>> chips_;
+	QStringList selected_;
+	QString anchor_;
+	QFrame *selectionBar_;
+	QLabel *selectionText_;
+	QFrame *confirmBar_;
+	QLabel *lastMove_;
+	QPushButton *lanesUndo_;
+	QTimer *autoScroll_;
+	int autoScrollY_ = -1;
 	QPointer<QMenu> menu_;
 };
 
