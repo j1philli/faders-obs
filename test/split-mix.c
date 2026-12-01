@@ -455,7 +455,7 @@ static bool find_settings(void *param, obs_source_t *s)
 	*(obs_source_t **)param = obs_source_get_ref(s);
 	return false;
 }
-// The settings as OBS's properties window compares them: their JSON (user values only).
+// The settings as saved: their JSON (user values only). A hub hello must not change them.
 static char *settings_json(obs_source_t *src)
 {
 	obs_data_t *s = obs_source_get_settings(src);

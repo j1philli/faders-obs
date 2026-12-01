@@ -666,10 +666,12 @@ static void watch_status(void *unused, float seconds)
 	UNUSED_PARAMETER(unused);
 	UNUSED_PARAMETER(seconds);
 	uint64_t now = os_gettime_ns();
-	bool redraw = os_atomic_exchange_bool(&redraw_wanted, false);
 	if (os_atomic_load_bool(&collection_switching) && now - collection_switch_ns > COLLECTION_SWITCH_MAX_NS)
 		os_atomic_set_bool(&collection_switching, false);
-	if (!os_atomic_load_bool(&collection_switching) && now - sources_redraw_ns >= SOURCES_REDRAW_NS && os_atomic_exchange_bool(&sources_changed, false)) {
+	// Nothing while a scene collection loads (sources and settings come and go): held until after.
+	const bool switching = os_atomic_load_bool(&collection_switching);
+	bool redraw = !switching && os_atomic_exchange_bool(&redraw_wanted, false);
+	if (!switching && now - sources_redraw_ns >= SOURCES_REDRAW_NS && os_atomic_exchange_bool(&sources_changed, false)) {
 		sources_redraw_ns = now;
 		redraw = true;
 	}
@@ -1921,8 +1923,8 @@ static int utc_offset_minutes(time_t now)
 }
 
 // Build the report. true: *report is it (bfree() it). false: *error says why there is none.
-// no_log leaves the plugin's log out (Tools → Faders' dialog has a switch); counts: the audio
-// inputs and log lines in it, for the dialog's labels (either may be NULL).
+// no_log leaves the plugin's log out (Debug info… has a switch); counts: the audio inputs and
+// log lines in it, for Debug info…'s labels (either may be NULL).
 static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines)
 {
 	*report = NULL;
