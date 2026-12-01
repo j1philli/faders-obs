@@ -28,6 +28,12 @@ npm ci --no-audit --no-fund
 ./scripts/build-macos.sh # universal plugin (arm64 + x86_64) and the arm64 headless host
 
 ctest --test-dir build -R panel-enumeration --output-on-failure
+# The minimum OBS version: the code's check, and README, PROTOCOL and both installers saying it.
+ctest --test-dir build -R '^(obs-version|docs-min-obs)$' --output-on-failure || { echo "##teamcity[buildProblem description='the minimum OBS version is checked or stated wrongly']"; exit 1; }
+# Tools → Faders' window: Qt Test on the offscreen platform, against the official Qt 6.11.1 (test/qt).
+cmake -S test/qt -B build-qt -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/.deps/qt6-test" >/dev/null
+cmake --build build-qt --config Release || { echo "##teamcity[buildProblem description='the window tests did not build']"; exit 1; }
+ctest --test-dir build-qt --output-on-failure || { echo "##teamcity[buildProblem description='Tools → Faders window: a Qt test failed']"; exit 1; }
 # Placement: nothing is placed for you; moves are checked; the window follows the sources
 # (test/placement-unit.c, test/placement.c: no hub, no audio).
 ctest --test-dir build -R '^placement-' --output-on-failure || { echo "##teamcity[buildProblem description='faders-placement: a source was placed wrongly']"; exit 1; }

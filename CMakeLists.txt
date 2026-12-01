@@ -91,6 +91,10 @@ else()
 endif()
 
 target_compile_definitions(faders PRIVATE FDR_VERSION_STR="${PROJECT_VERSION}")
+# Every clang and GCC build takes the mixer's vector sums (src/mixer.c), clang-cl included.
+if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+  target_compile_definitions(faders PRIVATE FDR_REQUIRE_VECTOR_SUMS)
+endif()
 target_include_directories(faders PRIVATE ${OBS_INCLUDES} "${OPUS_ROOT}/include")
 if(NOT MSVC)
   target_compile_options(faders PRIVATE -Wall -Wno-unused-parameter $<$<COMPILE_LANGUAGE:C>:-Wno-deprecated-declarations>)
@@ -231,6 +235,12 @@ else()
   endif()
 endif()
 add_dependencies(faders-identity faders)
+
+# The minimum OBS version (src/obs-version.h, no OBS), and every doc and installer saying it.
+add_executable(faders-obs-version-test test/obs-version-test.c)
+target_include_directories(faders-obs-version-test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+add_test(NAME obs-version COMMAND faders-obs-version-test)
+add_test(NAME docs-min-obs COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_SOURCE_DIR} -P "${CMAKE_SOURCE_DIR}/test/check-min-obs.cmake")
 
 # Placement model on its own (src/placement.c, no OBS): value codec, saved vs effective, checks.
 add_executable(faders-placement-unit test/placement-unit.c)

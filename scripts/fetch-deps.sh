@@ -51,4 +51,14 @@ build_opus() { # <arch> <prefix>
 }
 build_opus arm64 opus
 [ "${FADERS_INTEL:-1}" = 1 ] && build_opus x86_64 opus-x86_64
+
+# Qt for the window's tests (test/qt): the official Qt 6.11.1 base (OBS's Qt has no QtTest), same
+# version as OBS's. Qt's .7z archives unpack with macOS's own tar (libarchive).
+QT_TEST_ARCHIVE="6.11.1-0-202605090526qtbase-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z"
+QT_TEST_SHA256="a116552ad5b6660562308e8341ce25f3c81b857ca293fb67727a9f1fcfb1fded"
+if [ ! -f qt6-test/lib/cmake/Qt6Test/Qt6TestConfig.cmake ]; then
+  curl -fSL -o qt6-test.7z "https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.clang_64/$QT_TEST_ARCHIVE"
+  echo "$QT_TEST_SHA256  qt6-test.7z" | shasum -a 256 -c -
+  rm -rf qt6-test && mkdir qt6-test && tar xf qt6-test.7z -C qt6-test && rm qt6-test.7z
+fi
 echo "deps ready in $(pwd)"

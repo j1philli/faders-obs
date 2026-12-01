@@ -153,7 +153,18 @@ static inline void add_into(float *restrict dst, const float *restrict src)
 		dst[i] += src[i];
 }
 
+// The Windows build is clang-cl (MSVC ABI, for OBS's Qt) and the macOS build clang: both must
+// take the vector sums, or the oracle adds up in another order on Windows than on macOS. CMake
+// sets FDR_REQUIRE_VECTOR_SUMS for every clang and GCC build, so a fallback fails the build.
 #if defined(__GNUC__) && (FRAMES % 16 == 0)
+#define FDR_VECTOR_SUMS 1
+#else
+#define FDR_VECTOR_SUMS 0
+#endif
+#if defined(FDR_REQUIRE_VECTOR_SUMS) && !FDR_VECTOR_SUMS
+#error "src/mixer.c would sum with plain loops in this build: the oracle would add up in another order than on macOS"
+#endif
+#if FDR_VECTOR_SUMS
 typedef float v4f __attribute__((vector_size(16), aligned(4)));
 static inline v4f v4f_at(const float *p)
 {

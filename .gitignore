@@ -9,3 +9,5 @@ package/
 build-x86_64/
 faders-obs-*.pkg
 faders-obs-*.exe
+build-qt/
+build-win-msvc/
