@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Exercise saved OBS source and plugin settings through the real Tools → Faders properties.
+// Exercise saved OBS source and plugin settings through the real Tools → Faders window model.
 #include <obs.h>
 #include <util/bmem.h>
 #include <util/platform.h>
 #include <stdio.h>
 #include <string.h>
+#include "panel-model.h"
 
 static const char *input_name(void *unused)
 {
@@ -49,11 +50,7 @@ static obs_source_t *load_input(const char *name, const char *id, const char *de
 
 static bool check_save(obs_module_t *module, obs_source_t *cable)
 {
-	calldata_t cd = {0};
-	calldata_set_string(&cd, "key", "add:0");
-	calldata_set_string(&cd, "choice", "Cable Music");
-	bool picked = proc_handler_call(obs_get_proc_handler(), "faders_dialog_set", &cd) && calldata_bool(&cd, "ok");
-	calldata_free(&cd);
+	bool picked = panel_move_to(cable, "Voice"); // moved onto Voice in the window
 
 	obs_data_t *saved = obs_save_source(cable);
 	obs_data_t *priv = obs_data_get_obj(saved, "private_settings");
@@ -113,21 +110,20 @@ int test_panel_migration(const char *config_dir, const char *scenario)
 		bfree(dir);
 	}
 
-	calldata_t cd = {0};
-	const char *rows = NULL;
-	if (ready && proc_handler_call(obs_get_proc_handler(), "faders_dialog", &cd))
-		rows = calldata_string(&cd, "rows");
-	bool cable_on_voice = rows && strstr(rows, "\tCable Music\tCable Music|Remove from Voice");
-	bool any_track = rows && (strstr(rows, "OBS Track") || strstr(rows, "From OBS tracks"));
-	bool mic_new = rows && strstr(rows, "Microphone (new)") && !strstr(rows, "\tMicrophone\tMicrophone|");
-	bool cable_rest = rows && (strstr(rows, "Cable Music.") || strstr(rows, "Cable Music,")) && !strstr(rows, "Cable Music (new)");
-	bool cable_new = rows && strstr(rows, "Cable Music (new)");
-	bool pass = rows && !any_track && mic_new && (both ? cable_on_voice : legacy ? cable_new : cable_rest);
+	if (ready)
+		panel_install_ui(); // this thread is OBS's UI thread, where the window's model lives
+	const char *json = ready ? panel_read() : NULL;
+	const char *mic_state = panel_state_of(mic), *cable_state = panel_state_of(cable);
+	bool cable_on_voice = json && panel_lane_of(cable) == panel_fader("Voice") && !strcmp(cable_state, "ok");
+	bool any_track = json && (strstr(json, "OBS Track") || strstr(json, "From OBS tracks"));
+	bool mic_new = json && !strcmp(mic_state, "new") && panel_lane_of(mic) == -1;
+	bool cable_rest = json && !strcmp(cable_state, "rest") && panel_lane_of(cable) == -1;
+	bool cable_new = json && !strcmp(cable_state, "new") && panel_lane_of(cable) == -1;
+	bool pass = json && !any_track && mic_new && (both ? cable_on_voice : legacy ? cable_new : cable_rest);
 	printf("%s panel-migration-%s: mic NEW=%d, cable on Voice=%d / placed in Everything else=%d / NEW=%d, OBS track rows=%d\n", pass ? "PASS" : "FAIL", scenario, mic_new,
 	       cable_on_voice, cable_rest, cable_new, any_track);
-	if (!pass && rows)
-		fputs(rows, stdout);
-	calldata_free(&cd);
+	if (!pass && json)
+		puts(json);
 	if (pass && !legacy && !both)
 		pass = check_save(module, cable);
 	obs_source_release(cable);

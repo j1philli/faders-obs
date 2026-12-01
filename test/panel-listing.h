@@ -8,9 +8,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// Harness for the test/panel-listing-*.c tests: Tools → Faders' "What's on each fader" rows,
-// headless. Real libobs and the real plugin, no hub (the dialog is built from the settings alone,
-// so nothing connects). Sources are silent stand-ins registered under real source ids
+// Harness for the test/panel-listing-*.c tests: the sources Tools → Faders lists on each fader,
+// headless (the window's model, test/panel-model.h). Real libobs and the real plugin, no hub (the
+// model is built from the settings alone, so nothing connects). Sources are silent stand-ins registered under real source ids
 // (wasapi_input_capture: an Audio Input Capture, e.g. of a virtual cable; browser_source), so the
 // streamer's placements are all that put them anywhere (a source never placed is NEW). Each test prints one PASS/FAIL line per case and exits non-zero
 // if any fails.
@@ -24,6 +24,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "panel-model.h"
 
 static const char *panel_wasapi_name(void *u) { return "Audio Input Capture"; }
 static const char *panel_browser_name(void *u) { return "Browser"; }
@@ -96,107 +97,19 @@ static inline const char *placed(obs_source_t *s)
 	return out;
 }
 
-// The dialog as the window builds it (faders_dialog), which is also what a redraw does:
-// key<TAB>label<TAB>shown<TAB>choices per dropdown, key<TAB>text per info row.
-static char panel_rows[131072];
-static inline const char *dialog(void)
-{
-	calldata_t cd = {0};
-	call("faders_dialog", &cd);
-	snprintf(panel_rows, sizeof(panel_rows), "%s", calldata_string(&cd, "rows") ? calldata_string(&cd, "rows") : "");
-	calldata_free(&cd);
-	return panel_rows;
-}
-// Pick a choice in one dropdown by its visible text, like a click.
-static inline bool pick(const char *key, const char *choice)
-{
-	calldata_t cd = {0};
-	calldata_set_string(&cd, "key", key);
-	calldata_set_string(&cd, "choice", choice);
-	call("faders_dialog_set", &cd);
-	bool ok = calldata_bool(&cd, "ok");
-	calldata_free(&cd);
-	return ok;
-}
-
-// Field i (0-3) of a tab-separated row line [line, end) into out; whether it exists.
-static inline bool panel_field(const char *line, const char *end, int i, char *out, size_t size)
-{
-	const char *p = line;
-	for (int k = 0; k < i; k++) {
-		p = memchr(p, '\t', (size_t)(end - p));
-		if (!p)
-			return false;
-		p++;
-	}
-	const char *q = memchr(p, '\t', (size_t)(end - p));
-	if (!q)
-		q = end;
-	snprintf(out, size, "%.*s", (int)(q - p), p);
-	return true;
-}
-
-// The source/track names shown in one fader's block (its rows up to the next fader's first row),
-// "|"-joined, from the last dialog().
+// A fader's sources as the window lists them, "|"-joined (test/panel-model.h).
 static inline const char *block(const char *fader)
 {
-	static char bufs[4][8192];
-	static int next;
-	char *out = bufs[next++ % 4];
-	out[0] = 0;
-	bool in = false;
-	for (const char *line = panel_rows; *line;) {
-		const char *end = strchr(line, '\n');
-		if (!end)
-			break;
-		char key[64], label[128], shown[256], choices[8];
-		bool row = panel_field(line, end, 3, choices, sizeof(choices));
-		panel_field(line, end, 0, key, sizeof(key));
-		panel_field(line, end, 1, label, sizeof(label));
-		panel_field(line, end, 2, shown, sizeof(shown));
-		line = end + 1;
-		if (!row)
-			continue; // an info row
-		if (strcmp(label, " ") != 0)
-			in = strcmp(label, fader) == 0;
-		if (in && strncmp(key, "row:", 4) == 0)
-			snprintf(out + strlen(out), sizeof(bufs[0]) - strlen(out), "%s%s", *out ? "|" : "", shown);
-	}
-	return out;
+	return panel_lane(fader);
 }
 static inline bool in_block(const char *fader, const char *name)
 {
-	char want[256], have[8200];
-	snprintf(want, sizeof(want), "|%s|", name);
-	snprintf(have, sizeof(have), "|%s|", block(fader));
-	return strstr(have, want) != NULL;
+	return panel_in_lane(fader, name);
 }
-// The key of the dropdown currently showing `shown` (from the last dialog()), or "".
-static inline const char *key_showing(const char *shown)
-{
-	static char key[64];
-	key[0] = 0;
-	for (const char *line = panel_rows; *line;) {
-		const char *end = strchr(line, '\n');
-		if (!end)
-			break;
-		char s[256];
-		if (panel_field(line, end, 3, s, sizeof(s)) && panel_field(line, end, 2, s, sizeof(s)) && strcmp(s, shown) == 0) {
-			panel_field(line, end, 0, key, sizeof(key));
-			return key;
-		}
-		line = end + 1;
-	}
-	return key;
-}
-// The "Everything else: …" line.
+// Everything else's sources as the window lists them, "|"-joined.
 static inline const char *everything_else(void)
 {
-	static char out[8192];
-	const char *p = strstr(panel_rows, "rest_info\t");
-	const char *e = p ? strchr(p, '\n') : NULL;
-	snprintf(out, sizeof(out), "%.*s", p && e ? (int)(e - p) : 0, p ? p : "");
-	return out;
+	return panel_rest();
 }
 
 static inline bool panel_find_settings(void *param, obs_source_t *s)
@@ -208,7 +121,7 @@ static inline bool panel_find_settings(void *param, obs_source_t *s)
 }
 
 // Start libobs, load the plugin with these fader names (offline: only while live) and return its
-// private settings source (what OBS's properties window edits), or NULL on failure.
+// private settings source (what the window edits), or NULL on failure.
 static inline obs_source_t *panel_start(const char *faders)
 {
 	char config_dir[512];
@@ -218,6 +131,7 @@ static inline obs_source_t *panel_start(const char *faders)
 		fprintf(stderr, "obs_startup failed\n");
 		return NULL;
 	}
+	panel_install_ui(); // this thread is OBS's UI thread, where the window's model lives
 	struct obs_video_info ovi = {
 		.graphics_module = FADERS_GRAPHICS_MODULE, .fps_num = 30, .fps_den = 1,
 		.base_width = 320, .base_height = 180, .output_width = 320, .output_height = 180,
@@ -250,6 +164,7 @@ static inline obs_source_t *panel_start(const char *faders)
 
 static inline int panel_end(obs_source_t *settings_source)
 {
+	panel_pump_ui();
 	obs_source_release(settings_source);
 	obs_wait_for_destroy_queue();
 	obs_shutdown();
