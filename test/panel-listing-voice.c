@@ -26,19 +26,19 @@ int main(void)
 	place(other, "Game");
 	obs_source_t *music = cable("Music (VB-Cable)", "{0.0.1.00000000}.{6f1c0a3e-0000-4000-8000-000000000003}");
 	place(music, "Voice");
-	dialog();
-	result(in_block("Voice", "Mic") && in_block("Voice", "Music (VB-Cable)") && in_block("Game", "Discord cable") && !strstr(everything_else(), "Music (VB-Cable)"),
+	panel_read();
+	result(in_block("Voice", "Mic") && in_block("Voice", "Music (VB-Cable)") && in_block("Game", "Discord cable") && !panel_in_rest("Music (VB-Cable)"),
 	       "voice: Voice lists both of its sources", "Voice [%s] Game [%s]", block("Voice"), block("Game"));
 
-	// Two cables added to Voice through its Add dropdown, one after the other.
+	// Two cables moved onto Voice in the window, one after the other.
 	place(music, "");
 	obs_source_t *music2 = cable("Music 2 (VoiceMeeter)", "{0.0.1.00000000}.{6f1c0a3e-0000-4000-8000-000000000004}");
 	place(music2, "");
-	dialog();
-	bool a = pick("add:0", "Music (VB-Cable)");
-	dialog();
-	bool b = pick("add:0", "Music 2 (VoiceMeeter)");
-	dialog();
+	panel_read();
+	bool a = panel_move_to(music, "Voice");
+	panel_read();
+	bool b = panel_move_to(music2, "Voice");
+	panel_read();
 	result(a && b && in_block("Voice", "Mic") && in_block("Voice", "Music (VB-Cable)") && in_block("Voice", "Music 2 (VoiceMeeter)") && strcmp(placed(music), "Voice") == 0 &&
 		       strcmp(placed(music2), "Voice") == 0,
 	       "voice: a second assignment keeps the first listed", "picked %d %d; Voice [%s]; stored %s, %s", a, b, block("Voice"), placed(music), placed(music2));

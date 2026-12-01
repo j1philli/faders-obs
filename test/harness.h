@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include "panel-model.h"
 
 // ── Stand-ins for OBS's source kinds (only the id and the flags matter to the plugin) ─────
 static const char *stub_name(void *u) { return "Stand-in"; }
@@ -233,7 +234,7 @@ static const char *saved(obs_source_t *s)
 }
 
 
-// A test hook that counts something (faders_dialog_opens, faders_panel_changes…): out int n.
+// A test hook that counts something (faders_window_opens, faders_panel_changes…): out int n.
 static long count_proc(const char *proc)
 {
 	calldata_t cd = {0};

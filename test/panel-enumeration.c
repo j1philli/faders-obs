@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "../src/mixer.h"
+#include "panel-model.h"
 
 static const char *name(void *unused) { return "Cable"; }
 static void *create(obs_data_t *settings, obs_source_t *source) { return source; }
@@ -17,35 +18,28 @@ static void set_fader(obs_source_t *source, const char *fader)
 	obs_data_release(settings);
 }
 
-// Count selected rows on Voice, ignoring the choices in each dropdown.
-static int check(const char *scenario, int expected_game_inputs)
+// Tools → Faders lists both cables under Voice and every "Other input" under Game, wherever OBS
+// keeps them (a global audio channel, a hidden group in an inactive nested scene) and however many
+// there are.
+static bool count_other_inputs(obs_data_t *s, void *param)
 {
-	calldata_t cd = {0};
-	proc_handler_call(obs_get_proc_handler(), "faders_dialog", &cd);
-	const char *rows = calldata_string(&cd, "rows");
-	int mic = 0, cable = 0, game_inputs = 0;
-	bool voice = false;
-	for (const char *line = rows; line && *line;) {
-		const char *end = strchr(line, '\n');
-		if (!end)
-			break;
-		if (strncmp(line, "row:", 4) == 0) {
-			const char *label = strchr(line, '\t') + 1;
-			if (*label != ' ')
-				voice = strncmp(label, "Voice\t", 6) == 0;
-			const char *shown = strchr(label, '\t') + 1;
-			game_inputs += strncmp(shown, "Other input ", 12) == 0;
-			if (voice) {
-				mic += strncmp(shown, "Control mic\t", 12) == 0;
-				cable += strncmp(shown, "Music cable\t", 12) == 0;
-			}
-		}
-		line = end + 1;
-	}
-	calldata_free(&cd);
-	bool ok = mic == 1 && cable == 1 && game_inputs == expected_game_inputs;
-	printf("%s  %s: Voice rows mic=%d cable=%d (want 1 each), other inputs=%d/%d\n",
-	       ok ? "PASS" : "FAIL", scenario, mic, cable, game_inputs, expected_game_inputs);
+	int *n = param;
+	*n += strncmp(obs_data_get_string(s, "name"), "Other input ", 12) == 0 && obs_data_get_int(s, "lane") == panel_fader("Game");
+	return true;
+}
+static int check(const char *scenario, obs_source_t *mic, obs_source_t *cable, int expected_game_inputs)
+{
+	panel_read();
+	int mic_times = 0, cable_times = 0, game_inputs = 0;
+	obs_data_release(panel_source(mic, &mic_times));
+	obs_data_release(panel_source(cable, &cable_times));
+	int voice = panel_fader("Voice");
+	bool mic_ok = mic_times == 1 && panel_lane_of(mic) == voice;
+	bool cable_ok = cable_times == 1 && panel_lane_of(cable) == voice;
+	panel_each(count_other_inputs, &game_inputs);
+	bool ok = voice >= 0 && mic_ok && cable_ok && game_inputs == expected_game_inputs;
+	printf("%s  %s: on Voice mic=%d cable=%d (listed %d, %d times; want once each, on Voice), other inputs on Game=%d/%d\n",
+	       ok ? "PASS" : "FAIL", scenario, mic_ok, cable_ok, mic_times, cable_times, game_inputs, expected_game_inputs);
 	return !ok;
 }
 
@@ -66,7 +60,7 @@ int panel_enumeration(void)
 		obs_set_output_source(channel, music);
 		char scenario[32];
 		snprintf(scenario, sizeof(scenario), "global channel %d", channel);
-		failures += check(scenario, 0);
+		failures += check(scenario, mic, music, 0);
 		obs_set_output_source(channel, old);
 		obs_source_release(old);
 	}
@@ -83,7 +77,7 @@ int panel_enumeration(void)
 	obs_source_set_enabled(music, false);
 	obs_source_set_audio_active(music, false);
 	obs_source_set_audio_mixers(music, 0);
-	failures += check("hidden group input in inactive nested scene", 0);
+	failures += check("hidden group input in inactive nested scene", mic, music, 0);
 	obs_set_output_source(0, NULL);
 	obs_sceneitem_remove(item);
 	obs_source_remove(obs_scene_get_source(live));
@@ -95,7 +89,8 @@ int panel_enumeration(void)
 	obs_source_release(music);
 	obs_wait_for_destroy_queue();
 
-	// Place the cable after the former 128-item cutoff, within mixer capacity.
+	// The cable made after 249 others: past the properties window's old 128-row cutoff, within the
+	// mixer's capacity.
 	obs_source_t *padding[249];
 	for (size_t i = 0; i < 249; i++) {
 		char label[32];
@@ -105,7 +100,7 @@ int panel_enumeration(void)
 	}
 	music = obs_source_create("wasapi_input_capture", "Music cable", NULL, NULL);
 	set_fader(music, "Voice");
-	failures += check("assigned input beyond 128", 249);
+	failures += check("assigned input beyond 128", mic, music, 249);
 	obs_source_release(music);
 	for (size_t i = 0; i < 249; i++)
 		obs_source_release(padding[i]);

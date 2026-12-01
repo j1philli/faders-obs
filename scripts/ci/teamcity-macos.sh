@@ -27,10 +27,10 @@ npm ci --no-audit --no-fund
 ./scripts/fetch-deps.sh
 ./scripts/build-macos.sh # universal plugin (arm64 + x86_64) and the arm64 headless host
 
-ctest --test-dir build -R panel-enumeration --output-on-failure
 # The minimum OBS version: the code's check, and README, PROTOCOL and both installers saying it.
 ctest --test-dir build -R '^(obs-version|docs-min-obs)$' --output-on-failure || { echo "##teamcity[buildProblem description='the minimum OBS version is checked or stated wrongly']"; exit 1; }
-# What Tools → Faders' window reads and does, through the real plugin; fader name rules.
+# What Tools → Faders' window reads and does, through the real plugin (also: every input listed
+# wherever OBS keeps it, settings from older versions, the old properties window gone); fader name rules.
 ctest --test-dir build -R '^(names|panel-.*|meters-.*)$' --output-on-failure || { echo "##teamcity[buildProblem description='Tools → Faders: the window model or a fader-name rule is wrong']"; exit 1; }
 # Tools → Faders' window: Qt Test on the offscreen platform, against the official Qt 6.11.1 (test/qt).
 cmake -S test/qt -B build-qt -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/.deps/qt6-test" >/dev/null
@@ -56,7 +56,7 @@ grep -E "^(PASS|FAIL|SKIP)" mixcheck.log
 for t in build/faders-panel-listing-*; do "$t" 2>/dev/null | grep -E "^(PASS|FAIL)" || { echo "##teamcity[buildProblem description='$(basename "$t"): a fader's sources are listed wrongly']"; exit 1; }; done
 
 # Source identity: kinds, renames, duplicate/unicode/long names list once, where the mixer plays them (test/identity.c).
-build/faders-identity > identity.log 2>&1 || { grep -E "^(PASS|FAIL)" identity.log; echo "##teamcity[buildProblem description='faders-identity: the dialog and the mixer disagree about a source']"; exit 1; }
+build/faders-identity > identity.log 2>&1 || { grep -E "^(PASS|FAIL)" identity.log; echo "##teamcity[buildProblem description='faders-identity: the window and the mixer disagree about a source']"; exit 1; }
 grep -E "^(PASS|FAIL)" identity.log
 
 # The hub's update notice is kept in the settings (test/update-notice.mjs runs its own mock hub).

@@ -231,7 +231,7 @@ foreach(scenario IN ITEMS legacy track-only map-and-track)
     COMMAND faders-mixtest --panel-migration "${CMAKE_CURRENT_BINARY_DIR}/panel-migration-${scenario}" "${scenario}")
 endforeach()
 
-# Source identity: kinds, renames, duplicate/unicode/long names; dialog and mixer agree (test/identity.c).
+# Source identity: kinds, renames, duplicate/unicode/long names; the window and the mixer agree (test/identity.c).
 add_executable(faders-identity test/identity.c)
 target_include_directories(faders-identity PRIVATE ${OBS_INCLUDES})
 target_compile_definitions(faders-identity PRIVATE FADERS_PLUGIN_BIN="${PLUGIN_BIN}" FADERS_PLUGIN_DATA="${PLUGIN_DATA}" FADERS_GRAPHICS_MODULE="${GRAPHICS_MODULE}")
@@ -261,7 +261,7 @@ else()
   target_compile_options(faders-panel PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-panel faders)
-foreach(scenario model locked moves faders split settings changes)
+foreach(scenario model locked moves faders split settings changes nodialog)
   add_test(NAME panel-${scenario} COMMAND faders-panel ${scenario})
 endforeach()
 

@@ -14,40 +14,9 @@
 //   split     the split fader: gated, its two slots, platform picks, a plain move refused
 //   settings  key, on/off and "only while live" apply at once
 //   changes   the window is told when sources or placements change, coalesced
+//   nodialog  the old OBS properties window is gone: none of its procedures, no properties
 #include "harness.h"
 
-static obs_data_t *panel(void)
-{
-	calldata_t cd = {0};
-	obs_data_t *d = NULL;
-	if (call("faders_panel", &cd) && calldata_string(&cd, "json"))
-		d = obs_data_create_from_json(calldata_string(&cd, "json"));
-	calldata_free(&cd);
-	return d ? d : obs_data_create();
-}
-
-// The source called `name` in a snapshot (a new reference), or NULL.
-static obs_data_t *source_in(obs_data_t *p, const char *name)
-{
-	obs_data_array_t *arr = obs_data_get_array(p, "sources");
-	obs_data_t *found = NULL;
-	for (size_t i = 0; arr && i < obs_data_array_count(arr) && !found; i++) {
-		obs_data_t *s = obs_data_array_item(arr, i);
-		if (!strcmp(obs_data_get_string(s, "name"), name))
-			found = s;
-		else
-			obs_data_release(s);
-	}
-	obs_data_array_release(arr);
-	return found;
-}
-static size_t count_of(obs_data_t *p, const char *key)
-{
-	obs_data_array_t *arr = obs_data_get_array(p, key);
-	size_t n = arr ? obs_data_array_count(arr) : 0;
-	obs_data_array_release(arr);
-	return n;
-}
 // "<saved>|<state>|<lane>" of a source as the window sees it, e.g. "new|new|-1", "Voice|ok|0".
 static const char *row(const char *name)
 {
@@ -391,6 +360,34 @@ static void scenario_changes(void)
 		drop(many[i]);
 }
 
+// Tools → Faders is the window: the OBS properties window it replaced, and its test hooks, are gone.
+static void scenario_nodialog(void)
+{
+	configure("Voice,Game,Music", false);
+	// Spelt in two parts, so that a search of the tree for the old names finds nothing else.
+#define OLD "faders_" "dialog"
+	const char *const old[] = {OLD, OLD "_set", OLD "_redraws", OLD "_opens"};
+#undef OLD
+	char still[256] = "";
+	for (size_t i = 0; i < sizeof(old) / sizeof(*old); i++) {
+		calldata_t cd = {0};
+		calldata_set_string(&cd, "key", "nothing"); // what the old ones read, so calling one is harmless
+		calldata_set_string(&cd, "choice", "nothing");
+		if (proc_handler_call(obs_get_proc_handler(), old[i], &cd))
+			snprintf(still + strlen(still), sizeof(still) - strlen(still), "%s%s", *still ? ", " : "", old[i]);
+		calldata_free(&cd);
+	}
+	result(!*still, "nodialog 1 the properties window's procedures are gone", "%s", *still ? still : "none registered");
+	obs_properties_t *props = obs_source_properties(settings_source);
+	int n = 0;
+	for (obs_property_t *p = props ? obs_properties_first(props) : NULL; p; obs_property_next(&p))
+		n++;
+	obs_properties_destroy(props);
+	result(n == 0, "nodialog 2 the settings source has no properties", "%s, %d propert%s", props ? "properties" : "NULL", n, n == 1 ? "y" : "ies");
+	// What it offered is the window's: the window opens from Tools → Faders and is counted.
+	result(count_proc("faders_window_opens") == 0, "nodialog 3 the window's open counter is there", "faders_window_opens %ld (want 0)", count_proc("faders_window_opens"));
+}
+
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
@@ -411,8 +408,10 @@ int main(int argc, char **argv)
 		scenario_settings();
 	else if (!strcmp(which, "changes"))
 		scenario_changes();
+	else if (!strcmp(which, "nodialog"))
+		scenario_nodialog();
 	else {
-		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes\n", argv[0]);
+		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes|nodialog\n", argv[0]);
 		return 2;
 	}
 	return finish();

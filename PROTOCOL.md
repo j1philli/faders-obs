@@ -174,4 +174,6 @@ mismatch dropped after 1.3 s; a 2.5 s Fade to Color to a silent scene and back d
 
 Placement (`src/placement.c`): sources start in Everything else, marked NEW, until placed.
 There are no rules and no track mapping. A move is checked against the faders as they are
-then: one to a fader that is gone or past the plan is refused and changes nothing.
+then: one to a fader that is gone or past the plan is refused and changes nothing. In Tools → Faders a NEW source sits in the Everything else lane with a NEW tag, and on
+**Place your sources**; moving it to a fader, or **Keep here** (`x:rest`, stored as ""),
+clears the tag. The window's placement values are the ones `faders_place` takes.
