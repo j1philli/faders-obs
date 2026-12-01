@@ -2280,6 +2280,12 @@ int fdr_panel_levels(float *out, int max, bool *running)
 	return k;
 }
 
+static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines);
+bool fdr_panel_debug_report(bool names, bool with_log, char **report, const char **error, int *n_sources, int *n_log_lines)
+{
+	return debug_report(names, !with_log, report, error, n_sources, n_log_lines);
+}
+
 void fdr_panel_watch(const char *const *uuids, int n)
 {
 	fdr_meters_watch(uuids, n);
@@ -3023,7 +3029,9 @@ static int utc_offset_minutes(time_t now)
 }
 
 // Build the report. true: *report is it (bfree() it). false: *error says why there is none.
-static bool debug_report(bool names, char **report, const char **error)
+// no_log leaves the plugin's log out (Tools → Faders' dialog has a switch); counts: the audio
+// inputs and log lines in it, for the dialog's labels (either may be NULL).
+static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines)
 {
 	*report = NULL;
 	*error = NULL;
@@ -3121,11 +3129,16 @@ static bool debug_report(bool names, char **report, const char **error)
 		.audio_total = r.total,
 		.past_limit = r.total > FDR_MAX_AUDIO_SOURCES ? r.total - FDR_MAX_AUDIO_SOURCES : 0,
 		.log = log,
-		.n_log = n_log,
+		.n_log = no_log ? 0 : n_log,
+		.log_left_out = no_log,
 		.log_total = log_total,
 		.redact = {.plugin_key = key, .stream_key = stream_key, .user_names = {getenv("USER") ? getenv("USER") : getenv("USERNAME"), home_user(home, sizeof(home))}},
 	};
 	fdr_sysinfo_get(&in.sys);
+	if (n_sources)
+		*n_sources = r.total;
+	if (n_log_lines)
+		*n_log_lines = no_log ? 0 : n_log;
 	char *text = NULL;
 	bool ok = fdr_report_build(&in, &text) == 0;
 	if (ok) {
@@ -3152,8 +3165,11 @@ static void proc_debug_report(void *unused, calldata_t *cd)
 	UNUSED_PARAMETER(unused);
 	char *report = NULL;
 	const char *error = NULL;
-	bool ok = debug_report(calldata_bool(cd, "names"), &report, &error);
+	int n_sources = 0, n_log = 0;
+	bool ok = debug_report(calldata_bool(cd, "names"), calldata_bool(cd, "no_log"), &report, &error, &n_sources, &n_log);
 	calldata_set_bool(cd, "ok", ok);
+	calldata_set_int(cd, "sources", n_sources);
+	calldata_set_int(cd, "log_lines", n_log);
 	calldata_set_string(cd, "report", report ? report : "");
 	calldata_set_string(cd, "error", error ? error : "");
 	bfree(report);
@@ -3197,7 +3213,7 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_placement(in string source, out string saved, out string effective, out string state, out string platform)", proc_placement, NULL);
 	proc_handler_add(ph, "void faders_frontend_event(in int event)", proc_frontend_event, NULL);
 	proc_handler_add(ph, "void faders_dialog_opens(out int n)", proc_dialog_opens, NULL);
-	proc_handler_add(ph, "void faders_debug_report(in bool names, out bool ok, out string report, out string error)", proc_debug_report, NULL);
+	proc_handler_add(ph, "void faders_debug_report(in bool names, in bool no_log, out bool ok, out string report, out string error, out int sources, out int log_lines)", proc_debug_report, NULL);
 	proc_handler_add(ph, "void faders_status(out string status)", proc_status, NULL);
 	proc_handler_add(ph, "void faders_panel(out string json)", proc_panel, NULL);
 	proc_handler_add(ph, "void faders_panel_move(in string uuid, in string value, out bool ok, out string error)", proc_panel_move, NULL);

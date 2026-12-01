@@ -16,6 +16,7 @@
 #include <QGuiApplication>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QTemporaryDir>
 
 #include "fake-backend.hpp"
@@ -95,6 +96,8 @@ private slots:
 		QGuiApplication::clipboard()->clear();
 		button(&d, "copy")->click();
 		const QByteArray copied = QGuiApplication::clipboard()->text().toUtf8();
+		QLabel *done = d.findChild<QLabel *>(QStringLiteral("done"));
+		QVERIFY(done && done->text().contains(QStringLiteral("Copied"))); // said in words
 		QTemporaryDir dir;
 		const QString path = dir.filePath(QStringLiteral("faders-debug.md"));
 		QVERIFY(d.saveTo(path));
@@ -103,8 +106,7 @@ private slots:
 		const QByteArray saved = f.readAll();
 		QCOMPARE(saved, copied);
 		QCOMPARE(saved, b.debugReport(true, true).text.toUtf8()); // and exactly what was previewed
-		QLabel *done = d.findChild<QLabel *>(QStringLiteral("done"));
-		QVERIFY(done && done->text().contains(QStringLiteral("Copied")));
+		QVERIFY(done->text().contains(QStringLiteral("Saved")));
 	}
 
 	void copyIsTheDefaultAndKeysWork()

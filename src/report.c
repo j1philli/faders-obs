@@ -654,6 +654,9 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 	out_fmt(&o, "\nNot placed yet %d · muted %d · monitor only %d · not on Track %d %d\n", n_new, n_muted, n_monitor_only, track, n_off_track);
 
 	// ── Log ──
+	if (in->log_left_out) {
+		out_str(&o, "\nThe plugin log was left out.\n");
+	} else {
 	out_fmt(&o, "\n**Recent plugin log** (last %d of %llu, UTC)\n\n```text\n", in->n_log, (unsigned long long)in->log_total);
 	for (int i = 0; i < in->n_log; i++) {
 		struct tm t;
@@ -666,6 +669,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		out_str(&o, "\n");
 	}
 	out_str(&o, "```\n");
+	}
 
 	// ── JSON ──
 	out_str(&o, "\n<details><summary>Full details (JSON)</summary>\n\n```json\n{\n");

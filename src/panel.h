@@ -50,6 +50,9 @@ void fdr_panel_set_only_live(bool on);
 // Meters (src/meters.h): each fader's peak since the last read then Everything else's; returns how
 // many, 0 if nothing is running, -1 if the plugin is busy (no new reading: never waits).
 int fdr_panel_levels(float *out, int max, bool *running);
+// Debug info…: the report (bfree() *report), names and the plugin log switchable, and how many
+// audio inputs and log lines are in it. False: *error says why there's none (fail closed).
+bool fdr_panel_debug_report(bool names, bool with_log, char **report, const char **error, int *n_sources, int *n_log_lines);
 // Meter these sources (the chips on screen), and take their peaks since the last read.
 void fdr_panel_watch(const char *const *uuids, int n);
 int fdr_panel_source_levels(const char **uuids, float *peaks, int max);
