@@ -71,7 +71,8 @@ transitions). Your Twitch stream is not touched.
 
 ## One plugin, two platforms
 
-Everything is shared C except the WebSocket transport (`src/ws.h`):
+Everything is shared code except the WebSocket transport (`src/ws.h`): C for the plugin, and
+Qt/C++ for Tools → Faders' window (`src/ui/`, against the Qt inside OBS):
 
 | | macOS | Windows |
 |---|---|---|
