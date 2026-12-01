@@ -276,7 +276,7 @@ bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wir
 		s->was_active = false;
 	}
 	if (state.why != s->why || state.on != s->on)
-		fdr_log(LOG_INFO, "per-platform fader \"%s\": %s", s->fader, state.on ? "on" : fdr_split_why_name(state.why));
+		fdr_log(LOG_INFO, "per-platform fader \"" FDR_LOGNAME "\": %s", s->fader, state.on ? "on" : fdr_split_why_name(state.why));
 	s->on = state.on;
 	s->why = state.why;
 	bool relayout = s->on != (s->wire_index >= 0);

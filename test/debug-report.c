@@ -100,6 +100,17 @@ static obs_data_t *json_block(void)
 	return d;
 }
 
+static void configure_faders(const char *faders)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "server", "ws://127.0.0.1:9/ingest/debug");
+	calldata_set_string(&cd, "key", FAKE_KEY);
+	calldata_set_string(&cd, "faders", faders);
+	calldata_set_bool(&cd, "only_live", false);
+	call("faders_configure", &cd);
+	calldata_free(&cd);
+}
+
 static obs_source_t *make(const char *kind, const char *name)
 {
 	obs_source_t *s = obs_source_create(kind, name, NULL, NULL);
@@ -167,13 +178,36 @@ int main(void)
 	int lines_on = report_log_lines;
 	result(report_ok && report_sources == 2 && lines_on > 0 && has("**Recent plugin log**"), "the dialog's counts: sources and log lines", "%d sources, %d log lines", report_sources, lines_on);
 	build_with(true, true);
-	result(report_ok && !has("**Recent plugin log**") && !has("loaded (version ") && report_log_lines == 0 && has("**Voice**: Podcast Mic"), "log off: no log lines, the rest as before",
+	result(report_ok && !has("**Recent plugin log** (") && has("**Recent plugin log**: left out.") && !has("loaded (version ") && report_log_lines == lines_on && has("**Voice**: Podcast Mic"),
+	       "log off: no log lines, the rest as before; the switch still says how many",
 	       "ok %d, log section %d, %d log lines", report_ok, has("**Recent plugin log**"), report_log_lines);
 
-	// Fail closed.
+	result(report_ok && has("\"log\": {\"left_out\": true, \"lines\": []") && !has("\"total\""), "log off: the JSON says so, without the log's length", "%s", "");
+
+	// Names off hides the names only the log still has: a fader renamed away, a source since
+	// deleted.
+	configure_faders("Alice Room,Game,Music"); // Voice renamed…
+	configure_faders("Voice,Game,Music");      // …and back
+	obs_source_t *cam = make("wasapi_input_capture", "Deleted Cam");
+	calldata_t dc = {0};
+	calldata_set_string(&dc, "source", "Deleted Cam");
+	calldata_set_string(&dc, "fader", "Game");
+	call("faders_assign", &dc);
+	calldata_free(&dc);
+	obs_source_remove(cam);
+	obs_source_release(cam);
+	build(true);
+	bool logged = has("\"Alice Room\"") && has("\"Deleted Cam\" → Game");
+	build(false);
+	result(logged && report_ok && !has("Alice Room") && !has("Deleted Cam") && has("Earlier fader 1") && has("\"[name]\" → Fader 2") && !has("\x1d"),
+	       "names off: renamed faders and deleted sources in the log too", "logged with names on %d; names off: Alice Room %d, Deleted Cam %d", logged, has("Alice Room"), has("Deleted Cam"));
+
+	// Fail closed, with the log in or out.
 	obs_source_t *leaky = make("leaky_" FAKE_KEY, "Leaky");
 	build(true);
 	result(!report_ok && !*report && *report_error, "fails closed when the key would be in it", "ok %d, %zu bytes of report, error \"%s\"", report_ok, strlen(report), report_error);
+	build_with(false, true);
+	result(!report_ok && !*report && *report_error, "fails closed with names and the log off too", "ok %d, %zu bytes of report", report_ok, strlen(report));
 	obs_source_remove(leaky);
 	obs_source_release(leaky);
 	obs_source_remove(mic);

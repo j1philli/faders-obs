@@ -58,15 +58,17 @@ static const struct fdr_report_source sources[] = {
 	{"YT Music", "browser_source", "Music", "Music", "ok", false, "none", 0x4, false},
 };
 #define N_SOURCES ((int)(sizeof(sources) / sizeof(*sources)))
+// A name as the plugin logs it (logring.h, FDR_LOGNAME).
+#define N(name) "\x1d" name "\x1e"
 static const struct fdr_log_line log_lines[] = {
 	{1795988342, FDR_LOG_INFO, "loaded (version 0.4.0)", 1},
 	{1795988591, FDR_LOG_INFO, "uplink started → wss://hub.faders.tv/ingest", 2},
 	{1795988592, FDR_LOG_INFO, "connected to wss://hub.faders.tv/ingest", 3},
-	{1795988592, FDR_LOG_INFO, "your plan includes 4 faders: \"Alerts\" and later are folded into Everything else", 4},
-	{1795989087, FDR_LOG_INFO, "\"Spotify\" → Music", 5},
+	{1795988592, FDR_LOG_INFO, "your plan includes 4 faders: \"" N("Alerts") "\" and later are folded into Everything else", 4},
+	{1795989087, FDR_LOG_INFO, "\"" N("Spotify") "\" → " N("Music"), 5},
 	{1795989422, FDR_LOG_WARNING, "disconnected: connect to 203.0.113.7:443 failed", 6},
 	{1795989423, FDR_LOG_INFO, "retrying with key " PLUGIN_KEY, 7},
-	{1795989704, FDR_LOG_WARNING, "\"Alert Box (browser)\" is in your stream (Track 1) more than once", 8},
+	{1795989704, FDR_LOG_WARNING, "\"" N("Alert Box (browser)") "\" is in your stream (Track 1) more than once", 8},
 	{1795989705, FDR_LOG_INFO, "settings in /Users/jordan/Library/Application Support/obs-studio", 9},
 };
 
@@ -197,6 +199,41 @@ int main(int argc, char **argv)
 			snprintf(why + strlen(why), sizeof(why) - strlen(why), "\"%s\" ", names[i]);
 	bool off_ok = r_off == 0 && !*why && has(no_names, "Source 1") && has(no_names, "Fader 1") && has(no_names, "[channel]") && !has(no_names, PLUGIN_KEY) && !has(no_names, STREAM_KEY);
 	result(off_ok, "names off: no name is left anywhere", "%s%s", *why ? "still there: " : "", why);
+
+	// Names off hides names that are only in the log: a renamed or removed fader, a source since
+	// deleted, a scene (every name the plugin logs is marked), even one with a quote in it.
+	static const struct fdr_log_line history[] = {
+		{1795988400, FDR_LOG_INFO, "fader \"" N("Alice Studio") "\" renamed to \"" N("Voice") "\": its sources follow", 1},
+		{1795988401, FDR_LOG_INFO, "\"" N("Deleted Cam") "\" → " N("Gone Fader") " (Twitch)", 2},
+		{1795988402, FDR_LOG_INFO, "move of \"" N("Mic/Aux") "\" to \"" N("f:Never A Fader") "\" refused: no such fader", 3},
+		{1795988403, FDR_LOG_INFO, "transition start: \"" N("Scene Secret") "\" → \"" N("5\" Speaker") "\", 300 ms", 4},
+	};
+	const char *used[] = {"Alice Studio", "Voice", "Gone Fader"};
+	struct fdr_report_input hist = fixture(false);
+	hist.log = history;
+	hist.n_log = 4;
+	hist.former_faders = used;
+	hist.n_former_faders = 3;
+	char *hist_report = NULL;
+	fdr_report_build(&hist, &hist_report);
+	const char *hidden[] = {"Alice", "Deleted Cam", "Gone Fader", "Never A Fader", "Scene Secret", "Speaker", "Mic/Aux"};
+	char left[256] = "";
+	for (size_t i = 0; i < sizeof(hidden) / sizeof(*hidden); i++)
+		if (has(hist_report, hidden[i]))
+			snprintf(left + strlen(left), sizeof(left) - strlen(left), "\"%s\" ", hidden[i]);
+	bool hist_ok = hist_report && !*left && has(hist_report, "fader \"Earlier fader 1\" renamed to \"Fader 1\"") && has(hist_report, "\"[name]\" → Earlier fader 2 (Twitch)") && has(hist_report, "move of \"Source 1\" to \"[name]\" refused") && !has(hist_report, "\x1d") &&
+		       has(hist_report, "transition start: \"[name]\" → \"[name]\", 300 ms");
+	result(hist_ok, "names off: renamed faders, deleted sources and scenes in the log too", "%s%s", *left ? "still there: " : "", *left ? left : (hist_report ? hist_report : "no report"));
+	free(hist_report);
+	// The log left out: no line of it, and not how long it is either.
+	struct fdr_report_input nolog = fixture(true);
+	nolog.n_log = 0;
+	nolog.log_left_out = true;
+	char *nolog_report = NULL;
+	fdr_report_build(&nolog, &nolog_report);
+	result(nolog_report && has(nolog_report, "\"log\": {\"left_out\": true, \"lines\": []") && !has(nolog_report, "\"total\": 9") && !has(nolog_report, "Spotify\" → Music"),
+	       "log left out: no lines and no count", "%s", "");
+	free(nolog_report);
 
 	// The split: one line, and the same facts in the JSON, names on and off.
 	bool split_on = has(with_names, "- **Per-platform fader**: Music, on · Twitch: Spotify · YouTube: YT Music on Track 3 · Twitch source is also on the YouTube track") &&

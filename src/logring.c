@@ -81,8 +81,14 @@ void fdr_log(int level, const char *fmt, ...)
 	vsnprintf(msg, sizeof(msg), fmt, ap);
 	va_end(ap);
 	fdr_logring_push(level, msg);
-	if (log_sink)
+	if (log_sink) {
+		char *w = msg; // OBS's log: the line without the name marks
+		for (const char *r = msg; *r; r++)
+			if (*r != FDR_LOGNAME_OPEN && *r != FDR_LOGNAME_CLOSE)
+				*w++ = *r;
+		*w = 0;
 		log_sink(level, msg);
+	}
 }
 
 int fdr_logring_copy(struct fdr_log_line *out, int max, uint64_t *total)

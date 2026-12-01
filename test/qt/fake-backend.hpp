@@ -54,6 +54,7 @@ public:
 	QString reportError;
 	int reports = 0;
 	bool lastNames = true, lastLog = true;
+	QString removedLine = QStringLiteral("Nothing was uploaded. Removed before you saw this: your plugin key, 2 folder paths (your user name).");
 
 	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), bool placed = false,
 		 const QString &platform = QString())
@@ -124,9 +125,8 @@ public:
 		}
 		r.ok = true;
 		r.sources = int(sources.size());
-		r.logLines = withLog ? 14 : 0;
-		QStringList lines{QStringLiteral("## Faders debug info"), QString(),
-				  QStringLiteral("Nothing was uploaded. Removed before you saw this: your plugin key, 2 folder paths (your user name)."), QString()};
+		r.logLines = 14; // what the switch adds, on or off
+		QStringList lines{QStringLiteral("## Faders debug info"), QString(), removedLine, QString()};
 		for (const auto &s : sources)
 			lines << QStringLiteral("- %1: %2").arg(names ? s.name : QStringLiteral("Source %1").arg(&s - sources.data() + 1), s.placed ? s.fader : QStringLiteral("new"));
 		if (withLog)
