@@ -76,6 +76,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.kind = x.value(QLatin1String("kind")).toString();
 		src.kindName = x.value(QLatin1String("kind_name")).toString();
 		src.saved = x.value(QLatin1String("saved")).toString();
+		src.savedKind = x.value(QLatin1String("saved_kind")).toString();
 		src.state = x.value(QLatin1String("state")).toString();
 		src.platform = x.value(QLatin1String("platform")).toString();
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
@@ -114,9 +115,9 @@ const Source *Snapshot::find(const QString &uuid) const
 QString Snapshot::placementValue(const QString &uuid) const
 {
 	const Source *s = find(uuid);
-	if (!s || s->saved == QLatin1String("new"))
+	if (!s || s->savedKind == QLatin1String("new"))
 		return QStringLiteral("x:new");
-	if (s->saved == QLatin1String("rest"))
+	if (s->savedKind == QLatin1String("rest"))
 		return QStringLiteral("x:rest");
 	if (s->platform == QLatin1String("twitch"))
 		return QStringLiteral("tw:") + s->saved;

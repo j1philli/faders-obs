@@ -11,7 +11,6 @@
 #include "names.h"
 #include "placement.h"
 
-#include <ctype.h>
 #include <string.h>
 
 int fdr_name_units(const char *s)
@@ -26,7 +25,12 @@ int fdr_name_units(const char *s)
 	return units;
 }
 
-// a and b equal, ASCII case ignored, with outer spaces of each ignored.
+static int ascii_lower(unsigned char c)
+{
+	return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+// a and b equal, ASCII case ignored (whatever the C locale), with outer spaces of each ignored.
 static bool same(const char *a, size_t alen, const char *b)
 {
 	while (*b == ' ')
@@ -37,7 +41,7 @@ static bool same(const char *a, size_t alen, const char *b)
 	if (alen != blen)
 		return false;
 	for (size_t i = 0; i < alen; i++)
-		if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i]))
+		if (ascii_lower((unsigned char)a[i]) != ascii_lower((unsigned char)b[i]))
 			return false;
 	return true;
 }
@@ -53,13 +57,21 @@ enum fdr_name_problem fdr_name_check(const char *name, const char *const *others
 		len--;
 	if (len == 0)
 		return FDR_NAME_EMPTY;
+	// Whole UTF-8 characters only, no control characters (the plugin would drop them when saving,
+	// and the name would change under the streamer).
 	int units = 0;
-	for (size_t i = 0; i < len; i++) {
+	for (size_t i = 0; i < len;) {
 		unsigned char c = (unsigned char)name[i];
-		if ((c & 0xc0) != 0x80)
-			units += c >= 0xf0 ? 2 : 1;
+		size_t bytes = c < 0x80 ? 1 : (c & 0xe0) == 0xc0 ? 2 : (c & 0xf0) == 0xe0 ? 3 : (c & 0xf8) == 0xf0 ? 4 : 0;
+		if (!bytes || i + bytes > len || c < 0x20 || c == 0x7f)
+			return FDR_NAME_INVALID;
+		for (size_t k = 1; k < bytes; k++)
+			if (((unsigned char)name[i + k] & 0xc0) != 0x80)
+				return FDR_NAME_INVALID;
+		units += bytes == 4 ? 2 : 1;
+		i += bytes;
 	}
-	if (units > FDR_NAME_UNITS)
+	if (units > FDR_NAME_UNITS || len > FDR_NAME_BYTES)
 		return FDR_NAME_TOO_LONG;
 	if (same(name, len, FDR_REST_NAME))
 		return FDR_NAME_RESERVED;
@@ -75,9 +87,11 @@ const char *fdr_name_problem_text(enum fdr_name_problem p)
 	case FDR_NAME_EMPTY:
 		return "Give the fader a name.";
 	case FDR_NAME_TOO_LONG:
-		return "Names can be up to 24 characters (an emoji counts as 2).";
+		return "Names can be up to 24 characters (an emoji counts as 2; with emoji or accented letters, fewer fit).";
 	case FDR_NAME_TAKEN:
 		return "There's already a fader with that name.";
+	case FDR_NAME_INVALID:
+		return "Names can't have tabs, line breaks or other control characters.";
 	case FDR_NAME_RESERVED:
 		return "\"Everything else\" is always there: pick another name.";
 	default:

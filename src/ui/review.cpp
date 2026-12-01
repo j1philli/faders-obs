@@ -107,14 +107,30 @@ Review::Review(QWidget *parent) : QWidget(parent)
 
 void Review::setSources(const Snapshot &s)
 {
-	// Keep keyboard focus on the same row number after a row goes away.
+	// Rebuilt only when the NEW sources change (the status refreshes while live would otherwise
+	// move focus and swallow clicks).
+	QString signature;
+	for (const auto &src : s.sources)
+		if (src.isNew())
+			signature += src.uuid + QLatin1Char('\x1f') + src.name + QLatin1Char('\x1f') + src.kindName + QLatin1Char('\x1f') + src.scenes.join(QLatin1Char(',')) + QLatin1Char('\x1e');
+	if (signature == signature_ && rows_ > 0)
+		return;
+	signature_ = signature;
+
+	// Keep keyboard focus on the same button (or the same row's, if its row went away).
 	int focusRow = -1;
+	QString focusName;
 	QWidget *focused = QApplication::focusWidget();
-	if (focused && list_->isAncestorOf(focused))
+	if (focused && list_->isAncestorOf(focused)) {
 		focusRow = focused->property("row").toInt();
+		focusName = focused->objectName();
+	}
 
 	while (QLayoutItem *item = listLayout_->takeAt(0)) {
-		delete item->widget();
+		if (QWidget *w = item->widget()) {
+			w->hide();
+			w->deleteLater(); // a click on one of its buttons may still be on its way out
+		}
 		delete item;
 	}
 	QMap<QString, QVector<const Source *>> byKind;
@@ -174,8 +190,14 @@ void Review::setSources(const Snapshot &s)
 	keepAll_->setText(QStringLiteral("Keep all %1 here").arg(rows_));
 	keepAll_->setVisible(rows_ > 0);
 	empty_->setVisible(rows_ == 0);
-	if (focusRow >= 0 && !firstButtons.isEmpty())
-		firstButtons[std::min(focusRow, int(firstButtons.size()) - 1)]->setFocus(Qt::OtherFocusReason);
+	if (focusRow >= 0 && !firstButtons.isEmpty()) {
+		auto *same = list_->findChild<QPushButton *>(focusName);
+		QPushButton *target = same && !same->isHidden() ? same : firstButtons[std::min(focusRow, int(firstButtons.size()) - 1)];
+		if (!same && focusName.startsWith(QLatin1String("keep:"))) // same row number, same kind of button
+			if (auto *k = list_->findChild<QPushButton *>(QStringLiteral("keep:") + target->objectName().mid(7)))
+				target = k;
+		target->setFocus(Qt::OtherFocusReason);
+	}
 }
 
 void Review::setConfirmation(const QString &text, bool canUndo)

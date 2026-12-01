@@ -78,6 +78,7 @@ extern "C" void fdr_window_show(void)
 {
 	if (fdr::Window *w = ensure_window()) {
 		w->refresh();
+		w->showLanes(); // Tools → Faders opens on the faders; Place your sources is a click away
 		raise(w);
 	}
 }

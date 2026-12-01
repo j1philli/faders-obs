@@ -45,12 +45,16 @@ public:
 	int index() const { return index_; }
 
 	// What it is now. split: the split view when this is the split fader, else nullptr.
-	void setFader(const Fader &f, const SplitView *split);
+	void setFader(const Fader &f, const SplitView *split, bool last = false);
 	void setEverythingElse();
 	// Its sources, in order (already reparented here by the window), and how many are NEW.
 	void setChips(const QVector<Chip *> &chips, int newCount);
 	// The split fader's chosen sources (nullptr = empty slot).
-	void setSlots(Chip *twitch, Chip *youtube);
+	// The split fader's chosen sources (nullptr = empty slot), and anything else saved on it (only
+	// while it's locked: then nothing on it is split).
+	void setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others = {});
+	// Everything else's line after its count ("plus alerts and transitions").
+	void setNote(const QString &note);
 
 	int count() const { return count_; }
 	QString headerText() const;
@@ -64,6 +68,10 @@ public:
 	bool isSplit() const { return split_; }
 	QWidget *slotFor(const QString &platform) const;
 	QWidget *header() const;
+	// Show a chip that Show all / the filter hides (keyboard focus is going to it).
+	void reveal(Chip *chip);
+	// Its chips in reading order, for Tab.
+	QVector<Chip *> tabChips() const;
 	QMenu *laneMenu();
 	void startRename();
 	QLineEdit *renameField() const { return renameEdit_; }
@@ -76,6 +84,7 @@ signals:
 	void moveRequested(int index, int delta);
 	void splitRequested(int index, bool on);
 	void youtubeTrackPicked(int track);
+	void newTagClicked();
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
@@ -84,7 +93,7 @@ private:
 	friend class LaneHeader;
 	void applyVisibility();
 	void updateHeader();
-	void finishRename(bool commit);
+	void finishRename(bool commit, bool takeFocus = true);
 	void openMenu(const QPoint &globalPos);
 
 	int index_;
@@ -96,7 +105,8 @@ private:
 
 	LaneHeader *header_;
 	QToolButton *chevron_;
-	QLabel *number_, *name_, *newTag_, *summary_, *lockTag_, *renameProblem_;
+	QLabel *number_, *name_, *newTag_, *summary_, *lockTag_, *lockGlyph_, *renameProblem_, *renameHint_;
+	QString note_;
 	QLineEdit *renameEdit_;
 	QToolButton *menuButton_;
 	QWidget *body_;
@@ -113,7 +123,7 @@ private:
 	QLabel *splitInfo_, *splitWarnings_;
 	QLabel *empty_;
 	QMenu *menu_ = nullptr;
-	bool settingTrack_ = false;
+	bool settingTrack_ = false, last_ = false;
 };
 
 } // namespace fdr

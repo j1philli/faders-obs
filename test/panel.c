@@ -236,6 +236,25 @@ static void scenario_faders(void)
 	result(ok && !strcmp(row("Mic"), "Mic & chat|deleted|-1"), "faders 6 remove a fader: its sources play in Everything else, choice kept", "%s", row("Mic"));
 	ok = set_faders("Game\nMusic\nEffects\nMic & chat");
 	result(ok && !strcmp(row("Mic"), "Mic & chat|ok|3"), "faders 7 add it back: its sources return", "%s", row("Mic"));
+	// Reorder: a swap moves no source onto another fader.
+	obs_source_t *game = make("game_capture", "Game Capture");
+	place(game, "Game");
+	ok = set_faders("Music\nGame\nEffects\nMic & chat");
+	result(ok && !strcmp(row("Game Capture"), "Game|ok|1") && !strcmp(row("Mic"), "Mic & chat|ok|3"), "faders 8 a reorder keeps every source on its fader", "%s / %s", row("Game Capture"), row("Mic"));
+	// What's stored is what was typed, or the name is refused: never cut, never merged.
+	const char *before = "Music,Game,Effects,Mic & chat";
+	ok = set_faders("\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84X\nGame\nEffects\nMic & chat");
+	result(!ok && strstr(error, "24") && !strcmp(fader_names(), before), "faders 9 a name that would be cut to fit is refused", "\"%s\", %s", error, fader_names());
+	ok = set_faders("\tgame\nGame\nEffects\nMic & chat");
+	result(!ok && !strcmp(fader_names(), before), "faders 10 control characters are refused (not dropped into a duplicate)", "\"%s\", %s", error, fader_names());
+	ok = set_faders("\xC3\x84rger\nGame\nEffects\nMic & chat");
+	result(ok && !strcmp(fader_names(), "\xC3\x84rger,Game,Effects,Mic & chat"), "faders 11 accented names are stored whole", "%s", fader_names());
+	// A long list over the proc isn't cut (the window passes any length).
+	char longlist[2048];
+	snprintf(longlist, sizeof(longlist), "Voice%1500s\nGame", "");
+	ok = set_faders(longlist);
+	result(ok && !strcmp(fader_names(), "Voice,Game"), "faders 12 a long list arrives whole", "%s", fader_names());
+	drop(game);
 	drop(mic);
 }
 
@@ -282,6 +301,30 @@ static void scenario_split(void)
 	obs_data_release(game);
 	obs_data_array_release(faders);
 	obs_data_release(p);
+	// A refused tick changes nothing (and isn't saved).
+	ok = set_split("Game", true);
+	p = panel();
+	split = obs_data_get_obj(p, "split");
+	result(!ok && !strcmp(obs_data_get_string(split, "fader"), "Music"), "split 6b a refused tick changes nothing", "ok %d, \"%s\", split \"%s\"", ok, error, obs_data_get_string(split, "fader"));
+	obs_data_release(split);
+	obs_data_release(p);
+	// Two YouTube sources saved on it (a duplicate): a new pick replaces both, so it's the one used.
+	obs_source_t *dup = make("ffmpeg_source", "Music (YouTube) 2");
+	place(dup, "Music");
+	obs_data_t *priv = obs_source_get_private_settings(dup);
+	obs_data_set_string(priv, "faders_platform", "youtube");
+	obs_data_release(priv);
+	obs_source_t *fresh = make("ffmpeg_source", "Music (new)");
+	ok = move(fresh, "yt:Music");
+	p = panel();
+	split = obs_data_get_obj(p, "split");
+	result(ok && !strcmp(obs_data_get_string(split, "youtube"), uuid(fresh)) && !strcmp(row("Music (YouTube)"), "rest|rest|-1") && !strcmp(row("Music (YouTube) 2"), "rest|rest|-1"),
+	       "split 6c a pick replaces every YouTube source saved there", "youtube %s; %s; %s", obs_data_get_string(split, "youtube"), row("Music (YouTube)"), row("Music (YouTube) 2"));
+	obs_data_release(split);
+	obs_data_release(p);
+	ok = move(yt, "yt:Music");
+	drop(dup);
+	drop(fresh);
 	ok = set_split("Music", false);
 	result(ok && !strcmp(row("Music (Twitch)"), "Music|ok|2") && !strcmp(row("Music (YouTube)"), "rest|rest|-1"), "split 7 unticked: Twitch stays, YouTube to Everything else", "%s / %s", row("Music (Twitch)"),
 	       row("Music (YouTube)"));

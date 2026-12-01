@@ -11,6 +11,28 @@
 
 namespace fdr::test {
 
+// The plugin matches fader names ignoring ASCII case only (astrcmpi, src/names.c).
+static bool asciiSame(const QString &a, const QString &b)
+{
+	const QByteArray x = a.toUtf8(), y = b.toUtf8();
+	if (x.size() != y.size())
+		return false;
+	for (int i = 0; i < x.size(); i++) {
+		const char cx = x[i] >= 'A' && x[i] <= 'Z' ? char(x[i] + 32) : x[i];
+		const char cy = y[i] >= 'A' && y[i] <= 'Z' ? char(y[i] + 32) : y[i];
+		if (cx != cy)
+			return false;
+	}
+	return true;
+}
+static bool asciiContains(const QStringList &list, const QString &name)
+{
+	for (const auto &n : list)
+		if (asciiSame(n, name))
+			return true;
+	return false;
+}
+
 namespace {
 struct List {
 	std::vector<QByteArray> bytes;
@@ -49,7 +71,7 @@ Snapshot FakeBackend::snapshot()
 	// The split fader's chosen sources: the first of each platform saved on it.
 	QString tw, yt;
 	for (const auto &src : sources)
-		if (src.placed && !splitFader.isEmpty() && src.fader.compare(splitFader, Qt::CaseInsensitive) == 0) {
+		if (src.placed && !splitFader.isEmpty() && asciiSame(src.fader, splitFader)) {
 			if (src.platform == QLatin1String("twitch") && tw.isEmpty())
 				tw = src.uuid;
 			if (src.platform == QLatin1String("youtube") && yt.isEmpty())
@@ -86,6 +108,7 @@ Snapshot FakeBackend::snapshot()
 		o.scenes = src.scenes;
 		const fdr_saved saved = !src.placed ? FDR_SAVED_NEW : src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
 		o.saved = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
+		o.savedKind = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");
 		const QByteArray fname = src.fader.toUtf8();
 		fdr_state state;
 		int lane = fdr_place_effective(&l.list, saved, fname.constData(), false, &state);
@@ -129,7 +152,7 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 			return refuse(QStringLiteral("only a fader with \"Two sources: one per platform\" takes a source per platform."));
 		const QString plat = QString::fromUtf8(fdr_platform_name(p));
 		for (auto &o : sources)
-			if (&o != src && o.placed && o.fader.compare(QString::fromUtf8(fader), Qt::CaseInsensitive) == 0 && o.platform == plat) {
+			if (&o != src && o.placed && asciiSame(o.fader, QString::fromUtf8(fader)) && o.platform == plat) {
 				o.fader.clear();
 				o.platform.clear();
 			}
@@ -182,11 +205,11 @@ bool FakeBackend::setFaders(const QStringList &names, QString *error)
 	// A rename in place (same count, one name changed) keeps what was on it.
 	if (names.size() == faders.size())
 		for (int i = 0; i < names.size(); i++)
-			if (names[i] != faders[i] && !faders.contains(names[i], Qt::CaseInsensitive) && !names.contains(faders[i], Qt::CaseInsensitive)) {
+			if (names[i] != faders[i] && !asciiContains(faders, names[i]) && !asciiContains(names, faders[i])) {
 				for (auto &s : sources)
-					if (s.placed && s.fader.compare(faders[i], Qt::CaseInsensitive) == 0)
+					if (s.placed && asciiSame(s.fader, faders[i]))
 						s.fader = names[i];
-				if (splitFader.compare(faders[i], Qt::CaseInsensitive) == 0)
+				if (asciiSame(splitFader, faders[i]))
 					splitFader = names[i];
 			}
 	faders = names;
@@ -197,9 +220,9 @@ bool FakeBackend::setFaders(const QStringList &names, QString *error)
 bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 {
 	if (!on) {
-		if (splitFader.compare(fader, Qt::CaseInsensitive) == 0) {
+		if (asciiSame(splitFader, fader)) {
 			for (auto &s : sources)
-				if (s.placed && s.fader.compare(fader, Qt::CaseInsensitive) == 0 && s.platform == QLatin1String("youtube"))
+				if (s.placed && asciiSame(s.fader, fader) && s.platform == QLatin1String("youtube"))
 					s.fader.clear();
 			for (auto &s : sources)
 				s.platform.clear();
@@ -214,7 +237,7 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 	int on_fader = 0;
 	FakeSource *only = nullptr;
 	for (auto &s : sources)
-		if (s.placed && s.fader.compare(fader, Qt::CaseInsensitive) == 0) {
+		if (s.placed && asciiSame(s.fader, fader)) {
 			on_fader++;
 			only = &s;
 		}

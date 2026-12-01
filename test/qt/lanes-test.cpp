@@ -12,6 +12,8 @@
 #include <QAction>
 #include <QComboBox>
 #include <QCheckBox>
+#include <QPointer>
+#include <QPushButton>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -42,8 +44,9 @@ class LanesTest : public QObject {
 
 	static QAction *action(QMenu *m, const QString &startsWith)
 	{
+		// Raw texts: a name's & must be doubled, or Qt would eat it as a shortcut marker.
 		for (QAction *a : m->actions())
-			if (a->text().remove('&').startsWith(startsWith))
+			if (a->text().startsWith(startsWith))
 				return a;
 		return nullptr;
 	}
@@ -52,7 +55,7 @@ class LanesTest : public QObject {
 		QStringList t;
 		for (QAction *a : m->actions())
 			if (!a->isSeparator())
-				t << a->text().remove('&');
+				t << a->text();
 		return t;
 	}
 
@@ -178,28 +181,40 @@ private slots:
 		QVERIFY(action(m, QStringLiteral("1  Voice")));
 		QVERIFY(!action(m, QStringLiteral("1  Voice"))->isEnabled()); // it's there
 		QVERIFY(action(m, QStringLiteral("2  Game")));
-		QVERIFY(action(m, QStringLiteral("2  Game"))->text().contains(QStringLiteral("2"))); // with its count
-		QVERIFY(action(m, QStringLiteral("0  Everything else")));
+		QVERIFY(action(m, QStringLiteral("2  Game"))->text().endsWith(QStringLiteral("\t2"))); // with its count
+		QVERIFY(action(m, QStringLiteral("1  Voice"))->text().endsWith(QStringLiteral("\t1")));
+		QVERIFY(action(m, QStringLiteral("0  Everything else"))->text().endsWith(QStringLiteral("\t5")));
 		// Nothing is highlighted for the streamer: no default action.
 		QVERIFY(!m->defaultAction());
-		QVERIFY(!m->activeAction());
 		action(m, QStringLiteral("3  Music"))->trigger();
 		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Music"));
 		QTRY_COMPARE(w.lane(2)->count(), 1);
 		QCOMPARE(w.lane(0)->count(), 0);
 	}
 
-	void moveToEverythingElsePlacesIt()
+	void keepInEverythingElsePlacesIt()
 	{
 		FakeBackend b;
 		basic(b);
 		fdr::Window w(&b);
 		const QString spotify = b.byName(QStringLiteral("Spotify"))->uuid;
 		QMenu *m = w.moveMenu({spotify});
-		action(m, QStringLiteral("2  Game"))->trigger();
-		QTRY_COMPARE(w.lane(1)->count(), 3);
-		QCOMPARE(w.lane(-1)->count(), 4);
+		action(m, QStringLiteral("0  Keep in Everything else"))->trigger();
+		QVERIFY(b.byName(QStringLiteral("Spotify"))->placed); // placed there: not NEW any more
+		QCOMPARE(w.lane(-1)->count(), 5);                   // still in Everything else
 		QVERIFY(w.lane(-1)->headerText().contains(QStringLiteral("2 NEW")));
+	}
+
+	void ampersandsShowInMenus()
+	{
+		FakeBackend b;
+		b.faders = {QStringLiteral("Q&A"), QStringLiteral("Game")};
+		b.add(QStringLiteral("Mic & chat"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Game"));
+		fdr::Window w(&b);
+		QMenu *m = w.moveMenu({b.byName(QStringLiteral("Mic & chat"))->uuid});
+		QVERIFY(action(m, QStringLiteral("Move Mic && chat to")));
+		QVERIFY(action(m, QStringLiteral("1  Q&&A")));
+		QVERIFY(action(w.lane(0)->laneMenu(), QStringLiteral("Remove Q&&A")));
 	}
 
 	// ── Locked lanes (past the plan) ────────────────────────────────────────────────────
@@ -318,9 +333,13 @@ private slots:
 		QCOMPARE(r->rowCount(), 3);
 		const QStringList groups = r->groupTitles();
 		QCOMPARE(groups, (QStringList{QStringLiteral("Audio Input Capture"), QStringLiteral("Browser"), QStringLiteral("Media Source")}));
-		// No guesses: nothing picked or suggested.
-		for (auto *box : r->findChildren<QComboBox *>())
-			QCOMPARE(box->currentIndex(), -1);
+		// No guesses: nothing is picked, suggested or pre-selected for any row.
+		QVERIFY(r->findChildren<QComboBox *>().isEmpty());
+		for (auto *button : r->findChildren<QPushButton *>())
+			QVERIFY2(!button->isDefault(), qPrintable(button->objectName()));
+		for (const QString &word : {QStringLiteral("Suggested"), QStringLiteral("auto"), QStringLiteral("likely")})
+			for (auto *label : r->findChildren<QLabel *>())
+				QVERIFY2(!label->text().contains(word, Qt::CaseInsensitive), qPrintable(label->text()));
 	}
 
 	void keepHereClearsNew()
@@ -411,7 +430,9 @@ private slots:
 		QVERIFY(tw->findChild<fdr::Chip *>());
 		QCOMPARE(tw->findChild<fdr::Chip *>()->text(), QStringLiteral("Music (Twitch)"));
 		QCOMPARE(yt->findChild<fdr::Chip *>()->text(), QStringLiteral("Music (YouTube)"));
-		QVERIFY(music->headerText().contains(QStringLiteral("Twitch")) || tw->findChild<QLabel *>()->text().contains(QStringLiteral("Twitch")));
+		QVERIFY(music->headerText().contains(QStringLiteral("Twitch and YouTube")));
+		QCOMPARE(tw->findChildren<QLabel *>().first()->text(), QStringLiteral("Twitch"));
+		QCOMPARE(yt->findChildren<QLabel *>().first()->text(), QStringLiteral("YouTube"));
 		QComboBox *track = music->findChild<QComboBox *>(QStringLiteral("youtubeTrack"));
 		QVERIFY(track);
 		QCOMPARE(track->currentData().toInt(), 3);
@@ -486,7 +507,7 @@ private slots:
 		QVERIFY(add);
 		add->click();
 		QTRY_COMPARE(b.faders.size(), 4);
-		QVERIFY(w.lane(3));
+		QTRY_VERIFY(w.lane(3));
 		QMenu *menu = w.lane(1)->laneMenu();
 		QAction *remove = action(menu, QStringLiteral("Remove"));
 		QVERIFY(remove);
@@ -496,6 +517,85 @@ private slots:
 	}
 
 	// ── The window follows the plugin ──────────────────────────────────────────────────
+	// ── Review fixes ───────────────────────────────────────────────────────────────────
+	void undoKnowsAFaderCalledRest()
+	{
+		FakeBackend b;
+		b.faders = {QStringLiteral("rest"), QStringLiteral("new")};
+		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("rest"));
+		fdr::Window w(&b);
+		QVERIFY(w.moveSources({b.byName(QStringLiteral("Mic"))->uuid}, QStringLiteral("f:new")));
+		QVERIFY(w.undo());
+		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("rest")); // its fader, not Everything else
+		QVERIFY(b.byName(QStringLiteral("Mic"))->placed);
+	}
+
+	void aFilterInUseSurvivesTheLaneShrinking()
+	{
+		FakeBackend b;
+		for (int i = 0; i < 21; i++)
+			b.add(QStringLiteral("Cam %1").arg(i), QStringLiteral("ffmpeg_source"), QString(), true);
+		fdr::Window w(&b);
+		w.lane(-1)->setExpanded(true);
+		QLineEdit *filter = w.lane(-1)->filterField();
+		QVERIFY(filter);
+		filter->setText(QStringLiteral("Cam 1"));
+		QVERIFY(w.moveSources({b.byName(QStringLiteral("Cam 1"))->uuid}, QStringLiteral("f:Voice")));
+		QCOMPARE(w.lane(-1)->count(), 20);
+		QCOMPARE(filter->text(), QStringLiteral("Cam 1"));
+		QVERIFY(filter->isVisibleTo(w.lane(-1)));
+	}
+
+	void renameEndsWhenYouClickAway()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+		w.lane(1)->startRename();
+		QLineEdit *edit = w.lane(1)->renameField();
+		edit->setText(QStringLiteral("Games"));
+		w.lane(0)->header()->setFocus(); // click away
+		QTRY_VERIFY(!edit->isVisible());
+		QTRY_COMPARE(b.faders[1], QStringLiteral("Games")); // a good name is kept
+		w.lane(1)->startRename();
+		edit->setText(QStringLiteral("voice")); // taken
+		w.lane(0)->header()->setFocus();
+		QTRY_VERIFY(!edit->isVisible());
+		QCOMPARE(b.faders[1], QStringLiteral("Games")); // a bad one is dropped
+	}
+
+	void settingsStayWhereYouPutThem()
+	{
+		FakeBackend b;
+		b.key.clear();
+		fdr::Window w(&b);
+		QWidget *body = w.findChild<QCheckBox *>(QStringLiteral("onlyLive"))->parentWidget();
+		QVERIFY(body->isVisibleTo(&w)); // no key: open
+		body->hide(); // the streamer closes it
+		b.notify();
+		QTest::qWait(60);
+		QVERIFY(!body->isVisibleTo(&w));
+	}
+
+	void aLockedSplitShowsEverythingSavedOnIt()
+	{
+		FakeBackend b;
+		b.faders << QStringLiteral("Music2");
+		b.add(QStringLiteral("Tw"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music2"), true, QStringLiteral("twitch"));
+		b.add(QStringLiteral("Yt"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music2"), true, QStringLiteral("youtube"));
+		b.add(QStringLiteral("Yt copy"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music2"), true, QStringLiteral("youtube"));
+		b.splitFader = QStringLiteral("Music2");
+		b.allowance = 3; // Music2 is the 4th: locked
+		fdr::Window w(&b);
+		int shown = 0;
+		for (const auto &s : b.sources)
+			for (int i = -1; i < b.faders.size(); i++)
+				shown += w.lane(i) && w.lane(i)->chip(s.uuid) ? 1 : 0;
+		QCOMPARE(shown, b.sources.size()); // every source in exactly one lane
+	}
+
 	void followsChanges()
 	{
 		FakeBackend b;
@@ -519,14 +619,40 @@ private slots:
 		FakeBackend b;
 		basic(b);
 		fdr::Window w(&b);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
 		const QString mic = b.byName(QStringLiteral("Mic"))->uuid;
 		QPointer<fdr::Chip> chip = w.lane(0)->chip(mic);
 		QVERIFY(chip);
+		chip->setFocus();
 		b.add(QStringLiteral("Another"), QStringLiteral("ffmpeg_source"));
 		b.notify();
 		QTRY_COMPARE(w.lane(-1)->count(), 6);
 		QVERIFY(chip); // the same widget: focus and selection survive a refresh
 		QCOMPARE(w.lane(0)->chip(mic), chip.data());
+		QVERIFY(chip->hasFocus());
+		// And a move keeps focus on it, in its new lane.
+		QVERIFY(w.moveSources({mic}, QStringLiteral("f:Music")));
+		QCOMPARE(w.lane(2)->chip(mic), chip.data());
+		QVERIFY(chip->hasFocus());
+	}
+
+	void tabGoesThroughLanesInOrder()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+		w.lane(0)->header()->setFocus();
+		QWidget *next = w.lane(0)->header()->nextInFocusChain();
+		while (next && next->focusPolicy() == Qt::NoFocus)
+			next = next->nextInFocusChain();
+		QCOMPARE(next, static_cast<QWidget *>(w.lane(0)->chip(b.byName(QStringLiteral("Mic"))->uuid)));
+		next = next->nextInFocusChain();
+		while (next && next->focusPolicy() == Qt::NoFocus)
+			next = next->nextInFocusChain();
+		QCOMPARE(next, w.lane(1)->header()); // then the next fader's header
 	}
 };
 

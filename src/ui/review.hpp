@@ -46,6 +46,7 @@ private:
 	QPushButton *undo_, *keepAll_;
 	QVBoxLayout *listLayout_;
 	int rows_ = 0;
+	QString signature_;
 	QStringList groups_;
 };
 

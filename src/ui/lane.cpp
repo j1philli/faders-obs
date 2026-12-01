@@ -22,7 +22,9 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPushButton>
+#include <QTimer>
 #include <QToolButton>
+#include "window.hpp"
 #include <QVBoxLayout>
 
 namespace fdr {
@@ -144,12 +146,22 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	renameEdit_->hide();
 	renameEdit_->installEventFilter(this);
 	h->addWidget(renameEdit_);
+	renameHint_ = muted(QStringLiteral("Enter saves · Esc cancels"), header_);
+	renameHint_->hide();
+	h->addWidget(renameHint_);
+	lockGlyph_ = new QLabel(header_);
+	lockGlyph_->setAccessibleName(QStringLiteral("Locked"));
+	lockGlyph_->hide();
+	h->addWidget(lockGlyph_);
 	lockTag_ = muted(QString(), header_);
 	lockTag_->hide();
 	h->addWidget(lockTag_);
 	h->addStretch(1);
 	newTag_ = new QLabel(header_);
 	newTag_->setObjectName(QStringLiteral("newTag"));
+	newTag_->setTextFormat(Qt::RichText);
+	newTag_->setToolTip(QStringLiteral("Place your sources"));
+	connect(newTag_, &QLabel::linkActivated, this, &Lane::newTagClicked);
 	newTag_->setStyleSheet(QStringLiteral("QLabel { border: 1px solid palette(highlight); border-radius: 3px; padding: 0 4px; font-weight: bold; }"));
 	newTag_->hide();
 	h->addWidget(newTag_);
@@ -242,8 +254,12 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	v->addWidget(body_);
 }
 
-void Lane::setFader(const Fader &f, const SplitView *split)
+void Lane::setFader(const Fader &f, const SplitView *split, bool last)
 {
+	last_ = last;
+	// The lane now shows another fader (one before it was removed or moved): drop an open rename.
+	if (renaming_ && f.name != fader_.name)
+		finishRename(false);
 	fader_ = f;
 	locked_ = f.locked;
 	split_ = split != nullptr;
@@ -251,7 +267,10 @@ void Lane::setFader(const Fader &f, const SplitView *split)
 	if (!renaming_)
 		name_->setText(f.name);
 	lockTag_->setVisible(locked_);
-	lockTag_->setText(f.unlockPlan.isEmpty() ? QStringLiteral("· Locked") : QStringLiteral("· Locked: needs %1").arg(f.unlockPlan));
+	lockGlyph_->setVisible(locked_);
+	if (locked_ && lockGlyph_->pixmap().isNull())
+		lockGlyph_->setPixmap(lockPixmap(palette().color(QPalette::WindowText), devicePixelRatioF()));
+	lockTag_->setText(f.unlockPlan.isEmpty() ? QStringLiteral("Locked") : QStringLiteral("Locked: needs %1").arg(f.unlockPlan));
 	slots_->setVisible(split_);
 	chipsBox_->setVisible(!split_);
 	if (split_) {
@@ -290,16 +309,22 @@ void Lane::setChips(const QVector<Chip *> &chips, int newCount)
 	flow_->addWidget(showAll_btn_);
 	count_ = int(chips.size());
 	new_ = newCount;
-	filterRow_->setVisible(count_ > FILTER_ABOVE);
-	if (count_ <= FILTER_ABOVE && !filter_->text().isEmpty())
-		filter_->clear();
-	empty_->setText(index_ >= 0 ? QStringLiteral("No sources yet. Pick one with Move to… on a source in Everything else.")
+	// A filter in use stays (moving the 21st source out mustn't wipe what you typed).
+	filterRow_->setVisible(count_ > FILTER_ABOVE || !filter_->text().isEmpty());
+	empty_->setText(index_ >= 0 ? QStringLiteral("No sources yet. Right-click any source (or press M on it) and pick this fader.")
 				    : QStringLiteral("Every source is on a fader. Alerts and transitions still play here."));
+	flow_->invalidate();
 	updateHeader();
 	applyVisibility();
 }
 
-void Lane::setSlots(Chip *twitch, Chip *youtube)
+void Lane::setNote(const QString &note)
+{
+	note_ = note;
+	updateHeader();
+}
+
+void Lane::setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others)
 {
 	auto place = [](QWidget *slot, QLabel *emptyLabel, Chip *c) {
 		auto *row = static_cast<QHBoxLayout *>(slot->layout());
@@ -315,6 +340,14 @@ void Lane::setSlots(Chip *twitch, Chip *youtube)
 	};
 	place(twitchSlot_, twitchEmpty_, twitch);
 	place(youtubeSlot_, youtubeEmpty_, youtube);
+	// Anything else saved on it (a locked split) is listed under the slots, never lost.
+	while (flow_->count() > 0)
+		delete flow_->takeAt(0);
+	for (Chip *c : others)
+		flow_->addWidget(c);
+	flow_->addWidget(showAll_btn_);
+	chipsBox_->setVisible(!others.isEmpty());
+	empty_->hide(); // the slots say what's missing
 	chips_.clear();
 	firstNames_.clear();
 	for (Chip *c : {twitch, youtube})
@@ -322,15 +355,20 @@ void Lane::setSlots(Chip *twitch, Chip *youtube)
 			chips_.push_back(c);
 			firstNames_ << c->text();
 		}
+	for (Chip *c : others) {
+		chips_.push_back(c);
+		c->show();
+	}
 	count_ = int(chips_.size());
 	new_ = 0;
+	flow_->invalidate();
 	updateHeader();
 }
 
 QString Lane::headerText() const
 {
 	QStringList parts{number_->text(), name_->text()};
-	if (lockTag_->isVisibleTo(const_cast<Lane *>(this)) || locked_)
+	if (locked_)
 		parts << lockTag_->text();
 	if (new_ > 0)
 		parts << newTag_->text();
@@ -341,7 +379,7 @@ QString Lane::headerText() const
 void Lane::updateHeader()
 {
 	chevron_->setArrowType(expanded_ ? Qt::DownArrow : Qt::RightArrow);
-	newTag_->setText(QStringLiteral("%1 NEW").arg(new_));
+	newTag_->setText(index_ < 0 ? QStringLiteral("<a href=\"review\">%1 NEW</a>").arg(new_) : QStringLiteral("%1 NEW").arg(new_));
 	newTag_->setVisible(new_ > 0);
 	QString summary = count_ == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(count_);
 	if (split_)
@@ -349,7 +387,7 @@ void Lane::updateHeader()
 	if (!expanded_ && !firstNames_.isEmpty())
 		summary += QStringLiteral(": ") + firstNames_.join(QStringLiteral(", ")) + (count_ > firstNames_.size() ? QStringLiteral("…") : QString());
 	if (index_ < 0)
-		summary += QStringLiteral(" · plus alerts and transitions");
+		summary += QStringLiteral(" · ") + (note_.isEmpty() ? QStringLiteral("plus alerts and transitions") : note_);
 	summary_->setText(summary);
 	header_->setAccessibleName(QStringLiteral("%1, %2%3, %4").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary, expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
 }
@@ -372,7 +410,7 @@ void Lane::setExpanded(bool on)
 void Lane::applyVisibility()
 {
 	const QString f = filter_->text().trimmed();
-	const bool filtering = !f.isEmpty() && count_ > FILTER_ABOVE;
+	const bool filtering = !f.isEmpty() && !filterRow_->isHidden();
 	int shown = 0, matches = 0;
 	for (const auto &c : chips_) {
 		if (!c)
@@ -427,10 +465,30 @@ QWidget *Lane::header() const
 	return header_;
 }
 
+void Lane::reveal(Chip *chip)
+{
+	if (chip && chip->isHidden() && !split_) {
+		if (!filter_->text().isEmpty())
+			filter_->clear();
+		showAll_ = true;
+		applyVisibility();
+	}
+}
+
+QVector<Chip *> Lane::tabChips() const
+{
+	QVector<Chip *> out;
+	for (const auto &c : chips_)
+		if (c)
+			out << c;
+	return out;
+}
+
 QMenu *Lane::laneMenu()
 {
 	delete menu_;
 	menu_ = new QMenu(this);
+	menu_->setToolTipsVisible(true);
 	if (index_ < 0)
 		return menu_;
 	auto *rename = menu_->addAction(QStringLiteral("Rename\tF2"));
@@ -440,6 +498,7 @@ QMenu *Lane::laneMenu()
 	auto *down = menu_->addAction(QStringLiteral("Move down"));
 	connect(down, &QAction::triggered, this, [this] { emit moveRequested(index_, +1); });
 	up->setEnabled(index_ > 0);
+	down->setEnabled(!last_);
 	menu_->addSeparator();
 	QString text = QStringLiteral("Two sources: one per platform");
 	const bool may = split_ || fader_.splitGate.isEmpty();
@@ -452,7 +511,7 @@ QMenu *Lane::laneMenu()
 	split->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. Viewers get a slider for each. Counts as 1 fader."));
 	connect(split, &QAction::toggled, this, [this](bool on) { emit splitRequested(index_, on); });
 	menu_->addSeparator();
-	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(fader_.name));
+	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(QString(fader_.name).replace(QLatin1Char('&'), QStringLiteral("&&"))));
 	connect(remove, &QAction::triggered, this, [this] { emit removeRequested(index_); });
 	return menu_;
 }
@@ -472,11 +531,12 @@ void Lane::startRename()
 	renameEdit_->setText(fader_.name);
 	name_->hide();
 	renameEdit_->show();
+	renameHint_->show();
 	renameEdit_->selectAll();
 	renameEdit_->setFocus(Qt::OtherFocusReason);
 }
 
-void Lane::finishRename(bool commit)
+void Lane::finishRename(bool commit, bool takeFocus)
 {
 	if (!renaming_)
 		return;
@@ -493,8 +553,10 @@ void Lane::finishRename(bool commit)
 	renaming_ = false;
 	renameProblem_->hide();
 	renameEdit_->hide();
+	renameHint_->hide();
 	name_->show();
-	header_->setFocus(Qt::OtherFocusReason);
+	if (takeFocus)
+		header_->setFocus(Qt::OtherFocusReason);
 }
 
 bool Lane::eventFilter(QObject *watched, QEvent *event)
@@ -502,6 +564,18 @@ bool Lane::eventFilter(QObject *watched, QEvent *event)
 	if (watched == renameEdit_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
 		finishRename(false);
 		return true;
+	}
+	// Clicking away keeps a good name and drops a bad one, so a lane is never left half-renamed.
+	if (watched == renameEdit_ && event->type() == QEvent::FocusOut && renaming_) {
+		const auto reason = static_cast<QFocusEvent *>(event)->reason();
+		if (reason != Qt::PopupFocusReason && reason != Qt::ActiveWindowFocusReason)
+			QTimer::singleShot(0, this, [this] {
+				if (!renaming_ || renameEdit_->hasFocus())
+					return;
+				if (renameEdit_->text().trimmed() != fader_.name && commitRename && commitRename(renameEdit_->text()).isEmpty())
+					name_->setText(renameEdit_->text().trimmed());
+				finishRename(false, false); // focus stays where the click put it
+			});
 	}
 	return QFrame::eventFilter(watched, event);
 }
