@@ -207,6 +207,69 @@ static void proc_dialog_redraws(void *unused, calldata_t *cd)
 	calldata_set_int(cd, "n", os_atomic_load_long(&dialog_redraws));
 }
 
+// ── Tools → Faders' window, for scripts and the headless tests (panel.h) ──────────────────
+static void proc_panel(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char *json = fdr_panel_snapshot();
+	calldata_set_string(cd, "json", json);
+	bfree(json);
+}
+static void proc_panel_move(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+static void proc_panel_set_faders(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char list[1024], error[512];
+	snprintf(list, sizeof(list), "%s", calldata_string(cd, "names") ? calldata_string(cd, "names") : "");
+	const char *names[FDR_MAX_FADERS + 1];
+	int n = 0;
+	// "\n"-joined; strsep isn't on Windows.
+	for (char *line = list; *list && n <= FDR_MAX_FADERS;) {
+		char *nl = strchr(line, '\n');
+		names[n++] = line;
+		if (!nl)
+			break;
+		*nl = 0;
+		line = nl + 1;
+	}
+	calldata_set_bool(cd, "ok", fdr_panel_set_faders(names, n, error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+static void proc_panel_set_split(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_set_split(calldata_string(cd, "fader"), calldata_bool(cd, "on"), error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+// what: "key", "enabled", "only_live" ("true"/"false"), "youtube_track" (0-6).
+static void proc_panel_set(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	const char *what = calldata_string(cd, "what"), *value = calldata_string(cd, "value");
+	if (!what || !value)
+		return;
+	if (!strcmp(what, "key"))
+		fdr_panel_set_key(value);
+	else if (!strcmp(what, "enabled"))
+		fdr_panel_set_enabled(!strcmp(value, "true"));
+	else if (!strcmp(what, "only_live"))
+		fdr_panel_set_only_live(!strcmp(value, "true"));
+	else if (!strcmp(what, "youtube_track"))
+		fdr_panel_set_youtube_track(atoi(value));
+}
+static void proc_panel_changes(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	calldata_set_int(cd, "n", os_atomic_load_long(&panel_changes));
+}
+
 static void proc_status(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);

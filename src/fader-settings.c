@@ -123,6 +123,12 @@ static struct name_key name_key(const char *name, char out[FDR_STEM_NAME_MAX])
 	return key;
 }
 
+void fdr_clean_name(const char *name, char out[FDR_STEM_NAME_MAX])
+{
+	uint32_t chars[NAME_UNITS];
+	clean_name(name, out, chars);
+}
+
 int fader_names(obs_data_t *s, char names[][FDR_STEM_NAME_MAX], int max)
 {
 	obs_data_array_t *arr = obs_data_get_array(s, S_FADERS);

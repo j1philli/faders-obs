@@ -232,3 +232,12 @@ static const char *saved(obs_source_t *s)
 	return out;
 }
 
+
+// A test hook that counts something (faders_dialog_opens, faders_panel_changes…): out int n.
+static long count_proc(const char *proc)
+{
+	calldata_t cd = {0};
+	long n = call(proc, &cd) ? (long)calldata_int(&cd, "n") : -1;
+	calldata_free(&cd);
+	return n;
+}

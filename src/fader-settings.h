@@ -13,5 +13,6 @@
 #include "uplink.h"
 
 #define S_FADERS "faders" // editable list: [{"value":"Voice"},…]
+void fdr_clean_name(const char *name, char out[FDR_STEM_NAME_MAX]);
 int fader_names(obs_data_t *s, char names[][FDR_STEM_NAME_MAX], int max);
 obs_data_array_t *names_array(const char *const *names, int n);

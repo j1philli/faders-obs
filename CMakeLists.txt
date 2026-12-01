@@ -24,10 +24,10 @@ set(GEN "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GEN}")
 file(WRITE "${GEN}/obsconfig.h" "#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n")
 
-set(FADERS_SOURCES src/plugin-main.c src/fader-settings.c src/uplink.c src/mixer.c src/placement.c src/split.c src/splitmix.c src/logring.c src/redact.c src/report.c src/sysinfo.c)
+set(FADERS_SOURCES src/plugin-main.c src/fader-settings.c src/uplink.c src/mixer.c src/placement.c src/split.c src/splitmix.c src/logring.c src/redact.c src/report.c src/sysinfo.c src/names.c)
 # Tools → Faders' window (Qt Widgets). The Qt is OBS's own: obs-deps 2026-07-15, Qt 6.11.1, what
 # OBS 32.2 and newer ship (src/obs-version.h). The plugin never ships Qt; it uses the one in OBS.
-set(FADERS_UI_SOURCES src/ui/window.cpp src/ui/window.hpp src/ui/frontend.cpp src/ui/frontend.h)
+file(GLOB FADERS_UI_SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/ui/*.cpp" "${CMAKE_SOURCE_DIR}/src/ui/*.hpp" "${CMAKE_SOURCE_DIR}/src/ui/*.h")
 set(OBS_INCLUDES "${GEN}" "${OBS_SRC}/libobs" "${OBS_SRC}/frontend/api" "${SIMDE_INCLUDE}")
 
 if(APPLE)

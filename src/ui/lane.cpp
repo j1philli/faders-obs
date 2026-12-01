@@ -1,0 +1,509 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of
+ * the GNU General Public License as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "lane.hpp"
+#include "chip.hpp"
+#include "flowlayout.hpp"
+
+#include <QAction>
+#include <QComboBox>
+#include <QContextMenuEvent>
+#include <QHBoxLayout>
+#include <QKeyEvent>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QPushButton>
+#include <QToolButton>
+#include <QVBoxLayout>
+
+namespace fdr {
+
+// The header row: focusable, F2 renames, Enter/Space folds, right-click is the lane's menu.
+class LaneHeader : public QWidget {
+public:
+	explicit LaneHeader(Lane *lane) : QWidget(lane), lane_(lane)
+	{
+		setObjectName(QStringLiteral("laneHeader"));
+		setFocusPolicy(Qt::StrongFocus);
+	}
+
+protected:
+	void keyPressEvent(QKeyEvent *e) override
+	{
+		if (e->key() == Qt::Key_F2 && lane_->index() >= 0) {
+			lane_->startRename();
+			return;
+		}
+		if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter || e->key() == Qt::Key_Space) {
+			lane_->setExpanded(!lane_->expanded());
+			return;
+		}
+		if (e->key() == Qt::Key_Menu || (e->key() == Qt::Key_F10 && (e->modifiers() & Qt::ShiftModifier))) {
+			lane_->openMenu(mapToGlobal(QPoint(0, height())));
+			return;
+		}
+		QWidget::keyPressEvent(e);
+	}
+	void mousePressEvent(QMouseEvent *e) override
+	{
+		if (e->button() == Qt::LeftButton)
+			lane_->setExpanded(!lane_->expanded());
+		setFocus(Qt::MouseFocusReason);
+	}
+	void contextMenuEvent(QContextMenuEvent *e) override { lane_->openMenu(e->globalPos()); }
+	void paintEvent(QPaintEvent *e) override
+	{
+		QWidget::paintEvent(e);
+		if (hasFocus()) {
+			QPainter p(this);
+			p.setPen(QPen(palette().color(QPalette::Highlight), 2));
+			p.drawRect(rect().adjusted(1, 1, -1, -1));
+		}
+	}
+	void focusInEvent(QFocusEvent *e) override
+	{
+		update();
+		QWidget::focusInEvent(e);
+	}
+	void focusOutEvent(QFocusEvent *e) override
+	{
+		update();
+		QWidget::focusOutEvent(e);
+	}
+
+private:
+	Lane *lane_;
+};
+
+namespace {
+QLabel *muted(const QString &text, QWidget *parent)
+{
+	auto *l = new QLabel(text, parent);
+	QPalette p = l->palette();
+	p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
+	l->setPalette(p);
+	return l;
+}
+QWidget *makeSlot(const QString &platform, const QString &title, QLabel **empty, QWidget *parent)
+{
+	auto *slot = new QFrame(parent);
+	slot->setObjectName(QStringLiteral("slot:") + platform);
+	slot->setFrameShape(QFrame::StyledPanel);
+	auto *row = new QHBoxLayout(slot);
+	row->setContentsMargins(8, 4, 8, 4);
+	auto *label = new QLabel(title, slot);
+	label->setMinimumWidth(70);
+	QFont f = label->font();
+	f.setBold(true);
+	label->setFont(f);
+	row->addWidget(label);
+	*empty = muted(QStringLiteral("No %1 source yet: pick one with Move to…").arg(title), slot);
+	row->addWidget(*empty);
+	row->addStretch(1);
+	return slot;
+}
+} // namespace
+
+Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
+{
+	setObjectName(index >= 0 ? QStringLiteral("lane:%1").arg(index) : QStringLiteral("lane:rest"));
+	setFrameShape(QFrame::StyledPanel);
+	auto *v = new QVBoxLayout(this);
+	v->setContentsMargins(10, 6, 10, 8);
+	v->setSpacing(6);
+
+	header_ = new LaneHeader(this);
+	auto *h = new QHBoxLayout(header_);
+	h->setContentsMargins(2, 2, 2, 2);
+	chevron_ = new QToolButton(header_);
+	chevron_->setAutoRaise(true);
+	chevron_->setFocusPolicy(Qt::NoFocus);
+	chevron_->setAccessibleName(QStringLiteral("Expand or collapse"));
+	connect(chevron_, &QToolButton::clicked, this, [this] { setExpanded(!expanded_); });
+	h->addWidget(chevron_);
+	number_ = muted(QString(), header_);
+	number_->setMinimumWidth(14);
+	h->addWidget(number_);
+	name_ = new QLabel(header_);
+	QFont bold = name_->font();
+	bold.setBold(true);
+	name_->setFont(bold);
+	h->addWidget(name_);
+	renameEdit_ = new QLineEdit(header_);
+	renameEdit_->setObjectName(QStringLiteral("rename"));
+	renameEdit_->setAccessibleName(QStringLiteral("Fader name"));
+	renameEdit_->hide();
+	renameEdit_->installEventFilter(this);
+	h->addWidget(renameEdit_);
+	lockTag_ = muted(QString(), header_);
+	lockTag_->hide();
+	h->addWidget(lockTag_);
+	h->addStretch(1);
+	newTag_ = new QLabel(header_);
+	newTag_->setObjectName(QStringLiteral("newTag"));
+	newTag_->setStyleSheet(QStringLiteral("QLabel { border: 1px solid palette(highlight); border-radius: 3px; padding: 0 4px; font-weight: bold; }"));
+	newTag_->hide();
+	h->addWidget(newTag_);
+	summary_ = muted(QString(), header_);
+	h->addWidget(summary_);
+	menuButton_ = new QToolButton(header_);
+	menuButton_->setText(QStringLiteral("⋯"));
+	menuButton_->setAutoRaise(true);
+	menuButton_->setAccessibleName(QStringLiteral("Fader menu"));
+	connect(menuButton_, &QToolButton::clicked, this, [this] { openMenu(menuButton_->mapToGlobal(QPoint(0, menuButton_->height()))); });
+	h->addWidget(menuButton_);
+	v->addWidget(header_);
+	connect(renameEdit_, &QLineEdit::returnPressed, this, [this] { finishRename(true); });
+
+	renameProblem_ = new QLabel(this);
+	renameProblem_->setObjectName(QStringLiteral("renameProblem"));
+	renameProblem_->setWordWrap(true);
+	renameProblem_->hide();
+	v->addWidget(renameProblem_);
+
+	body_ = new QWidget(this);
+	auto *bv = new QVBoxLayout(body_);
+	bv->setContentsMargins(22, 0, 0, 0);
+	bv->setSpacing(6);
+	filterRow_ = new QWidget(body_);
+	auto *fr = new QHBoxLayout(filterRow_);
+	fr->setContentsMargins(0, 0, 0, 0);
+	filter_ = new QLineEdit(filterRow_);
+	filter_->setObjectName(QStringLiteral("filter"));
+	filter_->setClearButtonEnabled(true);
+	filter_->setAccessibleName(QStringLiteral("Filter this fader's sources"));
+	fr->addWidget(filter_, 1);
+	filterCount_ = muted(QString(), filterRow_);
+	filterCount_->setObjectName(QStringLiteral("filterCount"));
+	fr->addWidget(filterCount_);
+	filterRow_->hide();
+	connect(filter_, &QLineEdit::textChanged, this, [this] { applyVisibility(); });
+	bv->addWidget(filterRow_);
+
+	chipsBox_ = new QWidget(body_);
+	flow_ = new FlowLayout(chipsBox_);
+	auto *more = new QPushButton(chipsBox_);
+	more->setObjectName(QStringLiteral("showAll"));
+	more->setFlat(true);
+	more->setAutoDefault(false);
+	showAll_btn_ = more;
+	connect(more, &QPushButton::clicked, this, [this] {
+		showAll_ = !showAll_;
+		applyVisibility();
+	});
+	flow_->addWidget(more);
+	bv->addWidget(chipsBox_);
+	empty_ = muted(QString(), body_);
+	empty_->hide();
+	bv->addWidget(empty_);
+
+	slots_ = new QWidget(body_);
+	auto *sv = new QVBoxLayout(slots_);
+	sv->setContentsMargins(0, 0, 0, 0);
+	twitchSlot_ = makeSlot(QStringLiteral("twitch"), QStringLiteral("Twitch"), &twitchEmpty_, slots_);
+	youtubeSlot_ = makeSlot(QStringLiteral("youtube"), QStringLiteral("YouTube"), &youtubeEmpty_, slots_);
+	sv->addWidget(twitchSlot_);
+	sv->addWidget(youtubeSlot_);
+	auto *trackRow = new QHBoxLayout;
+	trackRow->addWidget(new QLabel(QStringLiteral("Which OBS track goes to YouTube?"), slots_));
+	track_ = new QComboBox(slots_);
+	track_->setObjectName(QStringLiteral("youtubeTrack"));
+	track_->setAccessibleName(QStringLiteral("The OBS track that goes to YouTube"));
+	track_->addItem(QStringLiteral("Pick a track"), 0);
+	for (int i = 1; i <= 6; i++)
+		track_->addItem(QStringLiteral("Track %1").arg(i), i);
+	connect(track_, &QComboBox::currentIndexChanged, this, [this] {
+		if (!settingTrack_)
+			emit youtubeTrackPicked(track_->currentData().toInt());
+	});
+	trackRow->addWidget(track_);
+	trackRow->addStretch(1);
+	sv->addLayout(trackRow);
+	splitInfo_ = muted(QString(), slots_);
+	splitInfo_->setWordWrap(true);
+	splitInfo_->setTextFormat(Qt::RichText);
+	sv->addWidget(splitInfo_);
+	splitWarnings_ = new QLabel(slots_);
+	splitWarnings_->setObjectName(QStringLiteral("splitWarnings"));
+	splitWarnings_->setWordWrap(true);
+	splitWarnings_->setTextFormat(Qt::RichText);
+	sv->addWidget(splitWarnings_);
+	slots_->hide();
+	bv->addWidget(slots_);
+	v->addWidget(body_);
+}
+
+void Lane::setFader(const Fader &f, const SplitView *split)
+{
+	fader_ = f;
+	locked_ = f.locked;
+	split_ = split != nullptr;
+	number_->setText(QString::number(index_ + 1));
+	if (!renaming_)
+		name_->setText(f.name);
+	lockTag_->setVisible(locked_);
+	lockTag_->setText(f.unlockPlan.isEmpty() ? QStringLiteral("· Locked") : QStringLiteral("· Locked: needs %1").arg(f.unlockPlan));
+	slots_->setVisible(split_);
+	chipsBox_->setVisible(!split_);
+	if (split_) {
+		settingTrack_ = true;
+		track_->setCurrentIndex(std::max(0, track_->findData(split->track)));
+		settingTrack_ = false;
+		splitInfo_->setText(split->infoHtml);
+		splitWarnings_->setText(split->warningsHtml);
+		splitWarnings_->setVisible(!split->warningsHtml.isEmpty());
+	}
+	updateHeader();
+}
+
+void Lane::setEverythingElse()
+{
+	number_->setText(QStringLiteral("0"));
+	name_->setText(QStringLiteral("Everything else"));
+	menuButton_->hide();
+	lockTag_->hide();
+	updateHeader();
+}
+
+void Lane::setChips(const QVector<Chip *> &chips, int newCount)
+{
+	// Take out what's no longer here (the window reparents moved chips), then lay out in order.
+	while (flow_->count() > 0)
+		delete flow_->takeAt(0);
+	chips_.clear();
+	firstNames_.clear();
+	for (Chip *c : chips) {
+		flow_->addWidget(c);
+		chips_.push_back(c);
+		if (firstNames_.size() < 3)
+			firstNames_ << c->text();
+	}
+	flow_->addWidget(showAll_btn_);
+	count_ = int(chips.size());
+	new_ = newCount;
+	filterRow_->setVisible(count_ > FILTER_ABOVE);
+	if (count_ <= FILTER_ABOVE && !filter_->text().isEmpty())
+		filter_->clear();
+	empty_->setText(index_ >= 0 ? QStringLiteral("No sources yet. Pick one with Move to… on a source in Everything else.")
+				    : QStringLiteral("Every source is on a fader. Alerts and transitions still play here."));
+	updateHeader();
+	applyVisibility();
+}
+
+void Lane::setSlots(Chip *twitch, Chip *youtube)
+{
+	auto place = [](QWidget *slot, QLabel *emptyLabel, Chip *c) {
+		auto *row = static_cast<QHBoxLayout *>(slot->layout());
+		for (Chip *old : slot->findChildren<Chip *>(Qt::FindDirectChildrenOnly))
+			if (old != c)
+				row->removeWidget(old);
+		if (c) {
+			c->setParent(slot);
+			row->insertWidget(1, c);
+			c->show();
+		}
+		emptyLabel->setVisible(!c);
+	};
+	place(twitchSlot_, twitchEmpty_, twitch);
+	place(youtubeSlot_, youtubeEmpty_, youtube);
+	chips_.clear();
+	firstNames_.clear();
+	for (Chip *c : {twitch, youtube})
+		if (c) {
+			chips_.push_back(c);
+			firstNames_ << c->text();
+		}
+	count_ = int(chips_.size());
+	new_ = 0;
+	updateHeader();
+}
+
+QString Lane::headerText() const
+{
+	QStringList parts{number_->text(), name_->text()};
+	if (lockTag_->isVisibleTo(const_cast<Lane *>(this)) || locked_)
+		parts << lockTag_->text();
+	if (new_ > 0)
+		parts << newTag_->text();
+	parts << summary_->text();
+	return parts.join(QLatin1Char(' '));
+}
+
+void Lane::updateHeader()
+{
+	chevron_->setArrowType(expanded_ ? Qt::DownArrow : Qt::RightArrow);
+	newTag_->setText(QStringLiteral("%1 NEW").arg(new_));
+	newTag_->setVisible(new_ > 0);
+	QString summary = count_ == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(count_);
+	if (split_)
+		summary = QStringLiteral("Twitch and YouTube · %1").arg(summary);
+	if (!expanded_ && !firstNames_.isEmpty())
+		summary += QStringLiteral(": ") + firstNames_.join(QStringLiteral(", ")) + (count_ > firstNames_.size() ? QStringLiteral("…") : QString());
+	if (index_ < 0)
+		summary += QStringLiteral(" · plus alerts and transitions");
+	summary_->setText(summary);
+	header_->setAccessibleName(QStringLiteral("%1, %2%3, %4").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary, expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
+}
+
+int Lane::chipCount() const
+{
+	int n = 0;
+	for (const auto &c : chips_)
+		n += c && !c->isHidden() ? 1 : 0;
+	return n;
+}
+
+void Lane::setExpanded(bool on)
+{
+	expanded_ = on;
+	body_->setVisible(on);
+	updateHeader();
+}
+
+void Lane::applyVisibility()
+{
+	const QString f = filter_->text().trimmed();
+	const bool filtering = !f.isEmpty() && count_ > FILTER_ABOVE;
+	int shown = 0, matches = 0;
+	for (const auto &c : chips_) {
+		if (!c)
+			continue;
+		bool show;
+		if (filtering) {
+			show = c->text().contains(f, Qt::CaseInsensitive);
+			matches += show ? 1 : 0;
+		} else {
+			show = showAll_ || shown < PREVIEW;
+		}
+		c->setHighlight(filtering ? f : QString());
+		c->setVisible(show);
+		shown += show ? 1 : 0;
+	}
+	filterCount_->setText(filtering ? QStringLiteral("%1 of %2").arg(matches).arg(count_) : QString());
+	filter_->setPlaceholderText(QStringLiteral("Filter %1 sources").arg(count_));
+	const bool more = !split_ && !filtering && count_ > PREVIEW;
+	showAll_btn_->setVisible(more);
+	showAll_btn_->setText(showAll_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(count_));
+	empty_->setVisible(!split_ && count_ == 0);
+	chipsBox_->updateGeometry();
+}
+
+QAbstractButton *Lane::showAllButton() const
+{
+	return showAll_btn_;
+}
+
+QLineEdit *Lane::filterField() const
+{
+	return count_ > FILTER_ABOVE ? filter_ : nullptr;
+}
+
+Chip *Lane::chip(const QString &uuid) const
+{
+	for (const auto &c : chips_)
+		if (c && c->uuid() == uuid)
+			return c;
+	return nullptr;
+}
+
+QWidget *Lane::slotFor(const QString &platform) const
+{
+	if (!split_)
+		return nullptr;
+	return platform == QLatin1String("twitch") ? twitchSlot_ : platform == QLatin1String("youtube") ? youtubeSlot_ : nullptr;
+}
+
+QWidget *Lane::header() const
+{
+	return header_;
+}
+
+QMenu *Lane::laneMenu()
+{
+	delete menu_;
+	menu_ = new QMenu(this);
+	if (index_ < 0)
+		return menu_;
+	auto *rename = menu_->addAction(QStringLiteral("Rename\tF2"));
+	connect(rename, &QAction::triggered, this, &Lane::startRename);
+	auto *up = menu_->addAction(QStringLiteral("Move up"));
+	connect(up, &QAction::triggered, this, [this] { emit moveRequested(index_, -1); });
+	auto *down = menu_->addAction(QStringLiteral("Move down"));
+	connect(down, &QAction::triggered, this, [this] { emit moveRequested(index_, +1); });
+	up->setEnabled(index_ > 0);
+	menu_->addSeparator();
+	QString text = QStringLiteral("Two sources: one per platform");
+	const bool may = split_ || fader_.splitGate.isEmpty();
+	if (!may)
+		text += QStringLiteral(" (%1)").arg(fader_.splitGate);
+	auto *split = menu_->addAction(text);
+	split->setCheckable(true);
+	split->setChecked(split_);
+	split->setEnabled(may && !locked_);
+	split->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. Viewers get a slider for each. Counts as 1 fader."));
+	connect(split, &QAction::toggled, this, [this](bool on) { emit splitRequested(index_, on); });
+	menu_->addSeparator();
+	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(fader_.name));
+	connect(remove, &QAction::triggered, this, [this] { emit removeRequested(index_); });
+	return menu_;
+}
+
+void Lane::openMenu(const QPoint &globalPos)
+{
+	if (index_ < 0)
+		return;
+	laneMenu()->popup(globalPos);
+}
+
+void Lane::startRename()
+{
+	if (index_ < 0)
+		return;
+	renaming_ = true;
+	renameEdit_->setText(fader_.name);
+	name_->hide();
+	renameEdit_->show();
+	renameEdit_->selectAll();
+	renameEdit_->setFocus(Qt::OtherFocusReason);
+}
+
+void Lane::finishRename(bool commit)
+{
+	if (!renaming_)
+		return;
+	if (commit && renameEdit_->text().trimmed() != fader_.name && commitRename) {
+		const QString problem = commitRename(renameEdit_->text());
+		if (!problem.isEmpty()) {
+			renameProblem_->setText(problem);
+			renameProblem_->show();
+			renameEdit_->setFocus(Qt::OtherFocusReason);
+			return;
+		}
+		name_->setText(renameEdit_->text().trimmed());
+	}
+	renaming_ = false;
+	renameProblem_->hide();
+	renameEdit_->hide();
+	name_->show();
+	header_->setFocus(Qt::OtherFocusReason);
+}
+
+bool Lane::eventFilter(QObject *watched, QEvent *event)
+{
+	if (watched == renameEdit_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
+		finishRename(false);
+		return true;
+	}
+	return QFrame::eventFilter(watched, event);
+}
+
+} // namespace fdr

@@ -72,7 +72,7 @@ Snapshot FakeBackend::snapshot()
 		f.locked = i >= l.list.open;
 		f.unlockPlan = f.locked ? QString::fromUtf8(fdr_plan_for_faders(i + 1)) : QString();
 		const QByteArray name = faders[i].toUtf8();
-		const fdr_split_gate g = fdr_split_gate(&acc, &l.list, split.constData(), name.constData());
+		const enum fdr_split_gate g = fdr_split_gate(&acc, &l.list, split.constData(), name.constData());
 		f.splitGate = g == FDR_SPLIT_GATE_OK ? QString() : QString::fromUtf8(fdr_split_gate_text(g));
 		s.faders.push_back(f);
 	}
@@ -95,9 +95,9 @@ Snapshot FakeBackend::snapshot()
 		if (state == FDR_STATE_ON_FADER && !splitFader.isEmpty()) {
 			const QByteArray plat = src.platform.toUtf8();
 			const bool chosen = src.uuid == tw || src.uuid == yt;
-			const fdr_split_role role = fdr_split_role(&st, split.constData(), fname.constData(), fdr_platform_parse(plat.constData()), chosen);
+			const enum fdr_split_role role = fdr_split_role(&st, split.constData(), fname.constData(), fdr_platform_parse(plat.constData()), chosen);
 			if (role == FDR_SPLIT_ROLE_PARKED || role == FDR_SPLIT_ROLE_EXTRA) {
-				lane = -1;
+				lane = role == FDR_SPLIT_ROLE_PARKED ? lane : -1;
 				o.state = QString::fromUtf8(fdr_split_role_name(role));
 			}
 		}
