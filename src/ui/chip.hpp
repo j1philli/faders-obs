@@ -15,7 +15,12 @@
 #pragma once
 #include <QWidget>
 
+class QAccessibleInterface;
+
 namespace fdr {
+
+// For QAccessible::installFactory (Window does it): a chip as a selectable list item.
+QAccessibleInterface *chipAccessible(const QString &className, QObject *object);
 
 class Chip : public QWidget {
 	Q_OBJECT

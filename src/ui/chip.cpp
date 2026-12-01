@@ -10,6 +10,8 @@
  */
 #include "chip.hpp"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
@@ -23,6 +25,43 @@
 #include "meter.hpp"
 
 namespace fdr {
+
+namespace {
+// What a screen reader is told a chip is: an item in a list you can select (its state, not only
+// words), with "toggle" (select it, as Space) and "show menu" (Move to…, as the Menu key).
+class ChipAccessible : public QAccessibleWidget { // QAccessibleWidget is its own action interface
+public:
+	explicit ChipAccessible(Chip *c) : QAccessibleWidget(c, QAccessible::ListItem) {}
+	Chip *chip() const { return static_cast<Chip *>(widget()); }
+	QAccessible::State state() const override
+	{
+		QAccessible::State s = QAccessibleWidget::state();
+		s.selectable = true;
+		s.selected = chip()->isSelected();
+		s.focusable = true;
+		return s;
+	}
+	QStringList actionNames() const override { return {toggleAction(), showMenuAction()}; }
+	void doAction(const QString &name) override
+	{
+		if (name == toggleAction())
+			emit chip()->toggleRequested(chip()->uuid());
+		else if (name == showMenuAction())
+			emit chip()->menuRequested(chip()->uuid(), chip()->mapToGlobal(QPoint(0, chip()->height())));
+	}
+	QStringList keyBindingsForAction(const QString &name) const override
+	{
+		return name == toggleAction() ? QStringList{QStringLiteral("Space")} : QStringList{QStringLiteral("Menu")};
+	}
+};
+} // namespace
+
+QAccessibleInterface *chipAccessible(const QString &, QObject *object)
+{
+	if (auto *c = qobject_cast<Chip *>(object))
+		return new ChipAccessible(c);
+	return nullptr;
+}
 
 namespace {
 constexpr int PAD_X = 8, PAD_Y = 3, GAP = 5, REMOVE = 14;
@@ -85,6 +124,10 @@ void Chip::setSelected(bool on)
 	updateAccessibleName();
 	updateGeometry(); // the ✓ takes room
 	update();
+	QAccessible::State changed;
+	changed.selected = true;
+	QAccessibleStateChangeEvent ev(this, changed);
+	QAccessible::updateAccessibility(&ev);
 }
 
 void Chip::setHighlight(const QString &match)

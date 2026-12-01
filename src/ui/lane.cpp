@@ -15,6 +15,8 @@
 #include "meter.hpp"
 #include "theme.hpp"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QDragEnterEvent>
 #include <QMimeData>
 
@@ -90,6 +92,8 @@ private:
 
 // The header row: focusable, F2 renames, Enter/Space folds, right-click is the lane's menu.
 class LaneHeader : public QWidget {
+	Q_OBJECT // its own class name: Qt asks for its accessible again once it's built (not a plain QWidget's)
+
 public:
 	explicit LaneHeader(Lane *lane) : QWidget(lane), lane_(lane)
 	{
@@ -130,12 +134,17 @@ protected:
 	void paintEvent(QPaintEvent *e) override
 	{
 		QWidget::paintEvent(e);
-		if (hasFocus()) {
+		if (hasFocus()) { // the theme's ring (readable on every theme, theme.cpp)
 			QPainter p(this);
-			p.setPen(QPen(palette().color(QPalette::Highlight), 2));
+			p.setPen(QPen(Theme::from(palette()).focus, 2));
 			p.drawRect(rect().adjusted(1, 1, -1, -1));
 		}
 	}
+
+public:
+	bool expanded() const { return lane_->expanded(); }
+	void toggle() { lane_->setExpanded(!lane_->expanded()); }
+	void menu() { lane_->openMenu(mapToGlobal(QPoint(0, height()))); }
 	void focusInEvent(QFocusEvent *e) override
 	{
 		update();
@@ -150,6 +159,44 @@ protected:
 private:
 	Lane *lane_;
 };
+
+namespace {
+// A lane's header for screen readers: a button that opens and closes the lane (expanded or
+// collapsed, as a state), named with the fader, its number of sources and what it sends.
+class HeaderAccessible : public QAccessibleWidget { // QAccessibleWidget is its own action interface
+public:
+	explicit HeaderAccessible(LaneHeader *h) : QAccessibleWidget(h, QAccessible::Button) {}
+	LaneHeader *header() const { return static_cast<LaneHeader *>(widget()); }
+	QAccessible::State state() const override
+	{
+		QAccessible::State s = QAccessibleWidget::state();
+		s.expandable = true;
+		s.expanded = header()->expanded();
+		s.collapsed = !header()->expanded();
+		s.focusable = true;
+		return s;
+	}
+	QStringList actionNames() const override { return {pressAction(), showMenuAction()}; }
+	void doAction(const QString &name) override
+	{
+		if (name == pressAction())
+			header()->toggle();
+		else if (name == showMenuAction())
+			header()->menu();
+	}
+	QStringList keyBindingsForAction(const QString &name) const override
+	{
+		return name == pressAction() ? QStringList{QStringLiteral("Space")} : QStringList{QStringLiteral("Menu")};
+	}
+};
+} // namespace
+
+QAccessibleInterface *laneHeaderAccessible(const QString &, QObject *object)
+{
+	if (auto *h = qobject_cast<LaneHeader *>(object))
+		return new HeaderAccessible(h);
+	return nullptr;
+}
 
 // A one-line label that shortens its text with "…" instead of pushing the lane wider.
 class ElideLabel : public QLabel {
@@ -568,8 +615,14 @@ void Lane::setExpanded(bool on)
 	expanded_ = on;
 	body_->setVisible(on);
 	updateHeader();
-	if (changed)
+	if (changed) {
+		QAccessible::State st;
+		st.expanded = true;
+		st.collapsed = true;
+		QAccessibleStateChangeEvent ev(header_, st);
+		QAccessible::updateAccessibility(&ev);
 		emit expandedChanged(); // what's below it moves (a drag may be over another lane), and meters follow what's on screen
+	}
 }
 
 void Lane::setMeterLevel(double level)
@@ -837,3 +890,5 @@ bool Lane::eventFilter(QObject *watched, QEvent *event)
 }
 
 } // namespace fdr
+
+#include "lane.moc"

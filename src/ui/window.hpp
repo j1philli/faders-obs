@@ -85,6 +85,9 @@ public:
 	void clearSelection();
 	// Debug info…: a preview of the support report, to copy, save or email.
 	void openDebugInfo();
+	// OBS changed theme (OBS_FRONTEND_EVENT_THEME_CHANGED): restyle now. A palette change does this
+	// on its own; some themes only change OBS's style sheet.
+	void themeChanged();
 	SourcesPalette *sourcesPalette() const { return palette_; }
 
 signals:
@@ -108,6 +111,7 @@ private:
 
 	void keepOnScreen();
 	void applyTheme();
+	void announce(const QString &text, bool urgent = false);
 	// The keyboard map (c-refined-4): 1–8 move, 0 / Del to Everything else, M menu, N next NEW,
 	// + / − all lanes, Ctrl+Z undo, Esc clears, Ctrl+F or / search. False: not ours (typing).
 	bool handleKey(QKeyEvent *event, bool fromPalette);

@@ -123,88 +123,10 @@ static void proc_frontend_event(void *unused, calldata_t *cd)
 	on_frontend_event((enum obs_frontend_event)calldata_int(cd, "event"), NULL);
 }
 
-static void proc_dialog_opens(void *unused, calldata_t *cd)
+static void proc_window_opens(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
-	calldata_set_int(cd, "n", os_atomic_load_long(&dialog_opens));
-}
-
-// Test hooks for the dialog, which is plain OBS properties: faders_dialog builds it exactly as the
-// window would and returns the "What's on each fader" rows, one per line, as
-//   key<TAB>label<TAB>shown choice<TAB>choice|choice|…        (an info row: key<TAB>text)
-// and faders_dialog_set changes one dropdown the way a click does.
-static void proc_dialog(void *unused, calldata_t *cd)
-{
-	UNUSED_PARAMETER(unused);
-	obs_properties_t *props = obs_source_properties(settings_source);
-	obs_data_t *settings = obs_source_get_settings(settings_source);
-	struct dstr out = {0};
-	obs_property_t *group = obs_properties_get(props, "sources_group");
-	for (obs_property_t *p = group ? obs_properties_first(obs_property_group_content(group)) : NULL; p; obs_property_next(&p)) {
-		const char *key = obs_property_name(p);
-		if (obs_property_get_type(p) == OBS_PROPERTY_BOOL) { // key<TAB>[x] label (disabled)
-			dstr_catf(&out, "%s\t%s %s%s\n", key, obs_data_get_bool(settings, key) ? "[x]" : "[ ]", obs_property_description(p), obs_property_enabled(p) ? "" : " (disabled)");
-			continue;
-		}
-		if (obs_property_get_type(p) != OBS_PROPERTY_LIST) {
-			dstr_catf(&out, "%s\t", key);
-			strip_tags(obs_property_description(p), &out);
-			dstr_cat(&out, "\n");
-			continue;
-		}
-		const char *value = obs_data_get_string(settings, key);
-		bool ints = obs_property_list_format(p) == OBS_COMBO_FORMAT_INT;
-		const char *shown = "";
-		struct dstr choices = {0};
-		for (size_t i = 0; i < obs_property_list_item_count(p); i++) {
-			if (ints ? obs_property_list_item_int(p, i) == obs_data_get_int(settings, key) : strcmp(obs_property_list_item_string(p, i), value) == 0)
-				shown = obs_property_list_item_name(p, i);
-			dstr_catf(&choices, "%s%s", i ? "|" : "", obs_property_list_item_name(p, i));
-		}
-		dstr_catf(&out, "%s\t%s\t%s\t%s\n", key, obs_property_description(p), shown, choices.array ? choices.array : "");
-		dstr_free(&choices);
-	}
-	calldata_set_string(cd, "rows", out.array ? out.array : "");
-	dstr_free(&out);
-	obs_data_release(settings);
-	obs_properties_destroy(props);
-}
-
-// value: the visible text of the choice to pick (matched from its start).
-static void proc_dialog_set(void *unused, calldata_t *cd)
-{
-	UNUSED_PARAMETER(unused);
-	const char *key = calldata_string(cd, "key"), *want = calldata_string(cd, "choice");
-	obs_properties_t *props = obs_source_properties(settings_source);
-	obs_property_t *p = obs_properties_get(props, key);
-	obs_data_t *change = NULL;
-	if (p && want && obs_property_get_type(p) == OBS_PROPERTY_BOOL) { // choice: "on" / "off"
-		change = obs_data_create();
-		obs_data_set_bool(change, key, !strcmp(want, "on"));
-	}
-	for (size_t i = 0; p && want && obs_property_get_type(p) == OBS_PROPERTY_LIST && i < obs_property_list_item_count(p) && !change; i++) {
-		if (strncmp(obs_property_list_item_name(p, i), want, strlen(want)) != 0)
-			continue;
-		change = obs_data_create();
-		if (obs_property_list_format(p) == OBS_COMBO_FORMAT_INT)
-			obs_data_set_int(change, key, obs_property_list_item_int(p, i));
-		else
-			obs_data_set_string(change, key, obs_property_list_item_string(p, i));
-	}
-	obs_properties_destroy(props);
-	long before = os_atomic_load_long(&dialog_redraws);
-	if (change)
-		obs_source_update(settings_source, change);
-	calldata_set_bool(cd, "ok", change != NULL);
-	// How often the window was told to rebuild while OBS was still applying the change: must be 0.
-	calldata_set_int(cd, "redraws_during_update", os_atomic_load_long(&dialog_redraws) - before);
-	obs_data_release(change);
-}
-
-static void proc_dialog_redraws(void *unused, calldata_t *cd)
-{
-	UNUSED_PARAMETER(unused);
-	calldata_set_int(cd, "n", os_atomic_load_long(&dialog_redraws));
+	calldata_set_int(cd, "n", os_atomic_load_long(&window_opens));
 }
 
 // ── Tools → Faders' window, for scripts and the headless tests (panel.h) ──────────────────
