@@ -9,6 +9,7 @@
 // 15–20 Hz while the window shows, never per audio callback; only chips on screen are metered;
 // nothing is polled or metered while the window is hidden. Against the stand-in plugin.
 #include <QtTest/QtTest>
+#include <QAbstractButton>
 #include <QScrollArea>
 #include <QScrollBar>
 

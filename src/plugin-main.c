@@ -36,6 +36,7 @@
 #include "ui/frontend.h"
 #include "panel.h"
 #include "names.h"
+#include "meters.h"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("faders", "en-US")
@@ -2253,6 +2254,42 @@ bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t err
 	return ok;
 }
 
+// The lane meters: each fader's level since the last read, then Everything else's. Faders past
+// the plan read 0 (their audio is in Everything else). Never waits: the UI thread reads this
+// 15–20 times a second, and a start or stop holds the lock for longer than a frame. Busy: -1.
+int fdr_panel_levels(float *out, int max, bool *running)
+{
+	*running = false;
+	if (pthread_mutex_trylock(&uplink_mu) != 0)
+		return -1;
+	float wire[FDR_MAX_STEMS];
+	int n = fdr_mixer_take_levels(mixer, wire, FDR_MAX_STEMS);
+	*running = mixer != NULL;
+	pthread_mutex_unlock(&uplink_mu);
+	if (!n)
+		return 0;
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
+	int faders = fader_names(settings, names, FDR_MAX_FADERS);
+	obs_data_release(settings);
+	int n_wire = n - 1, k = 0;
+	for (int i = 0; i < faders && k < max; i++)
+		out[k++] = i < n_wire ? wire[i] : 0.0f;
+	if (k < max)
+		out[k++] = wire[n_wire];
+	return k;
+}
+
+void fdr_panel_watch(const char *const *uuids, int n)
+{
+	fdr_meters_watch(uuids, n);
+}
+
+int fdr_panel_source_levels(const char **uuids, float *peaks, int max)
+{
+	return fdr_meters_take(uuids, peaks, max);
+}
+
 // Apply a change to the settings the way an edit does (src_update: saved, applied, renames).
 static void panel_update(obs_data_t *change)
 {
@@ -2479,6 +2516,7 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		fdr_window_shutdown();
+		fdr_meters_watch(NULL, 0); // OBS is quitting: release every volmeter
 		apply(NULL);
 		break;
 	default:
@@ -2769,6 +2807,74 @@ UI_PROC(proc_panel_move)
 UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)
 UI_PROC(proc_panel_set)
+
+// Meters, for the headless tests: faders_panel_levels(out json {running, levels: [{peak}]}),
+// faders_panel_watch(in "\n"-joined uuids), faders_panel_source_levels(out json {sources: [{uuid,
+// peak}]}), and faders_test_hold_lock(in ms): another thread holds the plugin's lock that long.
+static void proc_panel_levels_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	float lv[FDR_MAX_STEMS];
+	bool running;
+	int n = fdr_panel_levels(lv, FDR_MAX_STEMS, &running);
+	struct dstr json = {0};
+	dstr_printf(&json, "{\"running\":%s,\"levels\":[", running ? "true" : "false");
+	for (int i = 0; i < n; i++)
+		dstr_catf(&json, "%s{\"peak\":%.6f}", i ? "," : "", lv[i]);
+	dstr_cat(&json, "]}");
+	calldata_set_string(cd, "json", json.array);
+	dstr_free(&json);
+}
+static void proc_panel_watch_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char *list = bstrdup(calldata_string(cd, "uuids") ? calldata_string(cd, "uuids") : "");
+	const char *uuids[FDR_MAX_AUDIO_SOURCES];
+	int n = 0;
+	for (char *line = list; *list && n < FDR_MAX_AUDIO_SOURCES;) {
+		char *nl = strchr(line, '\n');
+		uuids[n++] = line;
+		if (!nl)
+			break;
+		*nl = 0;
+		line = nl + 1;
+	}
+	fdr_panel_watch(uuids, n);
+	bfree(list);
+}
+static void proc_panel_source_levels_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	const char *uuids[FDR_MAX_AUDIO_SOURCES];
+	float peaks[FDR_MAX_AUDIO_SOURCES];
+	int n = fdr_panel_source_levels(uuids, peaks, FDR_MAX_AUDIO_SOURCES);
+	struct dstr json = {0};
+	dstr_copy(&json, "{\"sources\":[");
+	for (int i = 0; i < n; i++)
+		dstr_catf(&json, "%s{\"uuid\":\"%s\",\"peak\":%.6f}", i ? "," : "", uuids[i], peaks[i]);
+	dstr_cat(&json, "]}");
+	calldata_set_string(cd, "json", json.array);
+	dstr_free(&json);
+}
+UI_PROC(proc_panel_levels)
+UI_PROC(proc_panel_watch)
+UI_PROC(proc_panel_source_levels)
+
+static void *hold_lock_thread(void *param)
+{
+	long ms = (long)(intptr_t)param;
+	pthread_mutex_lock(&uplink_mu);
+	os_sleep_ms((uint32_t)ms);
+	pthread_mutex_unlock(&uplink_mu);
+	return NULL;
+}
+static void proc_test_hold_lock(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	pthread_t t;
+	if (pthread_create(&t, NULL, hold_lock_thread, (void *)(intptr_t)calldata_int(cd, "ms")) == 0)
+		pthread_detach(t);
+}
 
 static void proc_panel_changes(void *unused, calldata_t *cd)
 {
@@ -3099,6 +3205,10 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_panel_set_split(in string fader, in bool on, out bool ok, out string error)", proc_panel_set_split, NULL);
 	proc_handler_add(ph, "void faders_panel_set(in string what, in string value)", proc_panel_set, NULL);
 	proc_handler_add(ph, "void faders_panel_changes(out int n)", proc_panel_changes, NULL);
+	proc_handler_add(ph, "void faders_panel_levels(out string json)", proc_panel_levels, NULL);
+	proc_handler_add(ph, "void faders_panel_watch(in string uuids)", proc_panel_watch, NULL);
+	proc_handler_add(ph, "void faders_panel_source_levels(out string json)", proc_panel_source_levels, NULL);
+	proc_handler_add(ph, "void faders_test_hold_lock(in int ms)", proc_test_hold_lock, NULL);
 	proc_handler_add(ph, "void faders_dialog(out string rows)", proc_dialog, NULL);
 	proc_handler_add(ph, "void faders_dialog_set(in string key, in string choice, out bool ok, out int redraws_during_update)", proc_dialog_set, NULL);
 	proc_handler_add(ph, "void faders_dialog_redraws(out int n)", proc_dialog_redraws, NULL);
@@ -3120,6 +3230,7 @@ bool obs_module_load(void)
 void obs_module_unload(void)
 {
 	fdr_window_shutdown(); // normally already done on OBS_FRONTEND_EVENT_EXIT
+	fdr_meters_watch(NULL, 0);
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	obs_remove_tick_callback(watch_status, NULL);
 	connect_source_signals(false);

@@ -70,3 +70,7 @@ fdr_splitmix_t *fdr_mixer_split(fdr_mixer_t *m);
 // Test hook: JSON with the window's residual/fader levels, callback timing and gate decisions;
 // resets the window.
 void fdr_mixer_stats_json(fdr_mixer_t *m, struct dstr *out);
+// Tools → Faders' lane meters: each layer's peak (linear) since the last call, faders on the wire
+// then Everything else; returns how many (0 if m is NULL). Lock-free: the audio thread keeps the
+// running peaks in atomics, this takes and clears them.
+int fdr_mixer_take_levels(fdr_mixer_t *m, float *out, int max);
