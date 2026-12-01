@@ -275,6 +275,17 @@ foreach(scenario model locked lockedstudio moves faders split settings changes)
   add_test(NAME panel-${scenario} COMMAND faders-panel ${scenario})
 endforeach()
 
+# What Tools → Faders' meters read, through the real plugin with tone sources (test/meters.c).
+add_executable(faders-meters test/meters.c)
+target_include_directories(faders-meters PRIVATE ${OBS_INCLUDES})
+target_compile_definitions(faders-meters PRIVATE FADERS_PLUGIN_BIN="${PLUGIN_BIN}" FADERS_PLUGIN_DATA="${PLUGIN_DATA}" FADERS_GRAPHICS_MODULE="${GRAPHICS_MODULE}")
+target_link_options(faders-meters PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
+target_link_libraries(faders-meters PRIVATE "-framework libobs")
+add_dependencies(faders-meters faders)
+foreach(scenario lanes sources busy)
+  add_test(NAME meters-${scenario} COMMAND faders-meters ${scenario})
+endforeach()
+
 # The minimum OBS version (src/obs-version.h, no OBS), and every doc and installer saying it.
 add_executable(faders-obs-version-test test/obs-version-test.c)
 target_include_directories(faders-obs-version-test PRIVATE "${CMAKE_SOURCE_DIR}/src")

@@ -11,6 +11,7 @@
 #pragma once
 #include "ui/backend.hpp"
 
+#include <QHash>
 #include <QVector>
 
 extern "C" {
@@ -43,6 +44,11 @@ public:
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
 	int moves = 0, refusals = 0, snapshots = 0;
+	// Meters: each fader's peak then Everything else's (linear), each watched source's peak.
+	QVector<float> lanes;
+	QHash<QString, float> sourcePeaks;
+	QStringList watched;
+	int levelReads = 0;
 
 	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), bool placed = false,
 		 const QString &platform = QString())
@@ -94,6 +100,20 @@ public:
 		emit changed();
 	}
 	void notify() { emit changed(); }
+
+	QVector<float> laneLevels() override
+	{
+		levelReads++;
+		return lanes;
+	}
+	void watchSources(const QStringList &uuids) override { watched = uuids; }
+	QHash<QString, float> sourceLevels() override
+	{
+		QHash<QString, float> out;
+		for (const auto &u : watched)
+			out.insert(u, sourcePeaks.value(u, 0.0f));
+		return out;
+	}
 };
 
 } // namespace fdr::test
