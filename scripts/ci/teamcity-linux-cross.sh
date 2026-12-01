@@ -11,10 +11,12 @@ cd "$(dirname "$0")/../.."
 # The checkout persists between builds: drop earlier versions' installers so only this one is an artifact.
 rm -f faders-obs-*-windows.exe faders-obs-*-windows.zip
 export DEBIAN_FRONTEND=noninteractive
-if ! command -v lld-link >/dev/null || ! command -v bsdtar >/dev/null; then
+# LLVM 20: the MSVC 14.44 STL headers (xwin) need clang 19 or newer; Ubuntu 24.04's default is 18.
+if [ ! -x /usr/lib/llvm-20/bin/lld-link ] || ! command -v bsdtar >/dev/null; then
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends clang lld llvm cmake ninja-build git curl unzip libarchive-tools ca-certificates python3 nsis >/dev/null
+  apt-get install -y -qq --no-install-recommends clang-20 lld-20 llvm-20 cmake ninja-build git curl unzip libarchive-tools ca-certificates python3 nsis >/dev/null
 fi
+export LLVM_BIN=/usr/lib/llvm-20/bin
 sign=()
 if [ -n "${AZURE_SIGNING_ACCOUNT:-}" ]; then
   command -v java >/dev/null || apt-get install -y -qq --no-install-recommends default-jre-headless >/dev/null

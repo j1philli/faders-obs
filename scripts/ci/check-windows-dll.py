@@ -8,10 +8,11 @@
 # it imports the MSVC runtime OBS itself uses (vcruntime140.dll) and nothing from MinGW. Its Qt
 # imports are checked against OBS 32.2's Qt 6.11 DLLs, the oldest OBS the plugin supports.
 #   check-windows-dll.py <faders.dll> <dir with obs.def, …, Qt6Widgets.def>
-import re, shutil, subprocess, sys
+import glob, re, shutil, subprocess, sys
 
 dll, libdir = sys.argv[1], sys.argv[2]
-readobj = shutil.which("llvm-readobj") or shutil.which("llvm-readobj-18") or "/opt/homebrew/opt/llvm/bin/llvm-readobj"
+readobj = (shutil.which("llvm-readobj") or next(iter(sorted(glob.glob("/usr/lib/llvm-*/bin/llvm-readobj"), reverse=True)), None)
+           or "/opt/homebrew/opt/llvm/bin/llvm-readobj")
 run = lambda *a: subprocess.run([readobj, *a, dll], capture_output=True, text=True, check=True).stdout
 
 exports = sorted(re.findall(r"Name: (\S+)", run("--coff-exports")))
