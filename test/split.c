@@ -12,10 +12,9 @@
 // headless (real libobs, the real plugin, no hub: the account is the one remembered in the
 // settings, as after an earlier connection).
 //
-//   window     the checkbox on every fader; once ticked: the two source lists, the YouTube track,
+//   window     every fader may split; once ticked: the two source slots, the YouTube track,
 //              "Counts as 1 fader.", the per-platform status lines; one fader only
-//   free       Free: no checkbox, one line "Two sources per platform (one fader): Needs Pro or
-//              Partner"; a tick changes nothing
+//   free       Free: every fader says "Needs Pro or Partner"; a tick changes nothing
 //   noyoutube  no YouTube on the account: "Connect YouTube to use this"
 //   onlytwo    the split fader holds its Twitch and YouTube sources and nothing else
 //   roundtrip  save/load and duplicate keep it; the settings keep the fader and the track
@@ -83,73 +82,121 @@ static const char *tag(obs_source_t *s)
 	obs_data_release(priv);
 	return out;
 }
-// The checkbox line for fader index i ("" when there is none): "[x] Two sources: …".
-static const char *checkbox(int i)
+// ── The split as Tools → Faders' window reads it (faders_panel: split, faders[].split_gate) ──
+static const char *split_string(const char *key)
 {
-	char key[32];
-	snprintf(key, sizeof(key), "split:%d", i);
-	return info(key);
-}
-static bool checkbox_on(int i)
-{
-	return strncmp(checkbox(i), "[x]", 3) == 0;
-}
-static bool checkbox_disabled(int i, const char *why)
-{
-	const char *c = checkbox(i);
-	return strstr(c, "(disabled)") != NULL && (!why || strstr(c, why) != NULL);
-}
-static bool tick(int i, bool on)
-{
-	char key[32];
-	snprintf(key, sizeof(key), "split:%d", i);
-	bool ok = pick(key, on ? "on" : "off");
-	pump_for(150);
-	dialog();
-	return ok;
-}
-// A split list's line: "<key>\t<label>\t<shown>\t<choices>".
-static const char *list_line(const char *key)
-{
-	return dropdown(key);
-}
-static const char *shown_in(const char *key)
-{
-	static char out[256];
-	out[0] = 0;
-	const char *line = list_line(key);
-	// "<label>\t<shown>\t<choices>" after the key was cut off by info().
-	const char *t1 = strchr(line, '\t');
-	const char *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
-	if (t1 && t2)
-		snprintf(out, sizeof(out), "%.*s", (int)(t2 - t1 - 1), t1 + 1);
+	static char bufs[8][1024];
+	static int next;
+	char *out = bufs[next++ % 8];
+	obs_data_t *sp = obs_data_get_obj(panel_now, "split");
+	snprintf(out, sizeof(bufs[0]), "%s", sp ? obs_data_get_string(sp, key) : "");
+	obs_data_release(sp);
 	return out;
 }
-static bool offers(const char *key, const char *choice)
+static long long split_int(const char *key)
 {
-	const char *line = list_line(key);
-	const char *t2 = strchr(line, '\t');
-	t2 = t2 ? strchr(t2 + 1, '\t') : NULL;
-	if (!t2)
-		return false;
-	// A choice is offered when one starts with it (NEW sources say " (new)" after the name).
-	char want[256];
-	snprintf(want, sizeof(want), "|%s", choice);
-	char have[8192];
-	snprintf(have, sizeof(have), "|%s|", t2 + 1);
-	for (const char *p = have; (p = strstr(p, want)); p++) {
-		char after = p[strlen(want)];
-		if (after == '|' || (after == ' ' && p[strlen(want) + 1] == '('))
-			return true;
-	}
-	return false;
+	obs_data_t *sp = obs_data_get_obj(panel_now, "split");
+	long long v = sp ? obs_data_get_int(sp, key) : 0;
+	obs_data_release(sp);
+	return v;
 }
-static bool pick_split(const char *key, const char *choice)
+// "Two sources: one per platform" on fader index i: why it can't be ticked ("" = it can).
+static const char *gate(int i)
 {
-	bool ok = pick(key, choice);
+	static char bufs[8][128];
+	static int next;
+	char *out = bufs[next++ % 8];
+	obs_data_array_t *arr = obs_data_get_array(panel_now, "faders");
+	obs_data_t *f = arr && i >= 0 && (size_t)i < obs_data_array_count(arr) ? obs_data_array_item(arr, (size_t)i) : NULL;
+	snprintf(out, sizeof(bufs[0]), "%s", f ? obs_data_get_string(f, "split_gate") : "(no such fader)");
+	obs_data_release(f);
+	obs_data_array_release(arr);
+	return out;
+}
+// Ticked: fader i is the split fader.
+static bool checkbox_on(int i)
+{
+	return split_int("index") == i;
+}
+// Can't be ticked (the split fader's own box always can be unticked), and says why.
+static bool checkbox_disabled(int i, const char *why)
+{
+	return !checkbox_on(i) && *gate(i) && (!why || strstr(gate(i), why) != NULL);
+}
+// For messages: "[x] " or "[ ] " and why it can't be ticked.
+static const char *checkbox(int i)
+{
+	static char bufs[8][160];
+	static int next;
+	char *out = bufs[next++ % 8];
+	snprintf(out, sizeof(bufs[0]), "%s%s", checkbox_on(i) ? "[x] " : "[ ] ", gate(i));
+	return out;
+}
+static const char *fader_name(int i)
+{
+	static char bufs[4][64];
+	static int next;
+	char *out = bufs[next++ % 4];
+	obs_data_array_t *arr = obs_data_get_array(panel_now, "faders");
+	obs_data_t *f = arr && i >= 0 && (size_t)i < obs_data_array_count(arr) ? obs_data_array_item(arr, (size_t)i) : NULL;
+	snprintf(out, sizeof(bufs[0]), "%s", f ? obs_data_get_string(f, "name") : "");
+	obs_data_release(f);
+	obs_data_array_release(arr);
+	return out;
+}
+// Ticked or unticked in the window; panel_error says why a tick was refused.
+static bool tick(int i, bool on)
+{
+	panel_read();
+	bool ok = panel_set_split(fader_name(i), on);
 	pump_for(150);
-	dialog();
+	panel_read();
 	return ok;
+}
+// The split fader's Twitch / YouTube source as the window shows it ("(none)"), and its track.
+static const char *slot(const char *platform)
+{
+	static char bufs[4][256];
+	static int next;
+	char *out = bufs[next++ % 4];
+	const char *uuid = split_string(platform);
+	snprintf(out, sizeof(bufs[0]), "(none)");
+	obs_data_array_t *arr = *uuid ? obs_data_get_array(panel_now, "sources") : NULL;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *src = obs_data_array_item(arr, i);
+		if (!strcmp(obs_data_get_string(src, "uuid"), uuid))
+			snprintf(out, sizeof(bufs[0]), "%s", obs_data_get_string(src, "name"));
+		obs_data_release(src);
+	}
+	obs_data_array_release(arr);
+	return out;
+}
+static const char *track_shown(void)
+{
+	static char out[32];
+	long long t = split_int("track");
+	if (t)
+		snprintf(out, sizeof(out), "Track %lld", t);
+	else
+		snprintf(out, sizeof(out), "Pick a track");
+	return out;
+}
+// A source dropped on the split fader's Twitch or YouTube slot ("tw:"/"yt:" moves), or taken off
+// it ("x:rest", the old list's "(none)").
+static bool pick_slot(obs_source_t *s, const char *value)
+{
+	bool ok = panel_move(s, value);
+	pump_for(150);
+	panel_read();
+	return ok;
+}
+static void pick_track(int track)
+{
+	char value[8];
+	snprintf(value, sizeof(value), "%d", track);
+	panel_set("youtube_track", value);
+	pump_for(150);
+	panel_read();
 }
 static const char *settings_string(const char *key)
 {
@@ -175,12 +222,11 @@ static void scenario_window(void)
 	obs_source_t *ytm = make("browser_source", "YT Music");
 	obs_source_t *mic = make("wasapi_input_capture", "Mic");
 	place(mic, "Voice");
-	dialog();
-	bool boxes = *checkbox(0) && *checkbox(1) && *checkbox(2) && !checkbox_on(0) && !checkbox_on(2) && strstr(checkbox(2), "Two sources: one per platform") && !checkbox_disabled(0, NULL) &&
-		     !checkbox_disabled(2, NULL);
-	result(boxes, "window 1 every fader has \"Two sources: one per platform\"", "Voice \"%s\" | Game \"%s\" | Music \"%s\"", checkbox(0), checkbox(1), checkbox(2));
-	result(!*list_line("twitch:2") && !*list_line("youtube:2") && !*list_line("split_youtube_track"), "window 2 no source lists until it's ticked", "twitch \"%s\" youtube \"%s\" track \"%s\"",
-	       list_line("twitch:2"), list_line("youtube:2"), list_line("split_youtube_track"));
+	panel_read();
+	bool boxes = !checkbox_on(0) && !checkbox_on(1) && !checkbox_on(2) && !*gate(0) && !*gate(1) && !*gate(2);
+	result(boxes, "window 1 every fader may have \"Two sources: one per platform\"", "Voice \"%s\" | Game \"%s\" | Music \"%s\"", checkbox(0), checkbox(1), checkbox(2));
+	result(split_int("index") == -1 && !*split_string("fader") && !*split_string("info"), "window 2 no split fader until it's ticked", "split fader \"%s\" (index %lld), info \"%s\"",
+	       split_string("fader"), split_int("index"), split_string("info"));
 
 	bool ticked = tick(2, true);
 	result(ticked && checkbox_on(2) && !strcmp(settings_string("split_fader"), "Music") && checkbox_disabled(0, "Only one fader can do this.") && checkbox_disabled(1, "Only one fader can do this.") &&
@@ -190,42 +236,43 @@ static void scenario_window(void)
 	// A tick on another fader changes nothing.
 	tick(0, true);
 	result(!strcmp(settings_string("split_fader"), "Music") && !checkbox_on(0), "window 4 a second split fader is refused", "saved \"%s\", Voice \"%s\", feedback \"%s\"", settings_string("split_fader"),
-	       checkbox(0), info("move_feedback"));
+	       checkbox(0), panel_error);
 
-	bool lists = !strcmp(shown_in("twitch:2"), "(none)") && !strcmp(shown_in("youtube:2"), "(none)") && offers("twitch:2", "Spotify") && offers("twitch:2", "YT Music") && offers("youtube:2", "Spotify") &&
-		     !offers("twitch:2", "Mic") && strstr(list_line("twitch:2"), "Twitch source") && strstr(list_line("youtube:2"), "YouTube source");
-	result(lists, "window 5 a Twitch source and a YouTube source list, each with (none)", "twitch [%s] youtube [%s]", list_line("twitch:2"), list_line("youtube:2"));
-	const char *track = list_line("split_youtube_track");
-	bool tracks = strstr(track, "Which OBS track goes to YouTube?") && strstr(track, "Track 1") && strstr(track, "Track 6") && !strstr(track, "Track 7") && !strncmp(shown_in("split_youtube_track"), "Pick", 4);
-	result(tracks, "window 6 \"Which OBS track goes to YouTube?\": Track 1-6, none picked", "[%s]", track);
-	result(strstr(info("split_info"), "Counts as 1 fader.") != NULL, "window 7 \"Counts as 1 fader.\"", "\"%s\"", info("split_info"));
+	bool lists = !strcmp(slot("twitch"), "(none)") && !strcmp(slot("youtube"), "(none)") && !strcmp(split_string("fader"), "Music") && split_int("index") == 2 && panel_in_lane("Voice", "Mic");
+	result(lists, "window 5 a Twitch slot and a YouTube slot, both empty", "twitch [%s] youtube [%s], fader \"%s\"", slot("twitch"), slot("youtube"), split_string("fader"));
+	// "Which OBS track goes to YouTube?": none picked yet, and Track 1-6 only.
+	bool none_picked = split_int("track") == 0;
+	pick_track(7);
+	bool no_seven = split_int("track") == 0 && settings_int("split_youtube_track") == 0;
+	result(none_picked && no_seven, "window 6 the YouTube track: Track 1-6, none picked", "picked %lld at first; after Track 7: %lld (want 0)", none_picked ? 0LL : split_int("track"), split_int("track"));
+	result(strstr(split_string("info"), "Counts as 1 fader.") != NULL, "window 7 \"Counts as 1 fader.\"", "\"%s\"", split_string("info"));
 	// Only Pro and Partner, both platforms, both sources and the track: says what's missing.
-	result(strstr(info("split_info"), "pick") != NULL || strstr(info("split_info"), "Pick") != NULL, "window 8 says what's still missing", "\"%s\"", info("split_info"));
+	result(strstr(split_string("info"), "pick") != NULL || strstr(split_string("info"), "Pick") != NULL, "window 8 says what's still missing", "\"%s\"", split_string("info"));
 
-	bool p1 = pick_split("twitch:2", "Spotify");
-	bool p2 = pick_split("youtube:2", "YT Music");
-	bool p3 = pick_split("split_youtube_track", "Track 3");
-	result(p1 && p2 && p3 && !strcmp(shown_in("twitch:2"), "Spotify") && !strcmp(shown_in("youtube:2"), "YT Music") && !strcmp(shown_in("split_youtube_track"), "Track 3") && settings_int("split_youtube_track") == 3 &&
+	bool p1 = pick_slot(spotify, "tw:Music");
+	bool p2 = pick_slot(ytm, "yt:Music");
+	pick_track(3);
+	result(p1 && p2 && !strcmp(slot("twitch"), "Spotify") && !strcmp(slot("youtube"), "YT Music") && !strcmp(track_shown(), "Track 3") && settings_int("split_youtube_track") == 3 &&
 		       !strcmp(saved(spotify), "Music") && !strcmp(tag(spotify), "twitch") && !strcmp(saved(ytm), "Music") && !strcmp(tag(ytm), "youtube"),
 	       "window 9 picks are saved on the sources, the track in the settings", "Spotify %s/%s, YT Music %s/%s, track %lld; shown %s / %s / %s", saved(spotify), tag(spotify), saved(ytm), tag(ytm),
-	       settings_int("split_youtube_track"), shown_in("twitch:2"), shown_in("youtube:2"), shown_in("split_youtube_track"));
+	       settings_int("split_youtube_track"), slot("twitch"), slot("youtube"), track_shown());
 	result(!strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(ytm), "Music|Music|ok|youtube"), "window 10 both play on Music, one per platform", "Spotify %s, YT Music %s", where(spotify), where(ytm));
 
 	// Status lines. make() puts sources on Track 1 only: YT Music isn't on Track 3, and it's on
 	// the Twitch track as well.
-	const char *s = info("split_status");
+	const char *s = split_string("warnings");
 	result(strstr(s, "YouTube source isn't on Track 3.") != NULL, "window 11 \"YouTube source isn't on Track 3.\"", "\"%s\"", s);
 	obs_source_set_audio_mixers(ytm, 4);
 	obs_source_set_audio_mixers(spotify, 1 | 4);
-	dialog();
-	s = info("split_status");
+	panel_read();
+	s = split_string("warnings");
 	result(!strstr(s, "isn't on Track") && strstr(s, "Twitch source is also on the YouTube track: YouTube viewers will hear it twice.") != NULL, "window 12 \"Twitch source is also on the YouTube track\"",
 	       "\"%s\"", s);
 	obs_source_set_audio_mixers(spotify, 1);
-	dialog();
-	result(!*info("split_status") || !strstr(info("split_status"), "Track"), "window 13 no status line when both are right", "\"%s\"", info("split_status"));
-	result(strstr(info("split_info"), "Music · Twitch") != NULL && strstr(info("split_info"), "Music · YouTube") != NULL, "window 14 viewers get \"Music · Twitch\" and \"Music · YouTube\"", "\"%s\"",
-	       info("split_info"));
+	panel_read();
+	result(!*split_string("warnings") || !strstr(split_string("warnings"), "Track"), "window 13 no status line when both are right", "\"%s\"", split_string("warnings"));
+	result(strstr(split_string("info"), "Music · Twitch") != NULL && strstr(split_string("info"), "Music · YouTube") != NULL, "window 14 viewers get \"Music · Twitch\" and \"Music · YouTube\"", "\"%s\"",
+	       split_string("info"));
 
 	// Unticking: the Twitch source stays on Music, the YouTube source goes to Everything else.
 	tick(2, false);
@@ -242,28 +289,28 @@ static void scenario_free(void)
 {
 	if (!start_as("split-free", "free", "twitch,youtube", 3, NULL))
 		return;
-	dialog();
-	result(!*checkbox(0) && !*checkbox(1) && !*checkbox(2) && !strcmp(info("split_plan"), "Two sources per platform (one fader): Needs Pro or Partner"),
-	       "free 1 no checkbox per fader; one \"Needs Pro or Partner\" line", "Voice \"%s\" | Game \"%s\" | Music \"%s\"; line \"%s\"", checkbox(0), checkbox(1), checkbox(2), info("split_plan"));
+	panel_read();
+	result(checkbox_disabled(0, "Needs Pro or Partner") && checkbox_disabled(1, "Needs Pro or Partner") && checkbox_disabled(2, "Needs Pro or Partner"),
+	       "free 1 every fader: \"Needs Pro or Partner\"", "Voice \"%s\" | Game \"%s\" | Music \"%s\"", checkbox(0), checkbox(1), checkbox(2));
 	tick(2, true);
-	result(!*settings_string("split_fader") && !checkbox_on(2), "free 2 a tick on Free changes nothing", "saved \"%s\", feedback \"%s\"", settings_string("split_fader"), info("move_feedback"));
+	result(!*settings_string("split_fader") && !checkbox_on(2), "free 2 a tick on Free changes nothing", "saved \"%s\", feedback \"%s\"", settings_string("split_fader"), panel_error);
 	set_account("partner", "twitch,youtube");
-	dialog();
-	bool boxes = *checkbox(0) && *checkbox(2) && !checkbox_disabled(2, NULL) && !*info("split_plan");
+	panel_read();
+	bool boxes = !checkbox_disabled(0, NULL) && !checkbox_disabled(2, NULL);
 	bool ok = boxes && tick(2, true) && !strcmp(settings_string("split_fader"), "Music");
-	result(ok, "free 3 Partner: a checkbox per fader again, and it ticks", "Music \"%s\", line \"%s\", saved \"%s\"", checkbox(2), info("split_plan"), settings_string("split_fader"));
+	result(ok, "free 3 Partner: every fader may split again, and it ticks", "Voice \"%s\", Music \"%s\", saved \"%s\"", checkbox(0), checkbox(2), settings_string("split_fader"));
 }
 
 static void scenario_noyoutube(void)
 {
 	if (!start_as("split-noyoutube", "pro", "twitch", 3, NULL))
 		return;
-	dialog();
+	panel_read();
 	result(checkbox_disabled(2, "Connect YouTube to use this") && checkbox_disabled(0, "Connect YouTube to use this"), "noyoutube 1 disabled: \"Connect YouTube to use this\"", "Music \"%s\"", checkbox(2));
 	tick(2, true);
 	result(!*settings_string("split_fader"), "noyoutube 2 a tick changes nothing", "saved \"%s\"", settings_string("split_fader"));
 	set_account("pro", "twitch,youtube");
-	dialog();
+	panel_read();
 	result(!checkbox_disabled(2, NULL), "noyoutube 3 enabled once YouTube is connected", "Music \"%s\"", checkbox(2));
 }
 
@@ -277,16 +324,18 @@ static void scenario_onlytwo(void)
 	obs_source_t *other = make("ffmpeg_source", "Other");
 	place(spotify, "Music");
 	place(clip, "Music");
-	dialog();
+	panel_read();
 	tick(2, true);
-	result(!*settings_string("split_fader") && strstr(info("move_feedback"), "Music") != NULL, "onlytwo 1 a fader with two sources can't be ticked", "saved \"%s\", feedback \"%s\"",
-	       settings_string("split_fader"), info("move_feedback"));
+	result(!*settings_string("split_fader") && strstr(panel_error, "Music") != NULL, "onlytwo 1 a fader with two sources can't be ticked", "saved \"%s\", feedback \"%s\"",
+	       settings_string("split_fader"), panel_error);
 	place_value(clip, "x:rest");
-	dialog();
+	panel_read();
 	tick(2, true);
-	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(tag(spotify), "twitch") && !strcmp(shown_in("twitch:2"), "Spotify") && !strcmp(shown_in("youtube:2"), "(none)"),
-	       "onlytwo 2 its one source becomes the Twitch source", "saved \"%s\", Spotify %s/%s, twitch list \"%s\"", settings_string("split_fader"), saved(spotify), tag(spotify), shown_in("twitch:2"));
-	result(!*add_key("Music"), "onlytwo 3 no Add list on the split fader", "add key \"%s\"", add_key("Music"));
+	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(tag(spotify), "twitch") && !strcmp(slot("twitch"), "Spotify") && !strcmp(slot("youtube"), "(none)"),
+	       "onlytwo 2 its one source becomes the Twitch source", "saved \"%s\", Spotify %s/%s, twitch list \"%s\"", settings_string("split_fader"), saved(spotify), tag(spotify), slot("twitch"));
+	bool dropped = panel_move_to(other, "Music");
+	result(!dropped && strcmp(saved(other), "(new)") == 0 && strstr(panel_error, "Twitch") && strstr(panel_error, "YouTube"), "onlytwo 3 a drop on the split fader in the window is refused, with why",
+	       "taken %d, saved %s, \"%s\"", dropped, saved(other), panel_error);
 	bool moved = place_value(other, "f:Music");
 	result(!moved && strcmp(saved(other), "(new)") == 0 && strstr(place_error, "Twitch") && strstr(place_error, "YouTube"), "onlytwo 4 moving another source onto it is refused, with why",
 	       "taken %d, saved %s, \"%s\"", moved, saved(other), place_error);
@@ -296,13 +345,13 @@ static void scenario_onlytwo(void)
 	bool wrong = place_value(other, "tw:Voice");
 	result(!wrong && strcmp(saved(other), "(new)") == 0, "onlytwo 6 a platform pick for another fader is refused", "taken %d \"%s\"", wrong, place_error);
 	// A new Twitch pick replaces the old one, which goes to Everything else.
-	dialog();
-	pick_split("twitch:2", "Other");
-	result(!strcmp(saved(other), "Music") && !strcmp(tag(other), "twitch") && !strcmp(saved(spotify), "") && !*tag(spotify) && rest_has("Spotify"), "onlytwo 7 a new Twitch pick replaces the old one",
-	       "Other %s/%s, Spotify \"%s\"/%s; Everything else: %s", saved(other), tag(other), saved(spotify), tag(spotify), info("rest_info"));
+	panel_read();
+	pick_slot(other, "tw:Music");
+	result(!strcmp(saved(other), "Music") && !strcmp(tag(other), "twitch") && !strcmp(saved(spotify), "") && !*tag(spotify) && panel_in_rest("Spotify"), "onlytwo 7 a new Twitch pick replaces the old one",
+	       "Other %s/%s, Spotify \"%s\"/%s; Everything else: %s", saved(other), tag(other), saved(spotify), tag(spotify), panel_rest());
 	// (none) takes it off.
-	pick_split("youtube:2", "(none)");
-	result(!strcmp(saved(ytm), "") && !*tag(ytm) && !strcmp(shown_in("youtube:2"), "(none)"), "onlytwo 8 (none) puts the pick in Everything else", "YT Music \"%s\"/%s", saved(ytm), tag(ytm));
+	pick_slot(ytm, "x:rest");
+	result(!strcmp(saved(ytm), "") && !*tag(ytm) && !strcmp(slot("youtube"), "(none)"), "onlytwo 8 (none) puts the pick in Everything else", "YT Music \"%s\"/%s", saved(ytm), tag(ytm));
 	// Moving a pick elsewhere drops its platform.
 	place_value(other, "f:Voice");
 	result(!strcmp(saved(other), "Voice") && !*tag(other), "onlytwo 9 a pick moved to another fader loses its platform", "Other %s/%s", saved(other), tag(other));
@@ -314,7 +363,7 @@ static void scenario_onlytwo(void)
 
 static void setup_split(obs_source_t *tw, obs_source_t *yt, int track)
 {
-	dialog();
+	panel_read();
 	tick(2, true);
 	place_value(tw, "tw:Music");
 	place_value(yt, "yt:Music");
@@ -323,7 +372,7 @@ static void setup_split(obs_source_t *tw, obs_source_t *yt, int track)
 	obs_source_update(settings_source, change);
 	obs_data_release(change);
 	pump_for(100);
-	dialog();
+	panel_read();
 }
 
 static void scenario_roundtrip(void)
@@ -345,14 +394,14 @@ static void scenario_roundtrip(void)
 	ytm = obs_load_source(b);
 	obs_data_release(a);
 	obs_data_release(b);
-	dialog();
-	result(spotify && ytm && !strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(ytm), "Music|Music|ok|youtube") && !strcmp(shown_in("twitch:2"), "Spotify") && !strcmp(shown_in("youtube:2"), "YT Music"),
+	panel_read();
+	result(spotify && ytm && !strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(ytm), "Music|Music|ok|youtube") && !strcmp(slot("twitch"), "Spotify") && !strcmp(slot("youtube"), "YT Music"),
 	       "roundtrip 3 save and load keep both picks", "Spotify %s, YT Music %s", where(spotify), where(ytm));
 	// Duplicate: the copy can't be a second Twitch source; it plays in Everything else.
 	obs_source_t *copy = obs_source_duplicate(spotify, "Spotify 2", false);
-	dialog();
-	result(copy && !strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(copy), "Music||extra|twitch") && rest_has("Spotify 2"),
-	       "roundtrip 4 a duplicate keeps the original's slot; the copy is extra", "Spotify %s, copy %s; Everything else: %s", where(spotify), copy ? where(copy) : "-", info("rest_info"));
+	panel_read();
+	result(copy && !strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(copy), "Music||extra|twitch") && panel_in_rest("Spotify 2"),
+	       "roundtrip 4 a duplicate keeps the original's slot; the copy is extra", "Spotify %s, copy %s; Everything else: %s", where(spotify), copy ? where(copy) : "-", panel_rest());
 	fetch_stats();
 	result(!strcmp(mixer_fader_of("Spotify"), "Music") && !strcmp(mixer_fader_of("Spotify 2"), "") && !strcmp(mixer_fader_of("YT Music"), ""), "roundtrip 5 the mixer agrees (YouTube is mixed by the second tap)",
 	       "Spotify \"%s\", copy \"%s\", YT Music \"%s\"", mixer_fader_of("Spotify"), mixer_fader_of("Spotify 2"), mixer_fader_of("YT Music"));
@@ -370,13 +419,13 @@ static void scenario_reload(void)
 	obs_source_t *tw = obs_load_source(a), *yt = obs_load_source(b);
 	obs_data_release(a);
 	obs_data_release(b);
-	dialog();
-	result(checkbox_on(2) && !strcmp(shown_in("twitch:2"), "Tw") && !strcmp(shown_in("youtube:2"), "Yt") && !strcmp(shown_in("split_youtube_track"), "Track 5") && !strcmp(where(yt), "Music|Music|ok|youtube"),
-	       "reload 1 a restart brings the split back", "Music \"%s\", twitch \"%s\", youtube \"%s\", track \"%s\", Yt %s", checkbox(2), shown_in("twitch:2"), shown_in("youtube:2"),
-	       shown_in("split_youtube_track"), where(yt));
+	panel_read();
+	result(checkbox_on(2) && !strcmp(slot("twitch"), "Tw") && !strcmp(slot("youtube"), "Yt") && !strcmp(track_shown(), "Track 5") && !strcmp(where(yt), "Music|Music|ok|youtube"),
+	       "reload 1 a restart brings the split back", "Music \"%s\", twitch \"%s\", youtube \"%s\", track \"%s\", Yt %s", checkbox(2), slot("twitch"), slot("youtube"),
+	       track_shown(), where(yt));
 	// Renaming the fader keeps it split.
 	configure("Voice,Game,Tunes", false);
-	dialog();
+	panel_read();
 	result(!strcmp(settings_string("split_fader"), "Tunes") && checkbox_on(2) && !strcmp(saved(tw), "Tunes") && !strcmp(tag(tw), "twitch"), "reload 2 renaming the split fader keeps it", "saved \"%s\", Tw %s/%s",
 	       settings_string("split_fader"), saved(tw), tag(tw));
 	drop(tw);
@@ -393,19 +442,21 @@ static void scenario_downgrade(void)
 	setup_split(spotify, ytm, 3);
 	result(!strcmp(where(ytm), "Music|Music|ok|youtube"), "downgrade 1 on while Pro", "YT Music %s", where(ytm));
 	set_account("free", "twitch,youtube");
-	dialog();
+	panel_read();
 	result(!strcmp(where(spotify), "Music|Music|ok|twitch") && !strcmp(where(ytm), "Music||parked|youtube") && !strcmp(tag(ytm), "youtube") && !strcmp(settings_string("split_fader"), "Music") &&
 		       settings_int("split_youtube_track") == 3,
 	       "downgrade 2 Free: off, Twitch source on the fader, YouTube source in Everything else, picks kept", "Spotify %s, YT Music %s, saved \"%s\" track %lld", where(spotify), where(ytm),
 	       settings_string("split_fader"), settings_int("split_youtube_track"));
-	result(checkbox_on(2) && strstr(info("split_info"), "Pro or Partner") != NULL && rest_has("YT Music") && !*checkbox(0) && !*checkbox(1) && !*info("split_plan"),
-	       "downgrade 3 the window says why and keeps the picks shown", "Music \"%s\"; Voice \"%s\"; line \"%s\"; \"%s\"; Everything else: %s", checkbox(2), checkbox(0), info("split_plan"),
-	       info("split_info"), info("rest_info"));
+	// The YouTube source stays in its slot, saying it plays in Everything else until the split is on.
+	bool parked = !strcmp(panel_state_of(ytm), "parked") && panel_lane_of(ytm) == 2 && !strcmp(slot("youtube"), "YT Music") && !strcmp(slot("twitch"), "Spotify");
+	result(checkbox_on(2) && strstr(split_string("info"), "Pro or Partner") != NULL && parked && checkbox_disabled(0, "Needs Pro or Partner") && checkbox_disabled(1, "Needs Pro or Partner"),
+	       "downgrade 3 the window says why and keeps the picks shown", "Music \"%s\"; Voice \"%s\"; YT Music %s in lane %d; \"%s\"", checkbox(2), checkbox(0), panel_state_of(ytm), panel_lane_of(ytm),
+	       split_string("info"));
 	set_account("pro", "twitch");
-	dialog();
-	result(!strcmp(where(ytm), "Music||parked|youtube") && strstr(info("split_info"), "YouTube") != NULL, "downgrade 4 YouTube disconnected: off too", "YT Music %s; \"%s\"", where(ytm), info("split_info"));
+	panel_read();
+	result(!strcmp(where(ytm), "Music||parked|youtube") && strstr(split_string("info"), "YouTube") != NULL, "downgrade 4 YouTube disconnected: off too", "YT Music %s; \"%s\"", where(ytm), split_string("info"));
 	set_account("pro", "twitch,youtube");
-	dialog();
+	panel_read();
 	result(!strcmp(where(ytm), "Music|Music|ok|youtube") && !strcmp(where(spotify), "Music|Music|ok|twitch"), "downgrade 5 upgrade restores it", "Spotify %s, YT Music %s", where(spotify), where(ytm));
 	drop(spotify);
 	drop(ytm);
@@ -423,13 +474,13 @@ static void scenario_counts(void)
 	obs_source_t *ytm = make("browser_source", "YT Music");
 	obs_source_t *game = make("game_capture", "Game Capture");
 	place(game, "Game");
-	dialog();
+	panel_read();
 	tick(1, true);
 	place_value(spotify, "tw:Music");
 	place_value(ytm, "yt:Music");
-	dialog();
-	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(where(ytm), "Music||parked|youtube") && !strcmp(placement(game), "Game||locked") && strstr(info("split_info"), "Counts as 1 fader."),
-	       "counts 1 the split fader is one of the plan's 2 faders", "split \"%s\", YT Music %s, Game %s, \"%s\"", settings_string("split_fader"), where(ytm), placement(game), info("split_info"));
+	panel_read();
+	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(where(ytm), "Music||parked|youtube") && !strcmp(placement(game), "Game||locked") && strstr(split_string("info"), "Counts as 1 fader."),
+	       "counts 1 the split fader is one of the plan's 2 faders", "split \"%s\", YT Music %s, Game %s, \"%s\"", settings_string("split_fader"), where(ytm), placement(game), split_string("info"));
 	drop(spotify);
 	drop(ytm);
 	drop(game);
@@ -479,7 +530,7 @@ static void scenario_report(void)
 		return;
 	obs_source_t *spotify = make("wasapi_process_output_capture", "Spotify");
 	obs_source_t *ytm = make("browser_source", "YT Music"); // on Track 1 only: not on YouTube's Track 3
-	dialog();
+	panel_read();
 	bool none = debug_report(true) && strstr(split_line(), "none") && in_report("\"split\": {\"fader\": \"\", \"ticked\": false");
 	result(none && report_json_ok, "report 1 no split: says so", "line \"%s\", JSON %s", split_line(), report_json_ok ? "valid" : "INVALID");
 
@@ -498,7 +549,7 @@ static void scenario_report(void)
 	       "report 3 names off: the split's names are aliases too", "line \"%s\"; Spotify %d, YT Music %d, Music %d", split_line(), in_report("Spotify"), in_report("YT Music"), in_report("Music"));
 
 	set_account("free", "twitch,youtube");
-	dialog();
+	panel_read();
 	debug_report(true);
 	line = split_line();
 	result(report_json_ok && strstr(line, "off (needs Pro or Partner)") && in_report("\"on\": false, \"why\": \"plan\"") && in_report("YT Music (Music's YouTube source, until it's on)") &&
@@ -525,15 +576,15 @@ static void scenario_quality(void)
 	obs_source_set_audio_mixers(ytm, 4);
 	setup_split(spotify, ytm, 3);
 	const char *why = "Too many faders for two sources at this audio quality (max 2 with a split).";
-	result(checkbox_on(2) && !strcmp(where(ytm), "Music||parked|youtube") && !strcmp(where(spotify), "Music|Music|ok|twitch") && strstr(info("split_info"), why) && !strcmp(tag(ytm), "youtube"),
-	       "quality 1 3 faders, max 2: off, picks kept, says why", "YT Music %s, Spotify %s; \"%s\"", where(ytm), where(spotify), info("split_info"));
+	result(checkbox_on(2) && !strcmp(where(ytm), "Music||parked|youtube") && !strcmp(where(spotify), "Music|Music|ok|twitch") && strstr(split_string("info"), why) && !strcmp(tag(ytm), "youtube"),
+	       "quality 1 3 faders, max 2: off, picks kept, says why", "YT Music %s, Spotify %s; \"%s\"", where(ytm), where(spotify), split_string("info"));
 	debug_report(true);
 	result(strstr(split_line(), "off (too many faders for two sources at this audio quality: max 2 with a split)") && in_report("\"why\": \"quality\"") && in_report("\"split_max_faders\": 2"),
 	       "quality 2 the debug report says why", "line \"%s\"", split_line());
 	// Down to 2 faders: on.
 	configure("Voice,Music", true);
-	dialog();
-	result(!strcmp(where(ytm), "Music|Music|ok|youtube") && !strstr(info("split_info"), "Too many faders"), "quality 3 2 faders: on", "YT Music %s; \"%s\"", where(ytm), info("split_info"));
+	panel_read();
+	result(!strcmp(where(ytm), "Music|Music|ok|youtube") && !strstr(split_string("info"), "Too many faders"), "quality 3 2 faders: on", "YT Music %s; \"%s\"", where(ytm), split_string("info"));
 	drop(spotify);
 	drop(ytm);
 }

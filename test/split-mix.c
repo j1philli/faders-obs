@@ -36,6 +36,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <unistd.h>
+#include "panel-model.h"
 
 #define RATE 48000
 #define TONE_RMS(a) ((a) * 0.5590170f)
@@ -138,15 +139,6 @@ static bool place(const char *source, const char *value)
 	bool ok = call("faders_place", &cd) && calldata_bool(&cd, "ok");
 	if (!ok)
 		fprintf(stderr, "place %s %s: %s\n", source, value, calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
-	calldata_free(&cd);
-	return ok;
-}
-static bool dialog_set(const char *key, const char *choice)
-{
-	calldata_t cd = {0};
-	calldata_set_string(&cd, "key", key);
-	calldata_set_string(&cd, "choice", choice);
-	bool ok = call("faders_dialog_set", &cd) && calldata_bool(&cd, "ok");
 	calldata_free(&cd);
 	return ok;
 }
@@ -261,8 +253,8 @@ static void configure(const char *server, const char *key, const char *faders)
 	calldata_free(&wc);
 }
 
-// Waits for the hub's hello (the plan decides who may tick it), then makes `fader` (index) split.
-static bool make_split(int index, const char *fader, const char *tw, const char *yt, int track)
+// Waits for the hub's hello (the plan decides who may tick it), then makes `fader` split.
+static bool make_split(const char *fader, const char *tw, const char *yt, int track)
 {
 	for (int i = 0; i < 100; i++) {
 		calldata_t cd = {0};
@@ -274,16 +266,19 @@ static bool make_split(int index, const char *fader, const char *tw, const char 
 		pump_for(100);
 	}
 	pump_for(300);
-	char key[32], value[64], choice[16];
-	snprintf(key, sizeof(key), "split:%d", index);
-	bool ok = dialog_set(key, "on");
+	char value[64], track_value[16];
+	// Ticked in the window: "Two sources: one per platform".
+	bool ok = panel_set_split(fader, true);
+	if (!ok)
+		fprintf(stderr, "split %s: %s\n", fader, panel_error);
 	pump_for(100);
 	snprintf(value, sizeof(value), "tw:%s", fader);
 	ok = place(tw, value) && ok;
 	snprintf(value, sizeof(value), "yt:%s", fader);
 	ok = place(yt, value) && ok;
-	snprintf(choice, sizeof(choice), "Track %d", track);
-	ok = dialog_set("split_youtube_track", choice) && ok;
+	// The window's "Which OBS track goes to YouTube?".
+	snprintf(track_value, sizeof(track_value), "%d", track);
+	ok = panel_set("youtube_track", track_value) && ok;
 	pump_for(100);
 	return ok;
 }
@@ -298,7 +293,7 @@ static void run_split(const char *server, const char *key)
 	obs_set_output_source(3, yt);
 	configure(server, key, "Voice,Music");
 	place("voice", "f:Voice");
-	bool made = make_split(1, "Music", "tw-music", "yt-music", 3);
+	bool made = make_split("Music", "tw-music", "yt-music", 3);
 	bool on = wait_split(true);
 	result(made && on && num("stems") == 5 && num("youtube_track") == 3 && num("taps") == 2, "split 1 on: 5 layers, a second tap on Track 3", "made %d, on %d: %s", made, on, stats);
 	printf("STEP check-stems-on\n");
@@ -409,7 +404,7 @@ static void run_cap(const char *server, const char *key)
 	configure(server, key, "Voice,Music,Game");
 	place("voice", "f:Voice");
 	place("game", "f:Game");
-	bool made = make_split(1, "Music", "tw-music", "yt-music", 3);
+	bool made = make_split("Music", "tw-music", "yt-music", 3);
 	bool on = wait_split(true);
 	window(2000, 1000);
 	result(made && on && num("stems") == 5 && close_to(num("ee_twitch_rms"), TONE_RMS(0.2), 0.05), "cap 1 maxStems 2: Voice + split Music on the wire, Game folded",
@@ -437,7 +432,7 @@ static void run_quality(const char *server, const char *key)
 	configure(server, key, "Voice,Music,Game");
 	place("voice", "f:Voice");
 	place("game", "f:Game");
-	bool made = make_split(1, "Music", "tw-music", "yt-music", 3);
+	bool made = make_split("Music", "tw-music", "yt-music", 3);
 	pump_for(2000);
 	window(1000, 1000);
 	result(made && !flag("on") && strstr(stats, "\"why\":\"quality\"") && num("stems") == 4 && num("taps") == 1, "quality 1 3 faders over splitMaxFaders 2: off, today's 4 layers",
