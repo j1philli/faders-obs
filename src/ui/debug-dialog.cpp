@@ -10,6 +10,7 @@
  */
 #include "debug-dialog.hpp"
 
+#include <QAccessible>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QDateTime>
@@ -17,14 +18,16 @@
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
+#include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QRegularExpression>
 #include <QShortcut>
 #include <QUrlQuery>
 #include <QVBoxLayout>
@@ -45,6 +48,30 @@ QString keyHint(QKeySequence::StandardKey k)
 {
 	return QKeySequence(k).toString(QKeySequence::NativeText);
 }
+// A button whose label ends in its shortcut, the shortcut quieter (as the design); screen readers
+// get the label alone (the shortcut is announced by the platform).
+QPushButton *hintButton(const QString &label, const QString &hint, QWidget *parent)
+{
+	auto *b = new QPushButton(parent);
+	b->setAccessibleName(label);
+	auto *h = new QHBoxLayout(b);
+	h->setContentsMargins(12, 0, 12, 0);
+	h->setSpacing(6);
+	auto *text = new QLabel(label, b);
+	auto *key = new QLabel(hint, b);
+	key->setProperty("hint", true);
+	QFont kf = key->font();
+	if (kf.pointSizeF() > 0)
+		kf.setPointSizeF(kf.pointSizeF() * 0.9);
+	key->setFont(kf);
+	for (QLabel *l : {text, key}) {
+		l->setAttribute(Qt::WA_TransparentForMouseEvents);
+		l->setAlignment(Qt::AlignCenter);
+		h->addWidget(l);
+	}
+	b->setMinimumWidth(h->sizeHint().width() + 8);
+	return b;
+}
 } // namespace
 
 DebugDialog::DebugDialog(Backend *backend, QWidget *parent) : QDialog(parent), backend_(backend)
@@ -59,25 +86,31 @@ DebugDialog::DebugDialog(Backend *backend, QWidget *parent) : QDialog(parent), b
 		return QFileDialog::getSaveFileName(this, QStringLiteral("Save debug info"), QDir::home().filePath(name), QStringLiteral("Markdown (*.md);;Text (*.txt)"));
 	};
 	openUrl = [](const QUrl &u) { return QDesktopServices::openUrl(u); };
+	toClipboard = [](const QString &text) {
+		QClipboard *cb = QGuiApplication::clipboard();
+		cb->setText(text);
+		return cb->text() == text; // another app holding the clipboard can make it not take
+	};
 
 	auto *v = new QVBoxLayout(this);
 	v->setContentsMargins(16, 14, 16, 12);
 	v->setSpacing(8);
-	auto *heading = new QLabel(QStringLiteral("This is everything that will be shared"), this);
-	QFont hf = heading->font();
+	heading_ = new QLabel(this);
+	heading_->setObjectName(QStringLiteral("heading"));
+	QFont hf = heading_->font();
 	hf.setBold(true);
 	if (hf.pointSizeF() > 0)
 		hf.setPointSizeF(hf.pointSizeF() * 1.15);
-	heading->setFont(hf);
-	v->addWidget(heading);
+	heading_->setFont(hf);
+	v->addWidget(heading_);
 	v->addWidget(muted(QStringLiteral("Nothing is sent automatically. Copy it or save it, then email it to %1 yourself.").arg(SUPPORT), this));
 
 	auto *toggles = new QHBoxLayout;
-	names_ = new QCheckBox(QStringLiteral("Include source and channel names"), this);
+	names_ = new QCheckBox(QStringLiteral("&Include source and channel names"), this);
 	names_->setObjectName(QStringLiteral("names"));
 	names_->setChecked(true);
 	names_->setToolTip(QStringLiteral("Off: sources, faders and your channel are numbered instead of named."));
-	log_ = new QCheckBox(QStringLiteral("Include recent plugin log"), this);
+	log_ = new QCheckBox(QStringLiteral("Include recent plugin &log"), this);
 	log_->setObjectName(QStringLiteral("log"));
 	log_->setChecked(true);
 	toggles->addWidget(names_);
@@ -92,12 +125,10 @@ DebugDialog::DebugDialog(Backend *backend, QWidget *parent) : QDialog(parent), b
 	removed_->setObjectName(QStringLiteral("removed"));
 	removed_->setWordWrap(true);
 	removed_->setTextFormat(Qt::RichText);
-	removed_->setStyleSheet(QStringLiteral("QLabel#removed { border-left: 4px solid palette(highlight); padding: 6px 10px; }"));
 	v->addWidget(removed_);
 	error_ = new QLabel(this);
 	error_->setObjectName(QStringLiteral("error"));
 	error_->setWordWrap(true);
-	error_->setStyleSheet(QStringLiteral("QLabel#error { border-left: 4px solid #d6303c; padding: 6px 10px; font-weight: bold; }"));
 	error_->hide();
 	v->addWidget(error_);
 
@@ -108,6 +139,8 @@ DebugDialog::DebugDialog(Backend *backend, QWidget *parent) : QDialog(parent), b
 	text_->setAccessibleName(QStringLiteral("Debug report"));
 	text_->setTabChangesFocus(true);
 	text_->setLineWrapMode(QPlainTextEdit::WidgetWidth); // as the design: long lines wrap
+	text_->setPlaceholderText(QStringLiteral("No report: see above."));
+	text_->installEventFilter(this); // ⌘C/Ctrl+C with nothing selected copies the whole report
 	v->addWidget(text_, 1);
 
 	auto *metaRow = new QHBoxLayout;
@@ -117,61 +150,58 @@ DebugDialog::DebugDialog(Backend *backend, QWidget *parent) : QDialog(parent), b
 	generated_ = muted(QString(), this);
 	generated_->setWordWrap(false);
 	metaRow->addWidget(generated_);
-	auto *refresh = new QPushButton(QStringLiteral("Refresh"), this);
-	refresh->setObjectName(QStringLiteral("refresh"));
-	refresh->setFlat(true);
-	refresh->setAutoDefault(false);
-	connect(refresh, &QPushButton::clicked, this, &DebugDialog::rebuild);
-	metaRow->addWidget(refresh);
+	refresh_ = new QPushButton(QStringLiteral("Refresh"), this);
+	refresh_->setObjectName(QStringLiteral("refresh"));
+	refresh_->setFlat(true);
+	refresh_->setToolTip(QStringLiteral("Make the report again from what's true now."));
+	connect(refresh_, &QPushButton::clicked, this, &DebugDialog::rebuild);
+	metaRow->addWidget(refresh_);
 	v->addLayout(metaRow);
 
-	done_ = new QLabel(this);
-	done_->setObjectName(QStringLiteral("done"));
-	done_->setWordWrap(true);
-	done_->setAccessibleName(QStringLiteral("What happened"));
-	done_->hide();
-	v->addWidget(done_);
-
-	auto *buttons = new QHBoxLayout;
-	save_ = new QPushButton(QStringLiteral("Save to file…  %1").arg(keyHint(QKeySequence::Save)), this);
+	// The action bar, under a line (#footer). Enter on a focused button presses it (autoDefault);
+	// anywhere else, Enter copies (the default button).
+	auto *bar = new QFrame(this);
+	bar->setObjectName(QStringLiteral("footer"));
+	auto *buttons = new QHBoxLayout(bar);
+	buttons->setContentsMargins(0, 10, 0, 0);
+	save_ = hintButton(QStringLiteral("Save to file…"), keyHint(QKeySequence::Save), this);
 	save_->setObjectName(QStringLiteral("save"));
-	save_->setAutoDefault(false);
 	connect(save_, &QPushButton::clicked, this, &DebugDialog::save);
 	buttons->addWidget(save_);
 	email_ = new QPushButton(QStringLiteral("Email %1…").arg(SUPPORT), this);
 	email_->setObjectName(QStringLiteral("email"));
-	email_->setAutoDefault(false);
 	email_->setToolTip(QStringLiteral("Copies the report, then opens a draft to %1 in your mail app. Paste the report into it.").arg(SUPPORT));
 	connect(email_, &QPushButton::clicked, this, &DebugDialog::email);
 	buttons->addWidget(email_);
-	buttons->addStretch(1);
+	// What Copy, Save or Email did, beside them (and announced): the address is always in it,
+	// since a missing mail app may not say so.
+	done_ = new QLabel(this);
+	done_->setObjectName(QStringLiteral("done"));
+	done_->setWordWrap(true);
+	done_->hide();
+	buttons->addWidget(done_, 1);
+	buttons->addStretch(0);
 	auto *close = new QPushButton(QStringLiteral("Close"), this);
 	close->setObjectName(QStringLiteral("close"));
-	close->setAutoDefault(false);
 	connect(close, &QPushButton::clicked, this, &QDialog::reject);
 	buttons->addWidget(close);
-	copy_ = new QPushButton(QStringLiteral("Copy to clipboard  %1").arg(keyHint(QKeySequence::Copy)), this);
+	copy_ = hintButton(QStringLiteral("Copy to clipboard"), keyHint(QKeySequence::Copy), this);
 	copy_->setObjectName(QStringLiteral("copy"));
 	copy_->setProperty("primary", true);
 	copy_->setDefault(true); // Enter copies
 	connect(copy_, &QPushButton::clicked, this, &DebugDialog::copy);
 	buttons->addWidget(copy_);
-	v->addLayout(buttons);
+	v->addWidget(bar);
 	auto *saveKey = new QShortcut(QKeySequence::Save, this);
 	connect(saveKey, &QShortcut::activated, this, &DebugDialog::save);
 	auto *copyKey = new QShortcut(QKeySequence::Copy, this);
 	copyKey->setContext(Qt::WidgetWithChildrenShortcut);
-	connect(copyKey, &QShortcut::activated, this, [this] {
-		if (text_->hasFocus() && text_->textCursor().hasSelection())
-			text_->copy(); // a selection in the preview copies just that
-		else
-			copy();
-	});
+	connect(copyKey, &QShortcut::activated, this, &DebugDialog::copy);
 	// Tab order (debug-info NOTE): switches → report → Refresh → Save → Email → Close → Copy.
 	setTabOrder(names_, log_);
 	setTabOrder(log_, text_);
-	setTabOrder(text_, refresh);
-	setTabOrder(refresh, save_);
+	setTabOrder(text_, refresh_);
+	setTabOrder(refresh_, save_);
 	setTabOrder(save_, email_);
 	setTabOrder(email_, close);
 	setTabOrder(close, copy_);
@@ -182,33 +212,65 @@ void DebugDialog::rebuild()
 {
 	report_ = backend_->debugReport(names_->isChecked(), log_->isChecked());
 	const bool ok = report_.ok;
-	// Fail closed: nothing shown, nothing to copy, save or send.
-	text_->setPlainText(ok ? (report_.text.endsWith(QLatin1Char('\n')) ? report_.text.chopped(1) : report_.text) : QString());
-	error_->setText(ok ? QString() : (report_.error.isEmpty() ? QStringLiteral("Couldn't build a safe report.") : report_.error));
+	// Fail closed: nothing shown, nothing to copy, save or send, and what to do instead.
+	heading_->setText(ok ? QStringLiteral("This is everything that will be shared") : QStringLiteral("There's nothing to share"));
+	text_->setPlainText(ok ? report_.text : QString()); // as it is, final newline and all: Copy and Save are these bytes
+	text_->setFocusPolicy(ok ? Qt::StrongFocus : Qt::NoFocus);
+	const QString why = report_.error.isEmpty() ? QStringLiteral("Couldn't build a safe report.") : report_.error;
+	error_->setText(ok ? QString()
+			   : QStringLiteral("%1 Nothing was copied, saved or sent. Try Refresh, or email %2 and say what you were doing.").arg(why, SUPPORT));
 	error_->setVisible(!ok);
 	copy_->setEnabled(ok);
 	save_->setEnabled(ok);
 	email_->setEnabled(ok);
-	log_->setText(log_->isChecked() && ok ? QStringLiteral("Include recent plugin log (%1 line%2)").arg(report_.logLines).arg(report_.logLines == 1 ? QString() : QStringLiteral("s"))
-					      : QStringLiteral("Include recent plugin log"));
-	// "Removed before showing: …", from the report's own line.
-	const QRegularExpression removedLine(QStringLiteral("Removed before you saw this: ([^\\n]*)\\."));
-	const auto m = removedLine.match(report_.text);
-	QString removed = m.hasMatch() ? m.captured(1).toHtmlEscaped().replace(QStringLiteral(", "), QStringLiteral(" · ")) : QStringLiteral("nothing needed removing");
-	removed_->setText(QStringLiteral("<b>Removed before showing:</b> %1. Stream keys, tokens and web-address secrets are always removed.").arg(removed));
+	// The count is what the switch adds, ticked or not.
+	log_->setText(report_.logLines > 0 ? QStringLiteral("Include recent plugin &log (%1 line%2)").arg(report_.logLines).arg(report_.logLines == 1 ? QString() : QStringLiteral("s"))
+					   : QStringLiteral("Include recent plugin &log"));
+	// "Removed before showing: …", from the report's own header line (the first lines; never
+	// from a name or log line further down).
+	QString removed;
+	const QStringList head = report_.text.left(1024).split(QLatin1Char('\n')).mid(0, 6);
+	const QString prefix = QStringLiteral("Nothing was uploaded. Removed before you saw this: ");
+	for (const QString &line : head)
+		if (line.startsWith(prefix) && line.endsWith(QLatin1Char('.')))
+			removed = line.mid(prefix.size(), line.size() - prefix.size() - 1);
+	removed_->setText(removed.isEmpty() ? QStringLiteral("<b>Nothing needed removing.</b> Stream keys, tokens and web-address secrets are always removed.")
+					    : QStringLiteral("<b>Removed before showing:</b> %1. Stream keys, tokens and web-address secrets are always removed.")
+						      .arg(removed.toHtmlEscaped().replace(QStringLiteral(", "), QStringLiteral(" · "))));
 	removed_->setVisible(ok);
 	const double kb = report_.text.toUtf8().size() / 1024.0;
 	meta_->setText(ok ? QStringLiteral("%1 KB · %2 audio source%3 · read-only").arg(kb, 0, 'f', 1).arg(report_.sources).arg(report_.sources == 1 ? QString() : QStringLiteral("s")) : QString());
 	const QDateTime now = QDateTime::currentDateTime();
-	generated_->setText(QStringLiteral("Generated %1 (%2 UTC) ·").arg(now.toString(QStringLiteral("HH:mm:ss")), now.toUTC().toString(QStringLiteral("HH:mm:ss"))));
+	generated_->setText(QStringLiteral("Generated %1 %2 (%3 UTC) ·")
+				    .arg(now.toString(QStringLiteral("HH:mm:ss")), now.timeZoneAbbreviation(), now.toUTC().toString(QStringLiteral("HH:mm:ss"))));
+	generated_->setVisible(ok);
 	done_->hide();
+}
+
+bool DebugDialog::eventFilter(QObject *watched, QEvent *event)
+{
+	// The preview with nothing selected: ⌘C/Ctrl+C copies the whole report (the text box would
+	// take the key and copy nothing). A selection copies just that, as text boxes do.
+	if (watched == text_ && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+		auto *k = static_cast<QKeyEvent *>(event);
+		if (k->matches(QKeySequence::Copy) && !text_->textCursor().hasSelection()) {
+			if (event->type() == QEvent::KeyPress)
+				copy();
+			event->accept();
+			return true;
+		}
+	}
+	return QDialog::eventFilter(watched, event);
 }
 
 void DebugDialog::copy()
 {
 	if (!report_.ok)
 		return;
-	QGuiApplication::clipboard()->setText(report_.text);
+	if (!toClipboard || !toClipboard(report_.text)) {
+		say(QStringLiteral("Couldn't copy: another app may be using the clipboard. Try again, or Save to file…"));
+		return;
+	}
 	say(QStringLiteral("✓ Copied. Paste it into an email to %1.").arg(SUPPORT));
 }
 
@@ -216,15 +278,19 @@ bool DebugDialog::saveTo(const QString &path)
 {
 	if (!report_.ok || path.isEmpty())
 		return false;
+	const QString name = QFileInfo(path).fileName(); // not the folder: it holds your user name
 	QFile f(path);
-	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-		say(QStringLiteral("Couldn't save to %1: %2").arg(QDir::toNativeSeparators(path), f.errorString()));
+	// Only you can read it (a new file; an old one is narrowed too). Windows: as its folder allows.
+	const auto mine = QFileDevice::ReadOwner | QFileDevice::WriteOwner;
+	if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate, mine)) {
+		say(QStringLiteral("Couldn't save %1: %2").arg(name, f.errorString()));
 		return false;
 	}
-	const QByteArray bytes = report_.text.toUtf8(); // the same bytes Copy puts on the clipboard
+	f.setPermissions(mine);
+	const QByteArray bytes = report_.text.toUtf8(); // the bytes Copy puts on the clipboard, and the preview shows
 	const bool ok = f.write(bytes) == bytes.size();
 	f.close();
-	say(ok ? QStringLiteral("✓ Saved to %1").arg(QDir::toNativeSeparators(path)) : QStringLiteral("Couldn't save all of it to %1.").arg(QDir::toNativeSeparators(path)));
+	say(ok ? QStringLiteral("✓ Saved as %1. Attach it to an email to %2.").arg(name, SUPPORT) : QStringLiteral("Couldn't save all of %1.").arg(name));
 	return ok;
 }
 
@@ -242,8 +308,12 @@ void DebugDialog::email()
 	if (!report_.ok)
 		return;
 	// Copy first: the draft only says where to paste it (a report is too big for a mailto: link,
-	// and the link would hand it to whatever app handles mailto).
-	QGuiApplication::clipboard()->setText(report_.text);
+	// and the link would hand it to whatever app handles mailto). Not copied, no draft: it would
+	// ask for a paste of whatever was on the clipboard before.
+	if (!toClipboard || !toClipboard(report_.text)) {
+		say(QStringLiteral("Couldn't copy: another app may be using the clipboard. Try again, or Save to file…"));
+		return;
+	}
 	QUrl url(QStringLiteral("mailto:") + SUPPORT);
 	QUrlQuery q;
 	q.addQueryItem(QStringLiteral("subject"), QStringLiteral("Faders debug info"));
@@ -251,14 +321,17 @@ void DebugDialog::email()
 	url.setQuery(q);
 	const bool opened = openUrl && openUrl(url);
 	// Said either way: a missing mail app may not report failure (macOS asks the user instead).
-	say(opened ? QStringLiteral("✓ Copied, and a draft to %1 should open: paste the report into it. No mail app? Email it to %1 from wherever you write email.").arg(SUPPORT)
-		   : QStringLiteral("✓ Copied. No mail app opened: email it to %1 from wherever you write email.").arg(SUPPORT));
+	say(opened ? QStringLiteral("✓ Copied. Paste it into the draft, or into any email to %1.").arg(SUPPORT)
+		   : QStringLiteral("✓ Copied. No mail app opened: paste it into an email to %1.").arg(SUPPORT));
 }
 
 void DebugDialog::say(const QString &text)
 {
 	done_->setText(text);
 	done_->show();
+	// Spoken as it is (debug-info NOTE: "✓ Copied" is announced as text).
+	QAccessibleAnnouncementEvent ev(done_, text);
+	QAccessible::updateAccessibility(&ev);
 }
 
 } // namespace fdr

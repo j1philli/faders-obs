@@ -37,22 +37,25 @@ public:
 	void rebuild();
 	// Write the report as shown; false if there's none (fail closed) or the file can't be written.
 	bool saveTo(const QString &path);
-	// Swappable for the tests: where Save writes ("" = cancelled), how a mailto: link is opened.
+	// Swappable for the tests: where Save writes ("" = cancelled), how a mailto: link is opened,
+	// and putting text on the clipboard (false if it didn't take: another app holding it).
 	std::function<QString()> chooseFile;
 	std::function<bool(const QUrl &)> openUrl;
+	std::function<bool(const QString &)> toClipboard;
 
 private:
 	void copy();
 	void save();
 	void email();
 	void say(const QString &text);
+	bool eventFilter(QObject *watched, QEvent *event) override;
 
 	Backend *backend_;
 	DebugReport report_;
 	QCheckBox *names_, *log_;
-	QLabel *removed_, *error_, *meta_, *generated_, *done_;
+	QLabel *heading_, *removed_, *error_, *meta_, *generated_, *done_;
 	QPlainTextEdit *text_;
-	QPushButton *copy_, *save_, *email_;
+	QPushButton *copy_, *save_, *email_, *refresh_;
 };
 
 } // namespace fdr

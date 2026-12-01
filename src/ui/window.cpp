@@ -414,6 +414,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	// Debug info… (c-refined-1's footer): a preview of what would be shared; nothing uploads.
 	auto *debug = new QPushButton(QStringLiteral("Debug info…"), footerBar);
 	debug->setObjectName(QStringLiteral("debugInfo"));
+	debug->setAccessibleName(QStringLiteral("Debug info"));
 	debug->setAutoDefault(false);
 	debug->setToolTip(QStringLiteral("See, copy or save what Faders support would need. Nothing is sent automatically."));
 	connect(debug, &QPushButton::clicked, this, &Window::openDebugInfo);

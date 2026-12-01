@@ -183,13 +183,11 @@ struct ctx {
 	fdr_redact_counts removed;
 };
 
-// One free-text field, ready to print: anonymized (names off), then redacted. Counted once.
-static char *text(struct ctx *c, const char *s)
+// Redacted, and what went counted once.
+static char *redacted(struct ctx *c, const char *s)
 {
-	char *a = c->in->names ? dup_str(s) : anonymize(&c->names, s);
 	fdr_redact_counts k;
-	char *r = fdr_redact(a, &c->in->redact, &k);
-	free(a);
+	char *r = fdr_redact(s, &c->in->redact, &k);
 	c->removed.plugin_key += k.plugin_key;
 	c->removed.stream_key += k.stream_key;
 	c->removed.urls += k.urls;
@@ -197,6 +195,70 @@ static char *text(struct ctx *c, const char *s)
 	c->removed.emails += k.emails;
 	c->removed.paths += k.paths;
 	c->removed.ips += k.ips;
+	return r;
+}
+
+// One free-text field, ready to print: anonymized (names off), then redacted.
+static char *text(struct ctx *c, const char *s)
+{
+	char *a = c->in->names ? dup_str(s) : anonymize(&c->names, s);
+	char *r = redacted(c, a);
+	free(a);
+	return r;
+}
+
+// A log line's marked names (logring.h, FDR_LOGNAME): with names on, just the marks go; with
+// names off, each is its alias, or "[name]" for one this snapshot doesn't have (a source since
+// deleted, a scene), and the text between them is anonymized like any other. A mark cut off by
+// the line's length runs to its end.
+static void plain_part(const struct ctx *c, struct out *o, const char *p, size_t n)
+{
+	if (!n)
+		return;
+	char *part = malloc(n + 1);
+	if (!part)
+		abort();
+	memcpy(part, p, n);
+	part[n] = 0;
+	if (c->in->names) {
+		out_str(o, part);
+	} else {
+		char *a = anonymize(&c->names, part);
+		out_str(o, a);
+		free(a);
+	}
+	free(part);
+}
+
+static char *log_text(struct ctx *c, const char *s)
+{
+	struct out o = {0};
+	out_str(&o, "");
+	const char *p = s ? s : "";
+	while (*p) {
+		size_t plain = strcspn(p, "\x1d\x1e");
+		plain_part(c, &o, p, plain);
+		p += plain;
+		if (*p == FDR_LOGNAME_CLOSE) { // a close without an open: dropped
+			p++;
+			continue;
+		}
+		if (!*p)
+			break;
+		const char *name = p + 1, *end = strchr(name, FDR_LOGNAME_CLOSE);
+		size_t n = end ? (size_t)(end - name) : strlen(name);
+		char *one = malloc(n + 1);
+		if (!one)
+			abort();
+		memcpy(one, name, n);
+		one[n] = 0;
+		const char *a = c->in->names ? one : alias_of(&c->names, one);
+		out_str(&o, a ? a : "[name]");
+		free(one);
+		p = name + n + (end ? 1 : 0);
+	}
+	char *r = redacted(c, o.s);
+	free(o.s);
 	return r;
 }
 
@@ -393,6 +455,12 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 				alias_add(&c.names, saved, a);
 			}
 		}
+		for (int i = 0, earlier = 0; i < in->n_former_faders; i++) {
+			if (in->former_faders[i] && *in->former_faders[i] && !alias_of(&c.names, in->former_faders[i])) {
+				snprintf(a, sizeof(a), "Earlier fader %d", ++earlier);
+				alias_add(&c.names, in->former_faders[i], a);
+			}
+		}
 		alias_add(&c.names, in->channel, "[channel]");
 	}
 
@@ -426,7 +494,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 	char *config_dir = text(&c, in->config_dir);
 	char *module_dir = text(&c, in->module_dir);
 	for (int i = 0; i < in->n_log; i++)
-		logmsg[i] = text(&c, in->log[i].msg);
+		logmsg[i] = log_text(&c, in->log[i].msg);
 
 	struct tm utc, local;
 	utc_tm(in->now, &utc);
@@ -655,7 +723,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 
 	// ── Log ──
 	if (in->log_left_out) {
-		out_str(&o, "\nThe plugin log was left out.\n");
+		out_str(&o, "\n**Recent plugin log**: left out.\n");
 	} else {
 	out_fmt(&o, "\n**Recent plugin log** (last %d of %llu, UTC)\n\n```text\n", in->n_log, (unsigned long long)in->log_total);
 	for (int i = 0; i < in->n_log; i++) {
@@ -808,7 +876,10 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		out_str(&o, "}");
 	}
 	out_fmt(&o, "%s]},\n", listed ? "\n  " : "");
-	out_fmt(&o, " \"log\": {\"total\": %llu, \"lines\": [", (unsigned long long)in->log_total);
+	if (in->log_left_out)
+		out_str(&o, " \"log\": {\"left_out\": true, \"lines\": [");
+	else
+		out_fmt(&o, " \"log\": {\"total\": %llu, \"lines\": [", (unsigned long long)in->log_total);
 	for (int i = 0; i < in->n_log; i++) {
 		struct tm t;
 		utc_tm(in->log[i].time_s, &t);
