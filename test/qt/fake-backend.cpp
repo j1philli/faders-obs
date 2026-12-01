@@ -1,0 +1,234 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "fake-backend.hpp"
+
+#include <QByteArray>
+#include <vector>
+
+namespace fdr::test {
+
+namespace {
+struct List {
+	std::vector<QByteArray> bytes;
+	std::vector<const char *> ptrs;
+	fdr_fader_list list{};
+	List(const QStringList &names, int allowance)
+	{
+		for (const auto &n : names)
+			bytes.push_back(n.toUtf8());
+		for (const auto &b : bytes)
+			ptrs.push_back(b.constData());
+		const int n = int(ptrs.size());
+		list = {ptrs.data(), n, allowance > 0 && allowance < n ? allowance : n};
+	}
+};
+} // namespace
+
+Snapshot FakeBackend::snapshot()
+{
+	snapshots++;
+	Snapshot s;
+	s.version = QStringLiteral("0.4.1");
+	s.key = key;
+	s.enabled = enabled;
+	s.onlyLive = onlyLive;
+	s.plan = plan;
+	s.allowance = allowance;
+	s.status.tone = Tone::Ok;
+	s.status.title = QStringLiteral("Connected as testchannel");
+	s.status.detailHtml = QStringLiteral("No one is mixing yet.");
+	List l(faders, allowance);
+	const QByteArray split = splitFader.toUtf8();
+	const QByteArray planBytes = plan.toUtf8();
+	fdr_account acc{planBytes.constData(), true, youtube};
+
+	// The split fader's chosen sources: the first of each platform saved on it.
+	QString tw, yt;
+	for (const auto &src : sources)
+		if (src.placed && !splitFader.isEmpty() && src.fader.compare(splitFader, Qt::CaseInsensitive) == 0) {
+			if (src.platform == QLatin1String("twitch") && tw.isEmpty())
+				tw = src.uuid;
+			if (src.platform == QLatin1String("youtube") && yt.isEmpty())
+				yt = src.uuid;
+		}
+	fdr_split_input in{&l.list, split.constData(), youtubeTrack, acc, !tw.isEmpty(), !yt.isEmpty(), 0};
+	fdr_split_state st{};
+	fdr_split_evaluate(&in, &st);
+	s.split.fader = st.fader >= 0 ? faders[st.fader] : QString();
+	s.split.lane = st.fader;
+	s.split.on = st.on;
+	s.split.why = QString::fromUtf8(fdr_split_why_name(st.why));
+	s.split.track = youtubeTrack;
+	s.split.twitch = tw;
+	s.split.youtube = yt;
+
+	for (int i = 0; i < faders.size(); i++) {
+		Fader f;
+		f.name = faders[i];
+		f.locked = i >= l.list.open;
+		f.unlockPlan = f.locked ? QString::fromUtf8(fdr_plan_for_faders(i + 1)) : QString();
+		const QByteArray name = faders[i].toUtf8();
+		const fdr_split_gate g = fdr_split_gate(&acc, &l.list, split.constData(), name.constData());
+		f.splitGate = g == FDR_SPLIT_GATE_OK ? QString() : QString::fromUtf8(fdr_split_gate_text(g));
+		s.faders.push_back(f);
+	}
+	for (const auto &src : sources) {
+		Source o;
+		o.uuid = src.uuid;
+		o.name = src.name;
+		o.kind = src.kind;
+		o.kindName = src.kindName;
+		o.platform = src.platform;
+		o.scenes = src.scenes;
+		const fdr_saved saved = !src.placed ? FDR_SAVED_NEW : src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
+		o.saved = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
+		const QByteArray fname = src.fader.toUtf8();
+		fdr_state state;
+		int lane = fdr_place_effective(&l.list, saved, fname.constData(), false, &state);
+		if (state == FDR_STATE_LOCKED || state == FDR_STATE_DROPPED)
+			lane = fdr_place_find(&l.list, fname.constData());
+		o.state = QString::fromUtf8(fdr_state_name(state));
+		if (state == FDR_STATE_ON_FADER && !splitFader.isEmpty()) {
+			const QByteArray plat = src.platform.toUtf8();
+			const bool chosen = src.uuid == tw || src.uuid == yt;
+			const fdr_split_role role = fdr_split_role(&st, split.constData(), fname.constData(), fdr_platform_parse(plat.constData()), chosen);
+			if (role == FDR_SPLIT_ROLE_PARKED || role == FDR_SPLIT_ROLE_EXTRA) {
+				lane = -1;
+				o.state = QString::fromUtf8(fdr_split_role_name(role));
+			}
+		}
+		o.lane = lane;
+		s.sources.push_back(o);
+	}
+	return s;
+}
+
+bool FakeBackend::move(const QString &uuid, const QString &value, QString *error)
+{
+	FakeSource *src = nullptr;
+	for (auto &s : sources)
+		if (s.uuid == uuid)
+			src = &s;
+	List l(faders, allowance);
+	const QByteArray v = value.toUtf8(), split = splitFader.toUtf8();
+	auto refuse = [&](const QString &why) {
+		refusals++;
+		if (error)
+			*error = QStringLiteral("Couldn't move \"%1\": %2").arg(src ? src->name : QStringLiteral("?"), why);
+		return false;
+	};
+	fdr_platform p = FDR_PLATFORM_ALL;
+	char fader[FDR_PLACE_NAME_MAX];
+	if (fdr_split_value_decode(v.constData(), nullptr, nullptr, 0)) {
+		const fdr_split_reject r = fdr_split_check_pick(&l.list, split.constData(), v.constData(), &p, fader, sizeof(fader));
+		if (r != FDR_SPLIT_OK || !src)
+			return refuse(QStringLiteral("only a fader with \"Two sources: one per platform\" takes a source per platform."));
+		const QString plat = QString::fromUtf8(fdr_platform_name(p));
+		for (auto &o : sources)
+			if (&o != src && o.placed && o.fader.compare(QString::fromUtf8(fader), Qt::CaseInsensitive) == 0 && o.platform == plat) {
+				o.fader.clear();
+				o.platform.clear();
+			}
+		src->placed = true;
+		src->fader = QString::fromUtf8(fader);
+		src->platform = plat;
+		moves++;
+		emit changed();
+		return true;
+	}
+	fdr_value kind;
+	int idx;
+	const fdr_reject r = fdr_place_check(&l.list, v.constData(), &kind, fader, &idx);
+	if (r == FDR_REJECT_LOCKED)
+		return refuse(QStringLiteral("\"%1\" isn't in your plan, so it plays in Everything else.").arg(QString::fromUtf8(fader)));
+	if (r != FDR_OK)
+		return refuse(QStringLiteral("there's no fader called that any more."));
+	if (kind == FDR_VALUE_FADER && fdr_split_check_move(split.constData(), fader) == FDR_SPLIT_REJECT_ONLY_TWO)
+		return refuse(QStringLiteral("\"%1\" takes one Twitch source and one YouTube source.").arg(QString::fromUtf8(fader)));
+	if (!src)
+		return refuse(QStringLiteral("it no longer exists."));
+	if (kind == FDR_VALUE_KEEP)
+		return true;
+	src->placed = kind != FDR_VALUE_NEW;
+	src->fader = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
+	src->platform.clear();
+	moves++;
+	emit changed();
+	return true;
+}
+
+bool FakeBackend::setFaders(const QStringList &names, QString *error)
+{
+	for (int i = 0; i < names.size(); i++) {
+		std::vector<QByteArray> others;
+		std::vector<const char *> ptrs;
+		for (int j = 0; j < names.size(); j++)
+			if (j != i)
+				others.push_back(names[j].toUtf8());
+		for (const auto &b : others)
+			ptrs.push_back(b.constData());
+		const QByteArray n = names[i].toUtf8();
+		const fdr_name_problem p = fdr_name_check(n.constData(), ptrs.data(), int(ptrs.size()));
+		if (p != FDR_NAME_OK) {
+			if (error)
+				*error = QString::fromUtf8(fdr_name_problem_text(p));
+			return false;
+		}
+	}
+	// A rename in place (same count, one name changed) keeps what was on it.
+	if (names.size() == faders.size())
+		for (int i = 0; i < names.size(); i++)
+			if (names[i] != faders[i] && !faders.contains(names[i], Qt::CaseInsensitive) && !names.contains(faders[i], Qt::CaseInsensitive)) {
+				for (auto &s : sources)
+					if (s.placed && s.fader.compare(faders[i], Qt::CaseInsensitive) == 0)
+						s.fader = names[i];
+				if (splitFader.compare(faders[i], Qt::CaseInsensitive) == 0)
+					splitFader = names[i];
+			}
+	faders = names;
+	emit changed();
+	return true;
+}
+
+bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
+{
+	if (!on) {
+		if (splitFader.compare(fader, Qt::CaseInsensitive) == 0) {
+			for (auto &s : sources)
+				if (s.placed && s.fader.compare(fader, Qt::CaseInsensitive) == 0 && s.platform == QLatin1String("youtube"))
+					s.fader.clear();
+			for (auto &s : sources)
+				s.platform.clear();
+			splitFader.clear();
+		}
+		emit changed();
+		return true;
+	}
+	List l(faders, allowance);
+	const QByteArray planBytes = plan.toUtf8(), split = splitFader.toUtf8(), name = fader.toUtf8();
+	fdr_account acc{planBytes.constData(), true, youtube};
+	int on_fader = 0;
+	FakeSource *only = nullptr;
+	for (auto &s : sources)
+		if (s.placed && s.fader.compare(fader, Qt::CaseInsensitive) == 0) {
+			on_fader++;
+			only = &s;
+		}
+	const fdr_split_reject r = fdr_split_check_tick(&acc, &l.list, split.constData(), name.constData(), on_fader);
+	if (r != FDR_SPLIT_OK) {
+		if (error)
+			*error = QStringLiteral("Couldn't give \"%1\" two sources: %2").arg(fader, QString::fromUtf8(fdr_split_reject_name(r)));
+		return false;
+	}
+	splitFader = fader;
+	if (on_fader == 1)
+		only->platform = QStringLiteral("twitch");
+	emit changed();
+	return true;
+}
+
+} // namespace fdr::test

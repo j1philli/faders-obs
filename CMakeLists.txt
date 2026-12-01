@@ -253,6 +253,27 @@ else()
 endif()
 add_dependencies(faders-identity faders)
 
+# Fader names as a rename is checked, and the plan that opens a fader (src/names.c, no OBS).
+add_executable(faders-names-test test/names-test.c src/names.c)
+target_include_directories(faders-names-test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+add_test(NAME names COMMAND faders-names-test)
+
+# What Tools → Faders' window reads and does, through the real plugin (test/panel.c, headless).
+add_executable(faders-panel test/panel.c)
+target_include_directories(faders-panel PRIVATE ${OBS_INCLUDES})
+target_compile_definitions(faders-panel PRIVATE FADERS_PLUGIN_BIN="${PLUGIN_BIN}" FADERS_PLUGIN_DATA="${PLUGIN_DATA}" FADERS_GRAPHICS_MODULE="${GRAPHICS_MODULE}")
+if(APPLE)
+  target_link_options(faders-panel PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
+  target_link_libraries(faders-panel PRIVATE "-framework libobs")
+else()
+  target_link_libraries(faders-panel PRIVATE ${OBS_IMPORT_LIBS})
+  target_compile_options(faders-panel PRIVATE ${CLANG_CL_SHIM})
+endif()
+add_dependencies(faders-panel faders)
+foreach(scenario model locked moves faders split settings changes)
+  add_test(NAME panel-${scenario} COMMAND faders-panel ${scenario})
+endforeach()
+
 # The minimum OBS version (src/obs-version.h, no OBS), and every doc and installer saying it.
 add_executable(faders-obs-version-test test/obs-version-test.c)
 target_include_directories(faders-obs-version-test PRIVATE "${CMAKE_SOURCE_DIR}/src")

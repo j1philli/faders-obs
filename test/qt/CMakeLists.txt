@@ -5,7 +5,7 @@
 #   cmake -S test/qt -B build-qt -DCMAKE_PREFIX_PATH="$PWD/.deps/qt6-test" && cmake --build build-qt
 #   ctest --test-dir build-qt --output-on-failure
 cmake_minimum_required(VERSION 3.24)
-project(faders-qt-tests LANGUAGES CXX)
+project(faders-qt-tests LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -16,15 +16,22 @@ find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Test)
 
 set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
 # The window's own code: everything under src/ui that doesn't talk to OBS.
-set(FADERS_UI_SOURCES "${SRC}/ui/window.cpp" "${SRC}/ui/window.hpp")
+file(GLOB FADERS_UI_SOURCES CONFIGURE_DEPENDS "${SRC}/ui/*.cpp" "${SRC}/ui/*.hpp")
+list(FILTER FADERS_UI_SOURCES EXCLUDE REGEX "/(frontend|obs-backend)\\.(cpp|h)$")
+# The plugin's own rules, plain C: the stand-in backend checks moves with them.
+set(FADERS_RULES "${SRC}/placement.c" "${SRC}/split.c" "${SRC}/names.c")
+enable_language(C)
+set(CMAKE_C_STANDARD 17)
+add_library(faders-rules STATIC ${FADERS_RULES})
+target_include_directories(faders-rules PUBLIC "${SRC}")
 
 enable_testing()
 # One screen of 1920×1080 (the offscreen platform's default is 800×600, smaller than the window).
 set(OFFSCREEN "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/offscreen.json")
-foreach(name window-shell)
-  add_executable(faders-${name}-test ${name}-test.cpp ${FADERS_UI_SOURCES})
-  target_include_directories(faders-${name}-test PRIVATE "${SRC}")
-  target_link_libraries(faders-${name}-test PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
+foreach(name window-shell lanes)
+  add_executable(faders-${name}-test ${name}-test.cpp fake-backend.cpp fake-backend.hpp ${FADERS_UI_SOURCES})
+  target_include_directories(faders-${name}-test PRIVATE "${SRC}" "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(faders-${name}-test PRIVATE faders-rules Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)
   add_test(NAME qt-${name} COMMAND faders-${name}-test)
   set_tests_properties(qt-${name} PROPERTIES ENVIRONMENT "${OFFSCREEN}")
 endforeach()
