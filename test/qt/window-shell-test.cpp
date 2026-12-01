@@ -65,7 +65,7 @@ private slots:
 			for (auto *b : box->buttons()) {
 				const auto role = box->buttonRole(b);
 				QVERIFY2(role != QDialogButtonBox::AcceptRole && role != QDialogButtonBox::ApplyRole && role != QDialogButtonBox::ResetRole &&
-						 role != QDialogButtonBox::DestructiveRole,
+						 role != QDialogButtonBox::DestructiveRole && role != QDialogButtonBox::RejectRole,
 					 qPrintable(b->text()));
 			}
 	}
@@ -141,8 +141,44 @@ private slots:
 		QVERIFY(QTest::qWaitForWindowExposed(&again));
 		bool on_a_screen = false;
 		for (QScreen *s : QGuiApplication::screens())
-			on_a_screen = on_a_screen || s->availableGeometry().intersects(again.frameGeometry());
+			on_a_screen = on_a_screen || s->availableGeometry().contains(again.frameGeometry());
 		QVERIFY2(on_a_screen, qPrintable(QStringLiteral("%1,%2").arg(again.x()).arg(again.y())));
+	}
+
+	// Mostly off the edge (a monitor arrangement changed): the whole window, title bar included,
+	// comes back on the screen.
+	void comesBackWholeWhenHalfOff()
+	{
+		const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
+		QByteArray saved;
+		{
+			fdr::Window w;
+			w.show();
+			QVERIFY(QTest::qWaitForWindowExposed(&w));
+			w.move(avail.right() - 200, avail.top() - 40);
+			QCoreApplication::processEvents();
+			saved = w.saveState();
+		}
+		fdr::Window again;
+		again.restoreState(saved);
+		again.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&again));
+		QVERIFY2(avail.contains(again.frameGeometry()), qPrintable(QStringLiteral("%1,%2 %3x%4").arg(again.x()).arg(again.y()).arg(again.width()).arg(again.height())));
+	}
+
+	// A size saved smaller than the design (an older build, a hand-edited file) comes back at the design size.
+	void undersizedStateComesBackAtTheDesign()
+	{
+		QWidget plain;
+		plain.resize(400, 300);
+		plain.move(50, 50);
+		plain.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&plain));
+		const QByteArray small = plain.saveGeometry();
+		fdr::Window w;
+		QVERIFY(w.restoreState(small));
+		QVERIFY(w.width() >= fdr::Window::designSize().width());
+		QVERIFY(w.height() >= fdr::Window::designSize().height());
 	}
 
 	void garbageStateIsIgnored()
@@ -162,6 +198,9 @@ private slots:
 		QVERIFY(QTest::qWaitForWindowExposed(&w));
 		spy.clear();
 		w.resize(w.width() + 20, w.height() + 20);
+		QTRY_VERIFY(spy.count() > 0);
+		spy.clear();
+		w.move(w.x() + 30, w.y() + 30);
 		QTRY_VERIFY(spy.count() > 0);
 		spy.clear();
 		w.hide();

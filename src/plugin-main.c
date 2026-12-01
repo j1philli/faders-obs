@@ -2309,6 +2309,8 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	fdr_window_shutdown(); // normally already done on OBS_FRONTEND_EVENT_EXIT
+	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	obs_remove_tick_callback(watch_status, NULL);
 	connect_source_signals(false);
 	if (settings_source)

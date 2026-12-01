@@ -21,6 +21,7 @@
 #include <QTimer>
 
 namespace {
+fdr_window_host host_copy;
 const fdr_window_host *host;
 QPointer<fdr::Window> window;
 QPointer<QTimer> save_timer;
@@ -36,7 +37,8 @@ extern "C" bool fdr_window_init(const struct fdr_window_host *h)
 {
 	if (!qApp || !obs_frontend_get_main_window())
 		return false;
-	host = h;
+	host_copy = *h;
+	host = &host_copy;
 	return true;
 }
 
@@ -61,6 +63,8 @@ extern "C" void fdr_window_show(void)
 				host->open_classic();
 		});
 	}
+	if (window->isMinimized())
+		window->showNormal(); // Tools → Faders brings back a minimized window
 	window->show();
 	window->raise();
 	window->activateWindow();

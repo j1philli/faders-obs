@@ -11,6 +11,9 @@
 #include "window.hpp"
 
 #include <QFrame>
+#include <QGuiApplication>
+#include <QScreen>
+#include <algorithm>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -48,7 +51,10 @@ Window::Window(QWidget *parent) : QWidget(parent, Qt::Window)
 	bodyLayout->addStretch(1);
 	auto *title = new QLabel(QStringLiteral("Faders"), body);
 	QFont big = title->font();
-	big.setPointSizeF(big.pointSizeF() * 1.4);
+	if (big.pointSizeF() > 0)
+		big.setPointSizeF(big.pointSizeF() * 1.4);
+	else if (big.pixelSize() > 0) // a theme that sizes fonts in px
+		big.setPixelSize(int(big.pixelSize() * 1.4));
 	big.setWeight(QFont::DemiBold);
 	title->setFont(big);
 	title->setAlignment(Qt::AlignHCenter);
@@ -96,7 +102,31 @@ bool Window::restoreState(const QByteArray &state)
 		return false;
 	if (width() < minimumWidth() || height() < minimumHeight())
 		resize(std::max(width(), minimumWidth()), std::max(height(), minimumHeight()));
+	keepOnScreen();
 	return true;
+}
+
+// restoreGeometry only makes sure some of the window is on a screen; put all of it (title bar
+// first) on the screen it's mostly on, so a monitor layout change never leaves it out of reach.
+void Window::keepOnScreen()
+{
+	const QRect frame = frameGeometry();
+	QScreen *best = QGuiApplication::screenAt(frame.center());
+	if (!best)
+		best = QGuiApplication::primaryScreen();
+	if (!best)
+		return;
+	const QRect avail = best->availableGeometry();
+	const QSize extra = frame.size() - geometry().size(); // the title bar and borders
+	QRect g = geometry();
+	g.setWidth(std::min(g.width(), std::max(minimumWidth(), avail.width() - extra.width())));
+	g.setHeight(std::min(g.height(), std::max(minimumHeight(), avail.height() - extra.height())));
+	const int top = avail.top() + (frame.top() < geometry().top() ? geometry().top() - frame.top() : 0);
+	const int left = avail.left() + (geometry().left() - frame.left());
+	g.moveLeft(std::clamp(g.left(), left, std::max(left, avail.right() - g.width() - (frame.right() - geometry().right()) + 1)));
+	g.moveTop(std::clamp(g.top(), top, std::max(top, avail.bottom() - g.height() - (frame.bottom() - geometry().bottom()) + 1)));
+	if (g != geometry())
+		setGeometry(g);
 }
 
 void Window::moveEvent(QMoveEvent *event)

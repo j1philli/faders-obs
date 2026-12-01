@@ -48,6 +48,7 @@ protected:
 	void hideEvent(QHideEvent *event) override;
 
 private:
+	void keepOnScreen();
 	QPushButton *close_ = nullptr;
 };
 
