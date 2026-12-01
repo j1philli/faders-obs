@@ -125,7 +125,7 @@ void Chip::paintEvent(QPaintEvent *)
 	p.setBrush(fill);
 	p.drawRoundedRect(r, 3, 3);
 	if (hasFocus()) { // 2 px ring in the theme's highlight colour
-		p.setPen(QPen(t.focus, 2));
+		p.setPen(QPen(selected_ ? t.text : t.focus, 2));
 		p.setBrush(Qt::NoBrush);
 		p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 3, 3);
 	}

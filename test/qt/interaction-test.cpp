@@ -10,6 +10,8 @@
 #include <QtTest/QtTest>
 #include <QAbstractButton>
 #include <QAbstractItemView>
+#include <QCheckBox>
+#include <QToolButton>
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -42,6 +44,7 @@ class InteractionTest : public QObject {
 		b.add(QStringLiteral("Raid alert"), QStringLiteral("browser_source"));
 		b.byName(QStringLiteral("Raid alert"))->scenes = {QStringLiteral("Alerts"), QStringLiteral("BRB")};
 	}
+	static void clear(fdr::Window &w) { w.clearSelection(); }
 	static QString uuid(FakeBackend &b, const char *name) { return b.byName(QString::fromUtf8(name))->uuid; }
 	static QString fader(FakeBackend &b, const char *name)
 	{
@@ -142,6 +145,11 @@ private slots:
 		QTest::keyClicks(search, QStringLiteral("2"));
 		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
 		QCOMPARE(search->text(), QStringLiteral("2"));
+		// Even a key that reaches the window itself while a field has focus (the field didn't take
+		// it) moves nothing.
+		QKeyEvent two(QEvent::KeyPress, Qt::Key_2, Qt::NoModifier, QStringLiteral("2"));
+		QApplication::sendEvent(&w, &two);
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
 		// Nor in a lane's rename field.
 		w.lane(0)->startRename();
 		QTest::keyClicks(w.lane(0)->renameField(), QStringLiteral("1"));
@@ -184,11 +192,19 @@ private slots:
 		QVERIFY(arena->accessibleName().contains(QStringLiteral("selected")));
 		QTest::mouseClick(capture, Qt::LeftButton, Qt::ControlModifier); // toggles off
 		QCOMPARE(w.selectedChips().size(), 1);
+		QTest::mouseClick(arena, Qt::LeftButton);                        // the range starts here
 		QTest::mouseClick(capture, Qt::LeftButton, Qt::ShiftModifier); // a range in the lane
 		QCOMPARE(w.selectedChips().size(), 3);
 		QLabel *bar = w.findChild<QLabel *>(QStringLiteral("selectionText"));
 		QVERIFY(bar && bar->isVisibleTo(&w));
 		QCOMPARE(bar->text(), QStringLiteral("3 selected in Game"));
+		// Ctrl+click sets where a Shift range starts, as in file lists.
+		clear(w);
+		QTest::mouseClick(card, Qt::LeftButton, Qt::ControlModifier);
+		QTest::mouseClick(capture, Qt::LeftButton, Qt::ShiftModifier);
+		QCOMPARE(w.selectedChips().size(), 2);
+		QTest::mouseClick(arena, Qt::LeftButton);
+		QTest::mouseClick(capture, Qt::LeftButton, Qt::ShiftModifier);
 		QTest::keyClick(capture, Qt::Key_4); // all of them
 		QCOMPARE(fader(b, "Arena crowd"), QStringLiteral("Effects"));
 		QCOMPARE(fader(b, "Capture card"), QStringLiteral("Effects"));
@@ -265,6 +281,9 @@ private slots:
 		search->setFocus();
 		QTest::keyClicks(search, QStringLiteral("ab"));
 		QTest::keyClick(search, Qt::Key_Z, Qt::ControlModifier); // the field's own undo
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
+		QKeyEvent undo(QEvent::KeyPress, Qt::Key_Z, Qt::ControlModifier);
+		QApplication::sendEvent(&w, &undo); // reaching the window while typing: still not a move undo
 		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
 	}
 
@@ -343,6 +362,8 @@ private slots:
 		QApplication::sendEvent(effects, &enter);
 		QLabel *hint = effects->findChild<QLabel *>(QStringLiteral("dropHint"));
 		QVERIFY(hint && hint->text().contains(QStringLiteral("Locked")));
+		w.findChild<QToolButton *>(QStringLiteral("lockedToggle"))->click(); // open the group: the hint is on screen
+		QVERIFY(hint->isVisible());
 		QVERIFY(hint->text().contains(QStringLiteral("Pro")));
 		QVERIFY(!dropOn(effects, QPoint(5, 5), {uuid(b, "Spotify")}));
 		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
@@ -382,6 +403,121 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Spotify"))->platform, QStringLiteral("twitch"));
 		// Two at once can't fill one slot.
 		QVERIFY(!dropOn(w.lane(2)->slotFor(QStringLiteral("youtube")), QPoint(5, 5), {uuid(b, "Raid alert"), uuid(b, "Alert Box")}));
+	}
+
+	// ── Review fixes (Fable) ───────────────────────────────────────────────────────────
+	void keysNeedFocusInTheLanes()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QTest::mouseClick(w.lane(1)->chip(uuid(b, "Arena crowd")), Qt::LeftButton);
+		QCheckBox *only = w.findChild<QCheckBox *>(QStringLiteral("onlyLive"));
+		w.findChild<QToolButton *>(QStringLiteral("settingsToggle"))->setChecked(true);
+		only->setFocus();
+		QTest::keyClick(only, Qt::Key_3);
+		QCOMPARE(fader(b, "Arena crowd"), QStringLiteral("Game")); // a checkbox's 3 moves nothing
+	}
+
+	void aMoveToWhereItIsIsNoMove()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *mic = w.lane(0)->chip(uuid(b, "Mic"));
+		mic->setFocus();
+		QTest::keyClick(mic, Qt::Key_1);
+		QCOMPARE(b.moves, 0);
+		QVERIFY(!w.undo()); // nothing to undo
+		QVERIFY(!w.findChild<QLabel *>(QStringLiteral("lastMove"))->isVisibleTo(&w));
+	}
+
+	void mOpensMoveToForTheSelection()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *arena = w.lane(1)->chip(uuid(b, "Arena crowd"));
+		QTest::mouseClick(arena, Qt::LeftButton);
+		QTest::mouseClick(w.lane(1)->chip(uuid(b, "Capture card")), Qt::LeftButton, Qt::ControlModifier);
+		arena->setFocus();
+		QTest::keyClick(arena, Qt::Key_M);
+		QMenu *m = w.findChild<QMenu *>(QStringLiteral("moveMenu"));
+		QTRY_VERIFY(m && m->isVisible());
+		QVERIFY2(m->actions().first()->text().contains(QStringLiteral("2 sources")), qPrintable(m->actions().first()->text()));
+		m->close();
+	}
+
+	void backspaceIsDelete()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *mic = w.lane(0)->chip(uuid(b, "Mic"));
+		mic->setFocus();
+		QTest::keyClick(mic, Qt::Key_Backspace); // the key labelled "delete" on a Mac
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("(rest)"));
+	}
+
+	void theFoldedLockedRowRefusesADropAndSaysWhy()
+	{
+		FakeBackend b;
+		basic(b);
+		b.allowance = 3;
+		b.plan = QStringLiteral("free");
+		fdr::Window w(&b);
+		show(w);
+		QWidget *locked = w.findChild<QWidget *>(QStringLiteral("lockedGroup"));
+		QVERIFY(locked->isVisible());
+		QVERIFY(!w.lane(3)->isVisible()); // folded: the lane itself isn't on screen
+		QVERIFY(!dropOn(locked, QPoint(10, 10), {uuid(b, "Spotify")}));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Spotify")}));
+		QDragEnterEvent enter(QPoint(10, 10), Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(locked, &enter);
+		QLabel *why = locked->findChild<QLabel *>(QStringLiteral("lockedWhy"));
+		QVERIFY2(why->text().contains(QStringLiteral("Can't drop here")) && why->text().contains(QStringLiteral("Pro")), qPrintable(why->text()));
+		QDragLeaveEvent leave;
+		QApplication::sendEvent(locked, &leave);
+		QVERIFY(!why->text().contains(QStringLiteral("Can't drop here")));
+	}
+
+	void autoScrollThroughALaneStopsWhenItLeaves()
+	{
+		FakeBackend b;
+		for (int i = 0; i < 8; i++)
+			b.faders << QStringLiteral("Lane %1").arg(i);
+		for (int i = 0; i < 120; i++)
+			b.add(QStringLiteral("Source %1").arg(i), QStringLiteral("ffmpeg_source"), b.faders[i % b.faders.size()]);
+		b.allowance = 0;
+		fdr::Window w(&b);
+		show(w);
+		QScrollArea *lanes = w.findChild<QScrollArea *>(QStringLiteral("lanesScroll"));
+		QScrollBar *bar = lanes->verticalScrollBar();
+		QWidget *vp = lanes->viewport();
+		// The lane under the bottom edge of the view.
+		fdr::Lane *under = nullptr;
+		for (int i = 0; i < b.faders.size() && !under; i++)
+			if (fdr::Lane *l = w.lane(i); l->isVisible() && QRect(l->mapTo(vp, QPoint(0, 0)), l->size()).contains(QPoint(20, vp->height() - 6)))
+				under = l;
+		QVERIFY(under);
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Source 1")}));
+		const QPoint at = under->mapFrom(vp, QPoint(20, vp->height() - 6));
+		QDragEnterEvent enter(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(under, &enter);
+		QDragMoveEvent move(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(under, &move);
+		const int before = bar->value();
+		QTRY_VERIFY_WITH_TIMEOUT(bar->value() > before + 20, 1500);
+		QDragLeaveEvent leave;
+		QApplication::sendEvent(under, &leave); // out of the list
+		const int stopped = bar->value();
+		QTest::qWait(150);
+		QCOMPARE(bar->value(), stopped);
 	}
 
 	// ── Review fixes (Sol) ─────────────────────────────────────────────────────────────

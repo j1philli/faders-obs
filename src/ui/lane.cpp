@@ -69,8 +69,8 @@ protected:
 	}
 	void contextMenuEvent(QContextMenuEvent *e) override { lane_->openMenu(e->globalPos()); }
 	// A collapsed lane's header takes drops too, and opens after a moment under one.
-	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, QString(), true); }
-	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, QString()); }
+	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, QString(), true, this); }
+	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, QString(), this); }
 	void dragLeaveEvent(QDragLeaveEvent *) override { lane_->dragLeft(); }
 	void dropEvent(QDropEvent *e) override { lane_->dropped(e, QString()); }
 	void paintEvent(QPaintEvent *e) override
@@ -137,8 +137,8 @@ public:
 	SlotFrame(Lane *lane, const QString &platform, QWidget *parent) : QFrame(parent), lane_(lane), platform_(platform) { setAcceptDrops(true); }
 
 protected:
-	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, platform_, false); }
-	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, platform_); }
+	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, platform_, false, this); }
+	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, platform_, this); }
 	void dragLeaveEvent(QDragLeaveEvent *) override { lane_->dragLeft(); }
 	void dropEvent(QDropEvent *e) override { lane_->dropped(e, platform_); }
 
@@ -663,7 +663,7 @@ void Lane::finishRename(bool commit, bool takeFocus)
 // ── Drops ────────────────────────────────────────────────────────────────────────────────
 // What a drop here would do, said in words before it happens ("Drop: move 3 here"); a lane that
 // can't take it says why and refuses.
-void Lane::dragEntered(QDragEnterEvent *e, const QString &platform, bool header)
+void Lane::dragEntered(QDragEnterEvent *e, const QString &platform, bool header, QWidget *over)
 {
 	const QStringList uuids = sourcesFromMime(e->mimeData());
 	if (uuids.isEmpty()) {
@@ -691,10 +691,10 @@ void Lane::dragEntered(QDragEnterEvent *e, const QString &platform, bool header)
 	style()->polish(this);
 	if (header && !expanded_)
 		springTimer_->start();
-	emit dragHover(mapToGlobal(e->position().toPoint()));
+	emit dragHover((over ? over : this)->mapToGlobal(e->position().toPoint()));
 }
 
-void Lane::dragMoved(QDragMoveEvent *e, const QString &platform)
+void Lane::dragMoved(QDragMoveEvent *e, const QString &platform, QWidget *over)
 {
 	const QStringList uuids = sourcesFromMime(e->mimeData());
 	const bool can = !uuids.isEmpty() && !locked_ && !(split_ && (platform.isEmpty() || uuids.size() > 1));
@@ -702,11 +702,12 @@ void Lane::dragMoved(QDragMoveEvent *e, const QString &platform)
 		e->acceptProposedAction();
 	else
 		e->ignore();
-	emit dragHover(mapToGlobal(e->position().toPoint()));
+	emit dragHover((over ? over : this)->mapToGlobal(e->position().toPoint()));
 }
 
 void Lane::dragLeft()
 {
+	emit dragLeftLane();
 	springTimer_->stop();
 	dropHint_->hide();
 	summary_->show();
