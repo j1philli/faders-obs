@@ -125,6 +125,10 @@ endif()
 set_target_properties(faders PROPERTIES AUTOMOC ON)
 target_link_libraries(faders PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
 
+# The test hosts below run libobs headless with POSIX threads and files: built on macOS (where CI
+# runs them). The Windows build is the plugin alone (no Windows test machine; Josh loads it by
+# hand), so `cmake --build` there builds what it can use.
+if(NOT WIN32)
 # Headless test host: real libobs, no GUI; plays WAVs as sources on the streamed track and loads the plugin.
 add_executable(faders-headless test/headless.c)
 target_include_directories(faders-headless PRIVATE ${OBS_INCLUDES})
@@ -334,3 +338,4 @@ else()
 endif()
 add_dependencies(faders-debug-report faders)
 add_test(NAME debug-report-plugin COMMAND faders-debug-report)
+endif()
