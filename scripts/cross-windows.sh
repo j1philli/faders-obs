@@ -3,7 +3,7 @@
 # Cross-compiles the Windows x64 plugin from macOS or Linux with clang-cl + lld-link against the
 # MSVC CRT and Windows SDK (xwin), so faders.dll is MSVC-ABI and links the Qt OBS ships (built
 # with MSVC; MinGW can't link it). Releases are built this way on the Linux CI agent
-# (scripts/ci/teamcity-linux-cross.sh). Needs: clang + lld + llvm (clang-cl, lld-link, llvm-lib,
+# (scripts/ci/teamcity-linux-cross.sh). Needs: clang 19+, lld, llvm (clang-cl, lld-link, llvm-lib,
 # llvm-rc, llvm-mt, llvm-readobj), cmake, curl, unzip, and bsdtar (or macOS's tar) for Qt's .7z.
 #
 # xwin downloads Microsoft's CRT and SDK under Microsoft's license (--accept-license); Josh
@@ -42,7 +42,8 @@ untar7z() { if command -v bsdtar >/dev/null; then bsdtar xf "$1" -C "$2"; else t
 
 # LLVM: clang-cl is clang in its MSVC driver mode, picked by the program's name.
 if [ -z "${LLVM_BIN:-}" ]; then
-  for d in /opt/homebrew/opt/llvm/bin /usr/lib/llvm-21/bin /usr/lib/llvm-20/bin /usr/lib/llvm-19/bin /usr/lib/llvm-18/bin; do
+  # clang 19 or newer: MSVC 14.44's STL headers refuse older ones.
+  for d in /opt/homebrew/opt/llvm/bin /usr/lib/llvm-21/bin /usr/lib/llvm-20/bin /usr/lib/llvm-19/bin; do
     [ -x "$d/clang" ] && LLVM_BIN="$d" && break
   done
 fi
