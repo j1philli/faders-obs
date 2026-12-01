@@ -12,6 +12,8 @@
 #include "chip.hpp"
 #include "flowlayout.hpp"
 #include "dragdrop.hpp"
+#include "meter.hpp"
+#include "theme.hpp"
 
 #include <QDragEnterEvent>
 #include <QMimeData>
@@ -33,6 +35,58 @@
 #include <QVBoxLayout>
 
 namespace fdr {
+
+// A lane's level: a slim bar in its header (what this lane sends to viewers). It has a name and a
+// tooltip in dB, so it isn't colour alone, and it doesn't announce itself as it moves.
+class LaneMeter : public QWidget {
+public:
+	explicit LaneMeter(QWidget *parent) : QWidget(parent)
+	{
+		setObjectName(QStringLiteral("laneMeter"));
+		setFixedSize(54, 6);
+		setToolTip(QStringLiteral("silent"));
+	}
+	void set(double v)
+	{
+		if (std::abs(v - level_) < 0.01 && !(v == 0 && level_ != 0))
+			return;
+		level_ = v;
+		// Words change in 6 dB steps, so a screen reader isn't told 16 times a second.
+		const QString words = meterWords(v);
+		if (words != words_) {
+			words_ = words;
+			setToolTip(words + note_);
+			setAccessibleDescription(words);
+		}
+		if (isVisible())
+			update();
+	}
+	void setNote(const QString &note)
+	{
+		note_ = note;
+		setToolTip(words_ + note_);
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		const Theme t = Theme::from(palette());
+		p.setPen(Qt::NoPen);
+		p.setBrush(t.border);
+		p.drawRoundedRect(QRectF(rect()), 2, 2);
+		if (level_ > 0) {
+			p.setBrush(level_ > 0.95 ? t.warn : t.ok);
+			p.drawRoundedRect(QRectF(0, 0, width() * level_, height()), 2, 2);
+		}
+	}
+
+private:
+	double level_ = 0;
+	QString words_, note_;
+};
+
 
 // The header row: focusable, F2 renames, Enter/Space folds, right-click is the lane's menu.
 class LaneHeader : public QWidget {
@@ -233,6 +287,8 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	summaryTail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	summaryTail_->hide();
 	h->addWidget(summaryTail_, 1);
+	meterBar_ = new LaneMeter(header_);
+	h->addWidget(meterBar_);
 	dropHint_ = new QLabel(header_);
 	dropHint_->setObjectName(QStringLiteral("dropHint"));
 	dropHint_->setFont(smaller(dropHint_->font(), 0.92, true));
@@ -489,6 +545,11 @@ void Lane::updateHeader()
 	setProperty("locked", locked_);
 	style()->unpolish(this);
 	style()->polish(this);
+	// The split fader's lane carries its Twitch side; its YouTube source has its own chip meter.
+	meterBar_->setAccessibleName(index_ < 0 ? QStringLiteral("Everything else level")
+				     : split_     ? QStringLiteral("%1 level, Twitch side").arg(fader_.name)
+						  : QStringLiteral("%1 level").arg(fader_.name));
+	meterBar_->setNote(split_ ? QStringLiteral(" (Twitch side; the YouTube source's level is on its chip)") : QString());
 	header_->setAccessibleName(QStringLiteral("%1, %2%3%4, %5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
 								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
 }
@@ -508,7 +569,23 @@ void Lane::setExpanded(bool on)
 	body_->setVisible(on);
 	updateHeader();
 	if (changed)
-		emit expandedChanged(); // what's below it moves (a drag over it may now be over another lane)
+		emit expandedChanged(); // what's below it moves (a drag may be over another lane), and meters follow what's on screen
+}
+
+void Lane::setMeterLevel(double level)
+{
+	meter_ = level;
+	meterBar_->set(level);
+}
+
+void Lane::setMeterShown(bool on)
+{
+	// Not sending, or a locked fader (its audio is in Everything else): no bar rather than a
+	// "silent" one that looks like broken routing.
+	if (meterBar_->isHidden() == on)
+		meterBar_->setVisible(on);
+	if (!on)
+		setMeterLevel(0);
 }
 
 void Lane::applyVisibility()
@@ -537,6 +614,7 @@ void Lane::applyVisibility()
 	showAll_btn_->setText(showAll_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(count_));
 	empty_->setVisible(!split_ && count_ == 0);
 	chipsBox_->updateGeometry();
+	emit visibilityChanged(); // the window meters only the chips on screen
 }
 
 QAbstractButton *Lane::showAllButton() const
