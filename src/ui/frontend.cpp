@@ -17,6 +17,7 @@
 
 #include <QApplication>
 #include <QPointer>
+#include <QThread>
 #include <QTimer>
 
 namespace {
@@ -72,6 +73,10 @@ extern "C" bool fdr_window_visible(void)
 
 extern "C" void fdr_window_shutdown(void)
 {
+	// OBS quits on its UI thread; a script delivering a frontend event from another thread
+	// (faders_frontend_event) must not delete widgets under Qt's feet.
+	if (qApp && QThread::currentThread() != qApp->thread())
+		return;
 	if (window) {
 		save_now();
 		delete window.data();

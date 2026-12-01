@@ -35,16 +35,19 @@ for line in run("--coff-imports").splitlines():
 
 def available(name):
     try:
-        return {l.strip() for l in open(f"{libdir}/{name}.def") if l.startswith("  ")}
+        have = {l.strip() for l in open(f"{libdir}/{name}.def") if l.startswith("  ")}
     except FileNotFoundError:
         problems.append(f"{libdir}/{name}.def is missing: can't check {name}.dll imports against OBS's release")
         return set()
+    if not have:
+        problems.append(f"{libdir}/{name}.def lists no exports: can't check {name}.dll imports against OBS's release")
+    return have
 
 qt = ("Qt6Core", "Qt6Gui", "Qt6Widgets")
 for name in ("obs", "obs-frontend-api", "w32-pthreads") + qt:
     have = available(name)
     used = imports.get(f"{name.lower()}.dll", set())
-    missing = sorted(used - have) if have else []
+    missing = sorted(used - have)
     print(f"{name}.dll: {len(used)} symbols used, missing: {missing or 'none'}")
     if missing: problems.append(f"{name}.dll lacks {missing}")
 
