@@ -96,6 +96,7 @@ signals:
 	// Where a drag is over the lanes now (global), for auto-scroll.
 	void dragHover(const QPoint &globalPos);
 	void dragLeftLane();
+	void expandedChanged();
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;

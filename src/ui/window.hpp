@@ -114,6 +114,8 @@ private:
 	void navigateFrom(const QString &uuid, int dx, int dy, bool extend);
 	void nextNew();
 	void startDrag(const QStringList &uuids);
+	void beginDrag();
+	void endDrag();
 	void dropOnLane(int index, const QStringList &uuids, const QString &platform);
 	void autoScrollAt(const QPoint &viewportPos);
 	void stopAutoScroll();
@@ -179,6 +181,7 @@ private:
 	QPushButton *lanesUndo_;
 	QTimer *autoScroll_;
 	int autoScrollY_ = -1;
+	bool dragging_ = false, refreshPending_ = false, movedUnderDrag_ = false;
 	QPointer<QMenu> menu_;
 };
 

@@ -13,6 +13,7 @@
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
+#include <QKeySequence>
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyle>
@@ -232,7 +233,7 @@ void Chip::keyPressEvent(QKeyEvent *e)
 		emit navigate(uuid_, 0, 1, shift);
 		return;
 	case Qt::Key_A:
-		if (e->modifiers() & Qt::ControlModifier) {
+		if (e->matches(QKeySequence::SelectAll)) { // Ctrl+A, ⌘A on macOS
 			emit selectAllRequested(uuid_);
 			return;
 		}
