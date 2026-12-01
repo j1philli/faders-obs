@@ -105,6 +105,7 @@ struct fdr_report_input {
 
 	const struct fdr_log_line *log;
 	int n_log;
+	bool log_left_out; // the streamer switched the log off: say so instead of an empty section
 	uint64_t log_total;
 
 	fdr_redact_ctx redact;

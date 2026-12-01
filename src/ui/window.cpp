@@ -14,6 +14,7 @@
 #include "lane.hpp"
 #include "review.hpp"
 #include "palette.hpp"
+#include "debug-dialog.hpp"
 #include "dragdrop.hpp"
 #include "meter.hpp"
 
@@ -410,6 +411,13 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	footer_->setOpenExternalLinks(true);
 	footer_->setFont(scaled(footer_->font(), 0.92, false));
 	footer->addWidget(footer_, 1);
+	// Debug info… (c-refined-1's footer): a preview of what would be shared; nothing uploads.
+	auto *debug = new QPushButton(QStringLiteral("Debug info…"), footerBar);
+	debug->setObjectName(QStringLiteral("debugInfo"));
+	debug->setAutoDefault(false);
+	debug->setToolTip(QStringLiteral("See, copy or save what Faders support would need. Nothing is sent automatically."));
+	connect(debug, &QPushButton::clicked, this, &Window::openDebugInfo);
+	footer->addWidget(debug);
 	close_ = new QPushButton(QStringLiteral("Close"), footerBar);
 	close_->setAutoDefault(false);
 	footer->addWidget(close_);
@@ -491,7 +499,13 @@ void Window::buildStatus(QVBoxLayout *into)
 	statusDetail_ = mutedLabel(QString(), statusCard_);
 	statusDetail_->setObjectName(QStringLiteral("statusDetail"));
 	statusDetail_->setTextFormat(Qt::RichText);
-	statusDetail_->setOpenExternalLinks(true);
+	statusDetail_->setOpenExternalLinks(false); // "faders:debug" opens Debug info…; the rest a browser
+	connect(statusDetail_, &QLabel::linkActivated, this, [this](const QString &link) {
+		if (link == QLatin1String("faders:debug"))
+			openDebugInfo();
+		else
+			QDesktopServices::openUrl(QUrl(link));
+	});
 	statusDetail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	h->addWidget(statusDetail_, 1);
 	statusMeta_ = statusDetail_; // one line: detail · meta
@@ -617,6 +631,9 @@ void Window::applyStatus()
 		parts << st.detailHtml;
 	if (!st.metaHtml.isEmpty())
 		parts << st.metaHtml;
+	// Something's wrong: the way to send support what they'd need is right there.
+	if (st.tone == Tone::Error)
+		parts << QStringLiteral("<a href=\"faders:debug\">Copy debug info for support…</a>");
 	statusDetail_->setText(parts.join(QStringLiteral(" · ")));
 	statusDetail_->setToolTip(st.fine);
 
@@ -1177,6 +1194,17 @@ void Window::keepOnScreen()
 	g.moveTop(std::clamp(g.top(), top, std::max(top, avail.bottom() - g.height() - (frame.bottom() - geometry().bottom()) + 1)));
 	if (g != geometry())
 		setGeometry(g);
+}
+
+void Window::openDebugInfo()
+{
+	if (!debug_)
+		debug_ = new DebugDialog(backend_, this);
+	else
+		debug_->rebuild(); // what's true now
+	debug_->show();
+	debug_->raise();
+	debug_->activateWindow();
 }
 
 // Focus a source's chip (after a move, wherever it is now), opening its lane if it's folded.

@@ -50,6 +50,7 @@ class Chip;
 class Lane;
 class Review;
 class SourcesPalette;
+class DebugDialog;
 
 class Window : public QWidget {
 	Q_OBJECT
@@ -82,6 +83,8 @@ public:
 	// The chips selected in the lanes (Ctrl/⌘ or Shift click, Space, Ctrl+A), in the order picked.
 	QStringList selectedChips() const { return selected_; }
 	void clearSelection();
+	// Debug info…: a preview of the support report, to copy, save or email.
+	void openDebugInfo();
 	SourcesPalette *sourcesPalette() const { return palette_; }
 
 signals:
@@ -187,6 +190,7 @@ private:
 	QTimer *autoScroll_;
 	QTimer *meterTimer_ = nullptr, *watchTimer_ = nullptr;
 	QStringList watched_;
+	QPointer<DebugDialog> debug_;
 	int autoScrollY_ = -1;
 	bool dragging_ = false, refreshPending_ = false, movedUnderDrag_ = false;
 	QPointer<QMenu> menu_;
