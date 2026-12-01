@@ -62,9 +62,10 @@ if mingw:
     problems.append(f"MinGW runtime imports {mingw}: OBS's Qt is MSVC-built")
 
 # advapi32: Windows's registry API (the debug report reads the OS display version and CPU name); a
-# system DLL on every Windows, like kernel32 and winhttp. user32/shell32/ole32: the window's own
-# system calls, via Qt's headers. No MSVCP140 (the C++ library): the plugin uses Qt's containers.
-allowed = {"kernel32.dll", "advapi32.dll", "winhttp.dll", "user32.dll", "shell32.dll", "ole32.dll", "vcruntime140.dll",
+# system DLL on every Windows, like kernel32 and winhttp, and the others here that Qt's headers can
+# pull in. The MSVC runtime: vcruntime140(_1) and msvcp140 come with OBS (its own Qt needs them).
+allowed = {"kernel32.dll", "advapi32.dll", "winhttp.dll", "user32.dll", "gdi32.dll", "shell32.dll", "ole32.dll", "oleaut32.dll",
+           "dwmapi.dll", "uxtheme.dll", "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll",
            "obs.dll", "obs-frontend-api.dll", "w32-pthreads.dll"} | {f"{q.lower()}.dll" for q in qt}
 extra = sorted(d for d in imports if d not in allowed and not d.startswith("api-ms-win-crt-") and d not in mingw)
 if extra: problems.append(f"unexpected DLL dependencies (would need shipping): {extra}")
