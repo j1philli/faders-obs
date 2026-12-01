@@ -158,9 +158,10 @@ static inline void add_into(float *restrict dst, const float *restrict src)
 }
 
 // The Windows build is clang-cl (MSVC ABI, for OBS's Qt) and the macOS build clang: both must
-// take the vector sums, or the oracle adds up in another order on Windows than on macOS. CMake
-// sets FDR_REQUIRE_VECTOR_SUMS for every clang and GCC build, so a fallback fails the build.
-#if defined(__GNUC__) && (FRAMES % 16 == 0)
+// take the vector sums, or the oracle adds up in another order on Windows than on macOS. clang-cl
+// has clang's vector types but doesn't define __GNUC__, hence __clang__. CMake sets
+// FDR_REQUIRE_VECTOR_SUMS for every clang and GCC build, so a fallback fails the build.
+#if (defined(__GNUC__) || defined(__clang__)) && (FRAMES % 16 == 0)
 #define FDR_VECTOR_SUMS 1
 #else
 #define FDR_VECTOR_SUMS 0
