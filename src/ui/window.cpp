@@ -13,6 +13,7 @@
 #include "chip.hpp"
 #include "lane.hpp"
 #include "review.hpp"
+#include "palette.hpp"
 
 extern "C" {
 #include "../names.h"
@@ -66,9 +67,7 @@ QColor fillColor(Tone t, bool dark)
 QLabel *mutedLabel(const QString &text, QWidget *parent)
 {
 	auto *l = new QLabel(text, parent);
-	QPalette p = l->palette();
-	p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
-	l->setPalette(p);
+	l->setProperty("muted", true); // coloured by the window's style sheet (theme.cpp)
 	return l;
 }
 } // namespace
@@ -120,55 +119,23 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	setWindowModality(Qt::NonModal);
 	setAttribute(Qt::WA_DeleteOnClose, false); // Close hides it; Tools → Faders shows it again
 	setMinimumSize(designSize());
-	resize(960, 720);
+	resize(DESIGN_WIDTH, 742);
 
 	auto *root = new QVBoxLayout(this);
 	root->setContentsMargins(0, 0, 0, 0);
 	root->setSpacing(0);
-	// ── Above both pages: the status, the stream's problems, the settings, a refused move ──
-	auto *top = new QWidget(this);
-	auto *pv = new QVBoxLayout(top);
-	pv->setContentsMargins(16, 12, 16, 0);
-	pv->setSpacing(8);
-	root->addWidget(top);
-	buildStatus(pv);
-	callouts_ = new QWidget(top);
+	// ── Above both pages (c-refined-1): the status line, the stream's problems, the settings
+	// (behind the status line's Settings button), and a refused move ──
+	buildStatus(root);
+	callouts_ = new QWidget(this);
 	calloutsLayout_ = new QVBoxLayout(callouts_);
 	calloutsLayout_->setContentsMargins(0, 0, 0, 0);
-	calloutsLayout_->setSpacing(6);
-	pv->addWidget(callouts_);
-	buildSettings(pv);
-	QWidget *page = top; // the refused-move line goes here too, above both pages
+	calloutsLayout_->setSpacing(0);
+	root->addWidget(callouts_);
+	buildSettings(root);
 
-	pages_ = new QStackedWidget(this);
-	auto *lanesPage = new QWidget(pages_);
-	auto *lp = new QVBoxLayout(lanesPage);
-	lp->setContentsMargins(16, 8, 16, 8);
-	lp->setSpacing(8);
-
-	banner_ = new QFrame(lanesPage);
-	banner_->setObjectName(QStringLiteral("banner"));
-	banner_->setFrameShape(QFrame::StyledPanel);
-	auto *bh = new QHBoxLayout(banner_);
-	bh->setContentsMargins(10, 6, 10, 6);
-	auto *newWord = new QLabel(QStringLiteral("NEW"), banner_);
-	newWord->setStyleSheet(QStringLiteral("QLabel { border: 1px solid palette(highlight); border-radius: 3px; padding: 0 4px; font-weight: bold; }"));
-	bh->addWidget(newWord);
-	bannerText_ = new QLabel(banner_);
-	bannerText_->setObjectName(QStringLiteral("bannerText"));
-	bannerText_->setTextFormat(Qt::RichText);
-	bannerText_->setWordWrap(true);
-	bh->addWidget(bannerText_, 1);
-	bannerReview_ = new QPushButton(banner_);
-	bannerReview_->setObjectName(QStringLiteral("bannerReview"));
-	bannerReview_->setAutoDefault(false);
-	connect(bannerReview_, &QPushButton::clicked, this, &Window::showReview);
-	bh->addWidget(bannerReview_);
-	lp->addWidget(banner_);
-
-	feedbackBar_ = new QFrame(page);
+	feedbackBar_ = new QFrame(this);
 	feedbackBar_->setObjectName(QStringLiteral("feedbackBar"));
-	feedbackBar_->setFrameShape(QFrame::StyledPanel);
 	auto *fh = new QHBoxLayout(feedbackBar_);
 	fh->setContentsMargins(10, 6, 10, 6);
 	feedback_ = new QLabel(feedbackBar_);
@@ -178,35 +145,145 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	fh->addWidget(feedback_, 1);
 	auto *dismiss = new QToolButton(feedbackBar_);
 	dismiss->setText(QStringLiteral("✕"));
-	dismiss->setAutoRaise(true);
+	dismiss->setProperty("flat", true);
 	dismiss->setAccessibleName(QStringLiteral("Dismiss"));
 	connect(dismiss, &QToolButton::clicked, feedbackBar_, &QWidget::hide);
 	fh->addWidget(dismiss);
 	feedbackBar_->hide();
-	pv->addWidget(feedbackBar_);
+	root->addWidget(feedbackBar_);
+
+	pages_ = new QStackedWidget(this);
 	root->addWidget(pages_, 1);
+	auto *lanesPage = new QWidget(pages_);
+	auto *lp = new QVBoxLayout(lanesPage);
+	lp->setContentsMargins(0, 0, 0, 0);
+	lp->setSpacing(0);
 
+	// The NEW banner: counts them and opens Place your sources.
+	banner_ = new QFrame(lanesPage);
+	banner_->setObjectName(QStringLiteral("banner"));
+	auto *bh = new QHBoxLayout(banner_);
+	bh->setContentsMargins(10, 7, 10, 7);
+	bh->setSpacing(8);
+	auto *newWord = new QLabel(QStringLiteral("NEW"), banner_);
+	newWord->setProperty("tag", QStringLiteral("new"));
+	newWord->setFont(scaled(newWord->font(), 0.8, true));
+	bh->addWidget(newWord);
+	bannerText_ = new QLabel(banner_);
+	bannerText_->setObjectName(QStringLiteral("bannerText"));
+	bannerText_->setTextFormat(Qt::RichText);
+	bannerText_->setWordWrap(true);
+	bh->addWidget(bannerText_, 1);
+	bannerReview_ = new QPushButton(banner_);
+	bannerReview_->setObjectName(QStringLiteral("bannerReview"));
+	bannerReview_->setProperty("primary", true);
+	bannerReview_->setAutoDefault(false);
+	connect(bannerReview_, &QPushButton::clicked, this, &Window::showReview);
+	bh->addWidget(bannerReview_);
+	lp->addWidget(banner_);
+
+	// The Sources palette beside the lanes.
+	auto *split = new QHBoxLayout;
+	split->setContentsMargins(0, 0, 0, 0);
+	split->setSpacing(0);
+	palette_ = new SourcesPalette(lanesPage);
+	palette_->setFixedWidth(318);
+	palette_->setContentsMargins(10, 9, 9, 9);
+	connect(palette_, &SourcesPalette::moveMenuRequested, this, [this](const QStringList &uuids, const QPoint &at) { moveMenu(uuids)->popup(at); });
+	split->addWidget(palette_);
+
+	auto *lanesColumn = new QWidget(lanesPage);
+	auto *lc = new QVBoxLayout(lanesColumn);
+	lc->setContentsMargins(11, 9, 10, 0);
+	lc->setSpacing(7);
 	auto *heading = new QHBoxLayout;
-	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), lanesPage);
-	fadersTitle->setFont(scaled(fadersTitle->font(), 1.1, true));
+	heading->setSpacing(8);
+	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), lanesColumn);
+	fadersTitle->setFont(scaled(fadersTitle->font(), 1.15, true));
 	heading->addWidget(fadersTitle);
-	heading->addWidget(mutedLabel(QStringLiteral("Right-click a source, or select it and press M, to move it."), lanesPage), 1);
-	lp->addLayout(heading);
+	heading->addWidget(mutedLabel(QStringLiteral("Right-click a source, or select it and press M, to move it."), lanesColumn), 1);
+	lc->addLayout(heading);
 
-	auto *scroll = new QScrollArea(lanesPage);
+	auto *scroll = new QScrollArea(lanesColumn);
 	scroll->setObjectName(QStringLiteral("lanesScroll"));
 	lanesScroll_ = scroll;
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
+	scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff); // lanes wrap; they never scroll sideways
 	auto *lanesBox = new QWidget(scroll);
 	auto *lv = new QVBoxLayout(lanesBox);
-	lv->setContentsMargins(0, 0, 0, 0);
-	lv->setSpacing(8);
+	lv->setContentsMargins(0, 0, 0, 9);
+	lv->setSpacing(7);
 	lanesLayout_ = new QVBoxLayout;
-	lanesLayout_->setSpacing(8);
+	lanesLayout_->setSpacing(7);
 	lv->addLayout(lanesLayout_);
+	rest_ = new Lane(-1, lanesBox);
+	rest_->setEverythingElse();
+	rest_->setExpanded(false);
+	connect(rest_, &Lane::newTagClicked, this, &Window::showReview);
+	lv->addWidget(rest_);
+
+	// Faders past the plan: one dashed, locked row (c-refined-1, 6).
+	lockedGroup_ = new QFrame(lanesBox);
+	lockedGroup_->setObjectName(QStringLiteral("lockedGroup"));
+	auto *lg = new QVBoxLayout(lockedGroup_);
+	lg->setContentsMargins(8, 4, 8, 4);
+	lg->setSpacing(4);
+	auto *lgh = new QHBoxLayout;
+	lgh->setSpacing(7);
+	lockedToggle_ = new QToolButton(lockedGroup_);
+	lockedToggle_->setObjectName(QStringLiteral("lockedToggle"));
+	lockedToggle_->setProperty("flat", true);
+	lockedToggle_->setText(QStringLiteral("▸"));
+	lockedToggle_->setAccessibleName(QStringLiteral("Show the locked faders"));
+	lgh->addWidget(lockedToggle_);
+	lockedGlyph_ = new QLabel(lockedGroup_);
+	lockedGlyph_->setAccessibleName(QStringLiteral("Locked"));
+	lgh->addWidget(lockedGlyph_);
+	lockedTitle_ = new QLabel(lockedGroup_);
+	lockedTitle_->setObjectName(QStringLiteral("lockedTitle"));
+	lockedTitle_->setFont(scaled(lockedTitle_->font(), 1.08, true));
+	lockedTitle_->setProperty("muted", true);
+	lgh->addWidget(lockedTitle_);
+	lgh->addStretch(1);
+	lockedWhy_ = mutedLabel(QString(), lockedGroup_);
+	lockedWhy_->setObjectName(QStringLiteral("lockedWhy"));
+	lockedWhy_->setFont(scaled(lockedWhy_->font(), 0.92, false));
+	lgh->addWidget(lockedWhy_);
+	auto *upgrade = new QPushButton(QStringLiteral("Upgrade…"), lockedGroup_);
+	upgrade->setObjectName(QStringLiteral("upgrade"));
+	upgrade->setProperty("flat", true);
+	upgrade->setCursor(Qt::PointingHandCursor);
+	upgrade->setAutoDefault(false);
+	upgrade->setToolTip(QStringLiteral("Opens the Faders portal, where you can change your plan."));
+	connect(upgrade, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://faders.tv/portal/"))); });
+	lgh->addWidget(upgrade);
+	lg->addLayout(lgh);
+	lockedBody_ = new QWidget(lockedGroup_);
+	auto *lockedOuter = new QVBoxLayout(lockedBody_);
+	lockedOuter->setContentsMargins(0, 0, 0, 4);
+	lockedOuter->setSpacing(7);
+	lockedNote_ = mutedLabel(QString(), lockedBody_);
+	lockedNote_->setObjectName(QStringLiteral("lockedNote"));
+	lockedNote_->setWordWrap(true);
+	lockedOuter->addWidget(lockedNote_);
+	lockedLayout_ = new QVBoxLayout;
+	lockedLayout_->setSpacing(7);
+	lockedOuter->addLayout(lockedLayout_);
+	lockedBody_->hide();
+	lg->addWidget(lockedBody_);
+	connect(lockedToggle_, &QToolButton::clicked, this, [this] {
+		lockedBody_->setVisible(!lockedBody_->isVisible());
+		lockedToggle_->setText(lockedBody_->isVisible() ? QStringLiteral("▾") : QStringLiteral("▸"));
+	});
+	// The whole row opens it, not just the arrow.
+	lockedTitle_->installEventFilter(this);
+	lockedWhy_->installEventFilter(this);
+	lv->addWidget(lockedGroup_);
+
 	addFader_ = new QPushButton(QStringLiteral("+ Add a fader"), lanesBox);
 	addFader_->setObjectName(QStringLiteral("addFader"));
+	addFader_->setProperty("flat", true);
 	addFader_->setAutoDefault(false);
 	connect(addFader_, &QPushButton::clicked, this, [this] {
 		QStringList names = faderNames();
@@ -223,60 +300,11 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	addRow->addWidget(addFader_);
 	addRow->addStretch(1);
 	lv->addLayout(addRow);
-	rest_ = new Lane(-1, lanesBox);
-	rest_->setEverythingElse();
-	rest_->setExpanded(false);
-	connect(rest_, &Lane::newTagClicked, this, &Window::showReview);
-	lv->addWidget(rest_);
-
-	lockedGroup_ = new QFrame(lanesBox);
-	lockedGroup_->setObjectName(QStringLiteral("lockedGroup"));
-	lockedGroup_->setFrameShape(QFrame::StyledPanel);
-	lockedGroup_->setFrameShadow(QFrame::Sunken);
-	auto *lg = new QVBoxLayout(lockedGroup_);
-	lg->setContentsMargins(10, 6, 10, 6);
-	auto *lgh = new QHBoxLayout;
-	lockedToggle_ = new QToolButton(lockedGroup_);
-	lockedToggle_->setObjectName(QStringLiteral("lockedToggle"));
-	lockedToggle_->setAutoRaise(true);
-	lockedToggle_->setArrowType(Qt::RightArrow);
-	lockedToggle_->setAccessibleName(QStringLiteral("Show the locked faders"));
-	lgh->addWidget(lockedToggle_);
-	auto *glyph = new QLabel(lockedGroup_);
-	glyph->setPixmap(lockPixmap(lockedGroup_->palette().color(QPalette::WindowText), lockedGroup_->devicePixelRatioF()));
-	glyph->setAccessibleName(QStringLiteral("Locked"));
-	lgh->addWidget(glyph);
-	lockedTitle_ = new QLabel(lockedGroup_);
-	lockedTitle_->setObjectName(QStringLiteral("lockedTitle"));
-	lockedTitle_->setFont(scaled(lockedTitle_->font(), 1.0, true));
-	lgh->addWidget(lockedTitle_);
-	lockedWhy_ = mutedLabel(QString(), lockedGroup_);
-	lockedWhy_->setObjectName(QStringLiteral("lockedWhy"));
-	lockedWhy_->setWordWrap(true);
-	lgh->addWidget(lockedWhy_, 1);
-	auto *upgrade = new QPushButton(QStringLiteral("Upgrade…"), lockedGroup_);
-	upgrade->setObjectName(QStringLiteral("upgrade"));
-	upgrade->setAutoDefault(false);
-	upgrade->setToolTip(QStringLiteral("Opens the Faders portal, where you can change your plan."));
-	connect(upgrade, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://faders.tv/portal/"))); });
-	lgh->addWidget(upgrade);
-	lg->addLayout(lgh);
-	lockedBody_ = new QWidget(lockedGroup_);
-	lockedLayout_ = new QVBoxLayout(lockedBody_);
-	lockedLayout_->setContentsMargins(0, 0, 0, 0);
-	lockedBody_->hide();
-	lg->addWidget(lockedBody_);
-	connect(lockedToggle_, &QToolButton::clicked, this, [this] {
-		lockedBody_->setVisible(!lockedBody_->isVisible());
-		lockedToggle_->setArrowType(lockedBody_->isVisible() ? Qt::DownArrow : Qt::RightArrow);
-	});
-	// The whole title row opens it, not just the arrow.
-	lockedTitle_->installEventFilter(this);
-	lockedWhy_->installEventFilter(this);
-	lv->addWidget(lockedGroup_);
 	lv->addStretch(1);
 	scroll->setWidget(lanesBox);
-	lp->addWidget(scroll, 1);
+	lc->addWidget(scroll, 1);
+	split->addWidget(lanesColumn, 1);
+	lp->addLayout(split, 1);
 	pages_->addWidget(lanesPage);
 
 	// ── Place your sources ──
@@ -294,22 +322,23 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	connect(review_, &Review::undoRequested, this, &Window::undo);
 	connect(review_, &Review::moveRequested, this, [this](const QString &uuid, const QPoint &at) { moveMenu({uuid})->popup(at); });
 
-	// ── Footer: links and Close (no OK, Cancel or Apply: changes apply as they're made) ──
-	auto *rule = new QFrame(this);
-	rule->setFrameShape(QFrame::HLine);
-	rule->setFrameShadow(QFrame::Sunken);
-	root->addWidget(rule);
-	auto *footer = new QHBoxLayout;
-	footer->setContentsMargins(16, 8, 16, 10);
-	footer_ = mutedLabel(QString(), this);
+	// ── Footer: links, and Close (no OK, Cancel or Apply: changes apply as they're made) ──
+	auto *footerBar = new QFrame(this);
+	footerBar->setObjectName(QStringLiteral("footer"));
+	auto *footer = new QHBoxLayout(footerBar);
+	footer->setContentsMargins(10, 5, 10, 5);
+	footer_ = mutedLabel(QString(), footerBar);
 	footer_->setTextFormat(Qt::RichText);
 	footer_->setOpenExternalLinks(true);
+	footer_->setFont(scaled(footer_->font(), 0.92, false));
 	footer->addWidget(footer_, 1);
-	close_ = new QPushButton(QStringLiteral("Close"), this);
+	close_ = new QPushButton(QStringLiteral("Close"), footerBar);
 	close_->setAutoDefault(false);
 	footer->addWidget(close_);
-	root->addLayout(footer);
+	root->addWidget(footerBar);
 	connect(close_, &QPushButton::clicked, this, &QWidget::close);
+
+	applyTheme();
 
 	// The plugin says when something changed; many changes at once are read once.
 	refreshTimer_ = new QTimer(this);
@@ -320,62 +349,69 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	refresh();
 }
 
+// The look follows OBS's theme: worked out again whenever the palette changes (Yami → Light).
+void Window::applyTheme()
+{
+	theme_ = Theme::from(palette());
+	setStyleSheet(theme_.styleSheet());
+	lockedGlyph_->setPixmap(lockPixmap(theme_.lock, devicePixelRatioF()));
+}
+
+void Window::changeEvent(QEvent *event)
+{
+	QWidget::changeEvent(event);
+	if (event->type() == QEvent::PaletteChange && !inThemeChange_) {
+		inThemeChange_ = true;
+		applyTheme();
+		if (backend_)
+			refreshTimer_->start();
+		inThemeChange_ = false;
+	}
+}
+
 void Window::buildStatus(QVBoxLayout *into)
 {
+	// One line (c-refined-1): ● Connected as NightOwlPlays LIVE  3 of 50 viewers mixing · Pro · 4 of 4 faders
 	statusCard_ = new QFrame(this);
-	statusCard_->setObjectName(QStringLiteral("statusCard"));
-	statusCard_->setAutoFillBackground(true);
-	auto *v = new QVBoxLayout(statusCard_);
-	v->setContentsMargins(14, 10, 14, 10);
-	v->setSpacing(2);
-	auto *top = new QHBoxLayout;
+	statusCard_->setObjectName(QStringLiteral("statusBar"));
+	auto *h = new QHBoxLayout(statusCard_);
+	h->setContentsMargins(10, 7, 10, 7);
+	h->setSpacing(8);
 	statusDot_ = new QLabel(QStringLiteral("●"), statusCard_);
-	top->addWidget(statusDot_);
+	h->addWidget(statusDot_);
 	statusTitle_ = new QLabel(statusCard_);
 	statusTitle_->setObjectName(QStringLiteral("statusTitle"));
 	statusTitle_->setTextFormat(Qt::PlainText);
-	statusTitle_->setFont(scaled(statusTitle_->font(), 1.15, true));
-	top->addWidget(statusTitle_);
-	statusLive_ = new QLabel(QStringLiteral(" LIVE "), statusCard_);
-	statusLive_->setStyleSheet(QStringLiteral("QLabel { background: #e0306f; color: white; font-weight: bold; border-radius: 3px; }"));
-	top->addWidget(statusLive_);
-	top->addStretch(1);
-	v->addLayout(top);
-	statusDetail_ = new QLabel(statusCard_);
+	statusTitle_->setFont(scaled(statusTitle_->font(), 1.0, true));
+	h->addWidget(statusTitle_);
+	statusLive_ = new QLabel(QStringLiteral("LIVE"), statusCard_);
+	statusLive_->setProperty("tag", QStringLiteral("live"));
+	statusLive_->setFont(scaled(statusLive_->font(), 0.8, true));
+	h->addWidget(statusLive_);
+	statusDetail_ = mutedLabel(QString(), statusCard_);
+	statusDetail_->setObjectName(QStringLiteral("statusDetail"));
 	statusDetail_->setTextFormat(Qt::RichText);
 	statusDetail_->setOpenExternalLinks(true);
-	statusDetail_->setWordWrap(true);
-	v->addWidget(statusDetail_);
-	statusMeta_ = mutedLabel(QString(), statusCard_);
-	statusMeta_->setTextFormat(Qt::RichText);
-	v->addWidget(statusMeta_);
-	statusFine_ = mutedLabel(QString(), statusCard_);
-	statusFine_->setTextFormat(Qt::PlainText);
-	statusFine_->setWordWrap(true);
-	v->addWidget(statusFine_);
+	statusDetail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	h->addWidget(statusDetail_, 1);
+	statusMeta_ = statusDetail_; // one line: detail · meta
+	statusFine_ = statusDetail_;
+	settingsToggle_ = new QToolButton(statusCard_);
+	settingsToggle_->setObjectName(QStringLiteral("settingsToggle"));
+	settingsToggle_->setText(QStringLiteral("Settings"));
+	settingsToggle_->setCheckable(true);
+	settingsToggle_->setToolTip(QStringLiteral("Your plugin key, and whether Faders sends audio"));
+	h->addWidget(settingsToggle_);
 	into->addWidget(statusCard_);
 }
 
 void Window::buildSettings(QVBoxLayout *into)
 {
-	auto *box = new QFrame(this);
-	box->setObjectName(QStringLiteral("settings"));
-	box->setFrameShape(QFrame::StyledPanel);
-	auto *v = new QVBoxLayout(box);
-	v->setContentsMargins(10, 4, 10, 6);
-	auto *head = new QHBoxLayout;
-	settingsToggle_ = new QToolButton(box);
-	settingsToggle_->setText(QStringLiteral("Settings"));
-	settingsToggle_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-	settingsToggle_->setArrowType(Qt::RightArrow);
-	settingsToggle_->setAutoRaise(true);
-	head->addWidget(settingsToggle_);
-	settingsSummary_ = mutedLabel(QString(), box);
-	head->addWidget(settingsSummary_, 1);
-	v->addLayout(head);
-	settingsBody_ = new QWidget(box);
+	settingsBody_ = new QFrame(this);
+	settingsBody_->setObjectName(QStringLiteral("settingsPanel"));
 	auto *b = new QVBoxLayout(settingsBody_);
-	b->setContentsMargins(20, 0, 0, 0);
+	b->setContentsMargins(28, 6, 10, 8);
+	b->setSpacing(5);
 	enabled_ = new QCheckBox(QStringLiteral("Send audio to Faders"), settingsBody_);
 	enabled_->setObjectName(QStringLiteral("enabled"));
 	connect(enabled_, &QCheckBox::clicked, this, [this](bool on) { backend_->setEnabled(on); });
@@ -387,6 +423,7 @@ void Window::buildSettings(QVBoxLayout *into)
 	key_->setEchoMode(QLineEdit::Password);
 	key_->setAccessibleName(QStringLiteral("Plugin key"));
 	key_->setToolTip(QStringLiteral("Your key from the Faders portal. It isn't your Twitch or YouTube stream key."));
+	key_->setMaximumWidth(360);
 	keyRow->addWidget(key_, 1);
 	auto *show = new QToolButton(settingsBody_);
 	show->setText(QStringLiteral("Show"));
@@ -396,11 +433,13 @@ void Window::buildSettings(QVBoxLayout *into)
 		show->setText(on ? QStringLiteral("Hide") : QStringLiteral("Show"));
 	});
 	keyRow->addWidget(show);
-	b->addLayout(keyRow);
 	auto *hint = mutedLabel(QStringLiteral("Manage your keys in the <a href=\"https://faders.tv/portal/#plugin-keys\">Faders portal</a>."), settingsBody_);
 	hint->setTextFormat(Qt::RichText);
 	hint->setOpenExternalLinks(true);
-	b->addWidget(hint);
+	keyRow->addSpacing(8);
+	keyRow->addWidget(hint);
+	keyRow->addStretch(1);
+	b->addLayout(keyRow);
 	// A key applies when you're done with it (Enter, or leaving the field), not per keystroke.
 	connect(key_, &QLineEdit::editingFinished, this, [this] {
 		if (key_->text().trimmed() != snap_.key)
@@ -411,12 +450,9 @@ void Window::buildSettings(QVBoxLayout *into)
 	onlyLive_->setToolTip(QStringLiteral("Untick to stay connected whenever OBS is open, for example to try it with a viewer before going live."));
 	connect(onlyLive_, &QCheckBox::clicked, this, [this](bool on) { backend_->setOnlyLive(on); });
 	b->addWidget(onlyLive_);
-	v->addWidget(settingsBody_);
-	connect(settingsToggle_, &QToolButton::clicked, this, [this] {
-		settingsBody_->setVisible(!settingsBody_->isVisible());
-		settingsToggle_->setArrowType(settingsBody_->isVisible() ? Qt::DownArrow : Qt::RightArrow);
-	});
-	into->addWidget(box);
+	settingsBody_->hide();
+	connect(settingsToggle_, &QToolButton::toggled, settingsBody_, &QWidget::setVisible);
+	into->addWidget(settingsBody_);
 }
 
 void Window::refresh()
@@ -430,6 +466,7 @@ void Window::refresh()
 	applyStatus();
 	applySettings();
 	applyLanes();
+	palette_->setSnapshot(snap_);
 	review_->setSources(snap_);
 	if (!focusedChip.isEmpty())
 		focusChip(focusedChip);
@@ -446,7 +483,7 @@ void Window::refresh()
 		if (Lane *l = lane(pendingRename_)) {
 			if (l->isLocked()) { // past the plan: it's in the locked group, so open that first
 				lockedBody_->show();
-				lockedToggle_->setArrowType(Qt::DownArrow);
+				lockedToggle_->setText(QStringLiteral("▾"));
 				showFeedback(QStringLiteral("Fader %1 is past your plan, so it's locked: its sources play in Everything else.").arg(pendingRename_ + 1));
 			}
 			l->startRename();
@@ -457,21 +494,18 @@ void Window::refresh()
 
 void Window::applyStatus()
 {
-	const bool dark = darkPalette(palette());
 	const Status &st = snap_.status;
-	QPalette p = statusCard_->palette();
-	p.setColor(QPalette::Window, fillColor(st.tone, dark));
-	statusCard_->setPalette(p);
-	statusDot_->setStyleSheet(QStringLiteral("QLabel { color: %1; }").arg(edgeColor(st.tone, dark).name()));
+	statusDot_->setStyleSheet(QStringLiteral("QLabel { color: %1; }").arg(edgeColor(st.tone, theme_.dark).name()));
 	statusTitle_->setText(st.title);
 	statusTitle_->setAccessibleName(QStringLiteral("Status: %1").arg(st.title));
 	statusLive_->setVisible(st.live);
-	statusDetail_->setText(st.detailHtml);
-	statusDetail_->setVisible(!st.detailHtml.isEmpty());
-	statusMeta_->setText(st.metaHtml);
-	statusMeta_->setVisible(!st.metaHtml.isEmpty());
-	statusFine_->setText(st.fine);
-	statusFine_->setVisible(!st.fine.isEmpty());
+	QStringList parts;
+	if (!st.detailHtml.isEmpty())
+		parts << st.detailHtml;
+	if (!st.metaHtml.isEmpty())
+		parts << st.metaHtml;
+	statusDetail_->setText(parts.join(QStringLiteral(" · ")));
+	statusDetail_->setToolTip(st.fine);
 
 	while (QLayoutItem *item = calloutsLayout_->takeAt(0)) {
 		if (QWidget *w = item->widget()) {
@@ -482,21 +516,21 @@ void Window::applyStatus()
 	}
 	for (const auto &c : snap_.callouts) {
 		auto *f = new QFrame(callouts_);
-		f->setObjectName(QStringLiteral("callout:") + c.id);
-		f->setStyleSheet(QStringLiteral("QFrame#%1 { border-left: 4px solid %2; background: %3; }")
-					 .arg(f->objectName().replace(QLatin1Char(':'), QLatin1Char('_')), edgeColor(c.tone, dark).name(), fillColor(c.tone, dark).name()));
-		f->setObjectName(f->objectName().replace(QLatin1Char(':'), QLatin1Char('_')));
-		auto *v = new QVBoxLayout(f);
-		v->setContentsMargins(12, 6, 12, 6);
+		const QString name = QStringLiteral("callout_") + c.id;
+		f->setObjectName(name);
+		f->setStyleSheet(QStringLiteral("QFrame#%1 { border-left: 4px solid %2; border-bottom: 1px solid %3; background: %4; }")
+					 .arg(name, edgeColor(c.tone, theme_.dark).name(), theme_.border.name(), fillColor(c.tone, theme_.dark).name()));
+		auto *v = new QHBoxLayout(f);
+		v->setContentsMargins(10, 6, 10, 6);
+		v->setSpacing(8);
 		auto *t = new QLabel(QStringLiteral("<b>%1</b>").arg(c.titleHtml), f);
 		t->setTextFormat(Qt::RichText);
-		t->setWordWrap(true);
 		v->addWidget(t);
 		auto *body = new QLabel(c.bodyHtml, f);
 		body->setTextFormat(Qt::RichText);
 		body->setWordWrap(true);
 		body->setOpenExternalLinks(true);
-		v->addWidget(body);
+		v->addWidget(body, 1);
 		calloutsLayout_->addWidget(f);
 	}
 	callouts_->setVisible(!snap_.callouts.isEmpty());
@@ -517,14 +551,13 @@ void Window::applySettings()
 		summary = QStringLiteral("No plugin key yet");
 	else
 		summary = QStringLiteral("Sending audio · key …%1 · %2").arg(snap_.key.right(4), snap_.onlyLive ? QStringLiteral("only while live") : QStringLiteral("whenever OBS is open"));
-	settingsSummary_->setText(summary);
+	settingsToggle_->setToolTip(summary);
+	settingsToggle_->setAccessibleDescription(summary);
 	// Opened when something needs doing there: on the first read, or when the key goes missing.
 	// After that it's the streamer's to open or close.
 	const bool needs = snap_.key.isEmpty() || !snap_.enabled;
-	if (!settingsShown_ || (needs && !settingsNeeded_)) {
-		settingsBody_->setVisible(needs);
-		settingsToggle_->setArrowType(needs ? Qt::DownArrow : Qt::RightArrow);
-	}
+	if (!settingsShown_ || (needs && !settingsNeeded_))
+		settingsToggle_->setChecked(needs);
 	settingsNeeded_ = needs;
 	settingsShown_ = true;
 }
@@ -687,14 +720,19 @@ void Window::applyLanes()
 		l->show();
 	}
 	rest_->setChips(rest, restNew);
-	rest_->setNote(firstLocked >= 0 ? QStringLiteral("plus alerts, transitions and the locked faders' sources") : QStringLiteral("plus alerts and transitions"));
+	rest_->setNote(firstLocked >= 0 ? QStringLiteral("plus alerts, transitions and the locked faders") : QStringLiteral("plus alerts and transitions"));
 	lockedGroup_->setVisible(firstLocked >= 0);
 	if (firstLocked >= 0) {
 		lockedTitle_->setText(firstLocked == lastLocked ? QStringLiteral("Fader %1").arg(firstLocked + 1)
 								: QStringLiteral("Faders %1–%2").arg(firstLocked + 1).arg(lastLocked + 1));
-		const QString needs = unlock.isEmpty() ? QStringLiteral("no plan has this many faders") : QStringLiteral("needs %1").arg(unlock);
-		lockedWhy_->setText(QStringLiteral("Locked · %1. Their audio plays in Everything else; your choices are kept.").arg(needs));
-		lockedGroup_->setAccessibleName(lockedTitle_->text() + QStringLiteral(", ") + lockedWhy_->text());
+		// c-refined-1: "Locked · Partner plan"; the rest of the story in the tooltip and spoken name.
+		lockedWhy_->setText(unlock.isEmpty() ? QStringLiteral("Locked") : QStringLiteral("Locked · %1 plan").arg(unlock));
+		const QString why = QStringLiteral("Not in your plan%1: their audio plays in Everything else, and your choices are kept.")
+					    .arg(unlock.isEmpty() ? QString() : QStringLiteral(" (they need %1)").arg(unlock));
+		lockedWhy_->setToolTip(why);
+		lockedNote_->setText(why);
+		lockedTitle_->setToolTip(why);
+		lockedGroup_->setAccessibleName(QStringLiteral("%1, locked. %2").arg(lockedTitle_->text(), why));
 	}
 	addFader_->setEnabled(n < snap_.maxFaders);
 	addFader_->setToolTip(n < snap_.maxFaders ? QStringLiteral("Add a fader at the end. Your plan decides how many are sent.")
@@ -933,7 +971,7 @@ void Window::focusChip(const QString &uuid)
 		l->reveal(c);
 		if (l->isLocked()) {
 			lockedBody_->show();
-			lockedToggle_->setArrowType(Qt::DownArrow);
+			lockedToggle_->setText(QStringLiteral("▾"));
 		}
 		c->setFocus(Qt::OtherFocusReason);
 		return;

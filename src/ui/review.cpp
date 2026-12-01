@@ -24,9 +24,7 @@ namespace {
 QLabel *mutedLabel(const QString &text, QWidget *parent)
 {
 	auto *l = new QLabel(text, parent);
-	QPalette p = l->palette();
-	p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
-	l->setPalette(p);
+	l->setProperty("muted", true); // coloured by the window's style sheet (theme.cpp)
 	l->setWordWrap(true);
 	return l;
 }
@@ -54,7 +52,12 @@ Review::Review(QWidget *parent) : QWidget(parent)
 	title->setFont(f);
 	head->addWidget(title);
 	newTag_ = new QLabel(this);
-	newTag_->setStyleSheet(QStringLiteral("QLabel { border: 1px solid palette(highlight); border-radius: 3px; padding: 0 4px; font-weight: bold; }"));
+	newTag_->setProperty("tag", QStringLiteral("new"));
+	QFont tagFont = newTag_->font();
+	if (tagFont.pointSizeF() > 0)
+		tagFont.setPointSizeF(tagFont.pointSizeF() * 0.8);
+	tagFont.setBold(true);
+	newTag_->setFont(tagFont);
 	head->addWidget(newTag_);
 	head->addStretch(1);
 	auto *done = new QPushButton(QStringLiteral("Done"), this);
@@ -151,13 +154,28 @@ void Review::setSources(const Snapshot &s)
 		for (const Source *src : it.value()) {
 			auto *row = new QFrame(list_);
 			row->setObjectName(QStringLiteral("row:") + src->uuid);
-			row->setFrameShape(QFrame::StyledPanel);
+			row->setProperty("reviewRow", true);
 			auto *h = new QHBoxLayout(row);
 			h->setContentsMargins(8, 4, 8, 4);
 			auto *text = new QVBoxLayout;
-			auto *name = new QLabel(QStringLiteral("%1  <b style=\"font-size: small\">NEW</b>").arg(src->name.toHtmlEscaped()), row);
-			name->setTextFormat(Qt::RichText);
-			text->addWidget(name);
+			auto *nameRow = new QHBoxLayout;
+			nameRow->setSpacing(6);
+			auto *name = new QLabel(src->name, row);
+			name->setTextFormat(Qt::PlainText);
+			QFont nf = name->font();
+			nf.setWeight(QFont::DemiBold);
+			name->setFont(nf);
+			nameRow->addWidget(name);
+			auto *tag = new QLabel(QStringLiteral("NEW"), row);
+			tag->setProperty("tag", QStringLiteral("new"));
+			QFont tf = tag->font();
+			if (tf.pointSizeF() > 0)
+				tf.setPointSizeF(tf.pointSizeF() * 0.8);
+			tf.setBold(true);
+			tag->setFont(tf);
+			nameRow->addWidget(tag);
+			nameRow->addStretch(1);
+			text->addLayout(nameRow);
 			QString where = src->kindName;
 			if (!src->scenes.isEmpty())
 				where += QStringLiteral(" · in ") + src->scenes.mid(0, 3).join(QStringLiteral(", ")) +
@@ -166,6 +184,7 @@ void Review::setSources(const Snapshot &s)
 			h->addLayout(text, 1);
 			auto *move = new QPushButton(QStringLiteral("Move to…"), row);
 			move->setObjectName(QStringLiteral("moveTo:") + src->uuid);
+			move->setProperty("primary", true);
 			move->setAutoDefault(false);
 			move->setAccessibleName(QStringLiteral("Move %1 to…").arg(src->name));
 			move->setProperty("row", rows_);

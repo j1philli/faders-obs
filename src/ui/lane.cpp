@@ -22,6 +22,7 @@
 #include <QMenu>
 #include <QPainter>
 #include <QPushButton>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include "window.hpp"
@@ -86,20 +87,46 @@ private:
 	Lane *lane_;
 };
 
+// A one-line label that shortens its text with "…" instead of pushing the lane wider.
+class ElideLabel : public QLabel {
+public:
+	using QLabel::QLabel;
+	QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setPen(palette().color(foregroundRole()));
+		const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width());
+		p.drawText(contentsRect(), int(alignment()) | Qt::TextSingleLine, shown);
+		setToolTip(shown == text() ? QString() : text());
+	}
+};
+
 namespace {
+QFont smaller(QFont f, double by, bool bold = false)
+{
+	if (f.pointSizeF() > 0)
+		f.setPointSizeF(f.pointSizeF() * by);
+	else if (f.pixelSize() > 0)
+		f.setPixelSize(std::max(8, int(f.pixelSize() * by)));
+	if (bold)
+		f.setWeight(QFont::DemiBold);
+	return f;
+}
 QLabel *muted(const QString &text, QWidget *parent)
 {
 	auto *l = new QLabel(text, parent);
-	QPalette p = l->palette();
-	p.setColor(QPalette::WindowText, p.color(QPalette::PlaceholderText));
-	l->setPalette(p);
+	l->setProperty("muted", true); // coloured by the window's style sheet (theme.cpp)
 	return l;
 }
 QWidget *makeSlot(const QString &platform, const QString &title, QLabel **empty, QWidget *parent)
 {
 	auto *slot = new QFrame(parent);
-	slot->setObjectName(QStringLiteral("slot:") + platform);
-	slot->setFrameShape(QFrame::StyledPanel);
+	slot->setObjectName(QStringLiteral("slot"));
+	slot->setProperty("platform", platform);
+	slot->setAccessibleName(QStringLiteral("%1 source").arg(title));
 	auto *row = new QHBoxLayout(slot);
 	row->setContentsMargins(8, 4, 8, 4);
 	auto *label = new QLabel(title, slot);
@@ -117,28 +144,26 @@ QWidget *makeSlot(const QString &platform, const QString &title, QLabel **empty,
 
 Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 {
-	setObjectName(index >= 0 ? QStringLiteral("lane:%1").arg(index) : QStringLiteral("lane:rest"));
-	setFrameShape(QFrame::StyledPanel);
+	setObjectName(QStringLiteral("lane")); // styled by the window (theme.cpp)
+	setProperty("index", index);
 	auto *v = new QVBoxLayout(this);
-	v->setContentsMargins(10, 6, 10, 8);
-	v->setSpacing(6);
+	v->setContentsMargins(0, 0, 0, 0);
+	v->setSpacing(0);
 
 	header_ = new LaneHeader(this);
 	auto *h = new QHBoxLayout(header_);
-	h->setContentsMargins(2, 2, 2, 2);
-	chevron_ = new QToolButton(header_);
-	chevron_->setAutoRaise(true);
-	chevron_->setFocusPolicy(Qt::NoFocus);
-	chevron_->setAccessibleName(QStringLiteral("Expand or collapse"));
-	connect(chevron_, &QToolButton::clicked, this, [this] { setExpanded(!expanded_); });
-	h->addWidget(chevron_);
+	h->setContentsMargins(8, 5, 8, 5);
+	h->setSpacing(7);
+	header_->setMinimumHeight(28);
+	twisty_ = muted(QStringLiteral("▾"), header_);
+	twisty_->setFixedWidth(10);
+	h->addWidget(twisty_);
 	number_ = muted(QString(), header_);
-	number_->setMinimumWidth(14);
+	number_->setFixedWidth(12);
+	number_->setFont(smaller(number_->font(), 0.92));
 	h->addWidget(number_);
 	name_ = new QLabel(header_);
-	QFont bold = name_->font();
-	bold.setBold(true);
-	name_->setFont(bold);
+	name_->setFont(smaller(name_->font(), 1.08, true));
 	h->addWidget(name_);
 	renameEdit_ = new QLineEdit(header_);
 	renameEdit_->setObjectName(QStringLiteral("rename"));
@@ -154,22 +179,32 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	lockGlyph_->hide();
 	h->addWidget(lockGlyph_);
 	lockTag_ = muted(QString(), header_);
+	lockTag_->setFont(smaller(lockTag_->font(), 0.92));
 	lockTag_->hide();
 	h->addWidget(lockTag_);
-	h->addStretch(1);
+	summary_ = new ElideLabel(header_);
+	summary_->setProperty("muted", true);
+	summary_->setFont(smaller(summary_->font(), 0.92));
+	summary_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	summary_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	h->addWidget(summary_, 1);
 	newTag_ = new QLabel(header_);
 	newTag_->setObjectName(QStringLiteral("newTag"));
-	newTag_->setTextFormat(Qt::RichText);
-	newTag_->setToolTip(QStringLiteral("Place your sources"));
-	connect(newTag_, &QLabel::linkActivated, this, &Lane::newTagClicked);
-	newTag_->setStyleSheet(QStringLiteral("QLabel { border: 1px solid palette(highlight); border-radius: 3px; padding: 0 4px; font-weight: bold; }"));
+	newTag_->setTextFormat(Qt::PlainText);
+	newTag_->installEventFilter(this); // Everything else's tag opens Place your sources
+	newTag_->setProperty("tag", QStringLiteral("new"));
+	newTag_->setFont(smaller(newTag_->font(), 0.8, true));
 	newTag_->hide();
 	h->addWidget(newTag_);
-	summary_ = muted(QString(), header_);
-	h->addWidget(summary_);
+	summaryTail_ = new ElideLabel(header_);
+	summaryTail_->setProperty("muted", true);
+	summaryTail_->setFont(smaller(summaryTail_->font(), 0.92));
+	summaryTail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	summaryTail_->hide();
+	h->addWidget(summaryTail_, 1);
 	menuButton_ = new QToolButton(header_);
 	menuButton_->setText(QStringLiteral("⋯"));
-	menuButton_->setAutoRaise(true);
+	menuButton_->setProperty("flat", true);
 	menuButton_->setAccessibleName(QStringLiteral("Fader menu"));
 	connect(menuButton_, &QToolButton::clicked, this, [this] { openMenu(menuButton_->mapToGlobal(QPoint(0, menuButton_->height()))); });
 	h->addWidget(menuButton_);
@@ -184,7 +219,7 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 
 	body_ = new QWidget(this);
 	auto *bv = new QVBoxLayout(body_);
-	bv->setContentsMargins(22, 0, 0, 0);
+	bv->setContentsMargins(26, 0, 8, 8);
 	bv->setSpacing(6);
 	filterRow_ = new QWidget(body_);
 	auto *fr = new QHBoxLayout(filterRow_);
@@ -202,10 +237,9 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	bv->addWidget(filterRow_);
 
 	chipsBox_ = new QWidget(body_);
-	flow_ = new FlowLayout(chipsBox_);
+	flow_ = new FlowLayout(chipsBox_, 5);
 	auto *more = new QPushButton(chipsBox_);
-	more->setObjectName(QStringLiteral("showAll"));
-	more->setFlat(true);
+	more->setObjectName(QStringLiteral("showAll")); // an outline pill (theme.cpp)
 	more->setAutoDefault(false);
 	showAll_btn_ = more;
 	connect(more, &QPushButton::clicked, this, [this] {
@@ -370,26 +404,57 @@ QString Lane::headerText() const
 	QStringList parts{number_->text(), name_->text()};
 	if (locked_)
 		parts << lockTag_->text();
-	if (new_ > 0)
-		parts << newTag_->text();
 	parts << summary_->text();
+	if (new_ > 0)
+		parts << QStringLiteral("%1 NEW").arg(new_);
+	if (!summaryTail_->text().isEmpty())
+		parts << summaryTail_->text();
 	return parts.join(QLatin1Char(' '));
 }
 
 void Lane::updateHeader()
 {
-	chevron_->setArrowType(expanded_ ? Qt::DownArrow : Qt::RightArrow);
-	newTag_->setText(index_ < 0 ? QStringLiteral("<a href=\"review\">%1 NEW</a>").arg(new_) : QStringLiteral("%1 NEW").arg(new_));
+	twisty_->setText(expanded_ ? QStringLiteral("▾") : QStringLiteral("▸"));
+	newTag_->setText(QStringLiteral("%1 NEW").arg(new_));
+	newTag_->setCursor(index_ < 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
+	newTag_->setToolTip(index_ < 0 ? QStringLiteral("Place your sources") : QString());
 	newTag_->setVisible(new_ > 0);
 	QString summary = count_ == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(count_);
+	QString tail;
 	if (split_)
 		summary = QStringLiteral("Twitch and YouTube · %1").arg(summary);
-	if (!expanded_ && !firstNames_.isEmpty())
+	if (index_ < 0) {
+		// c-refined-1: "84 sources, [3 NEW] among them · plus alerts and transitions"
+		const QString note = note_.isEmpty() ? QStringLiteral("plus alerts and transitions") : note_;
+		if (new_ > 0) {
+			summary += QLatin1Char(',');
+			tail = QStringLiteral("among them · ") + note;
+		} else {
+			summary += QStringLiteral(" · ") + note;
+		}
+	} else if (!expanded_ && !firstNames_.isEmpty()) {
 		summary += QStringLiteral(": ") + firstNames_.join(QStringLiteral(", ")) + (count_ > firstNames_.size() ? QStringLiteral("…") : QString());
-	if (index_ < 0)
-		summary += QStringLiteral(" · ") + (note_.isEmpty() ? QStringLiteral("plus alerts and transitions") : note_);
+	}
 	summary_->setText(summary);
-	header_->setAccessibleName(QStringLiteral("%1, %2%3, %4").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary, expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
+	summaryTail_->setText(tail);
+	summaryTail_->setVisible(!tail.isEmpty());
+	// With a tail (Everything else), the count keeps its width and the tail shortens; otherwise the
+	// count line takes the room and shortens itself.
+	summary_->setSizePolicy(tail.isEmpty() ? QSizePolicy::Ignored : QSizePolicy::Fixed, QSizePolicy::Preferred);
+	if (!tail.isEmpty())
+		summary_->setFixedWidth(summary_->fontMetrics().horizontalAdvance(summary) + 2);
+	else
+	{
+		summary_->setMinimumWidth(0);
+		summary_->setMaximumWidth(QWIDGETSIZE_MAX);
+	}
+	static_cast<QBoxLayout *>(header_->layout())->setStretchFactor(summary_, tail.isEmpty() ? 1 : 0);
+	static_cast<QBoxLayout *>(header_->layout())->setStretchFactor(summaryTail_, tail.isEmpty() ? 0 : 1);
+	setProperty("locked", locked_);
+	style()->unpolish(this);
+	style()->polish(this);
+	header_->setAccessibleName(QStringLiteral("%1, %2%3%4, %5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
+								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
 }
 
 int Lane::chipCount() const
@@ -561,6 +626,10 @@ void Lane::finishRename(bool commit, bool takeFocus)
 
 bool Lane::eventFilter(QObject *watched, QEvent *event)
 {
+	if (watched == newTag_ && index_ < 0 && event->type() == QEvent::MouseButtonRelease) {
+		emit newTagClicked();
+		return true;
+	}
 	if (watched == renameEdit_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
 		finishRename(false);
 		return true;

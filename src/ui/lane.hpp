@@ -104,8 +104,8 @@ private:
 	QStringList firstNames_;
 
 	LaneHeader *header_;
-	QToolButton *chevron_;
-	QLabel *number_, *name_, *newTag_, *summary_, *lockTag_, *lockGlyph_, *renameProblem_, *renameHint_;
+	QLabel *twisty_;
+	QLabel *number_, *name_, *newTag_, *summary_, *summaryTail_, *lockTag_, *lockGlyph_, *renameProblem_, *renameHint_;
 	QString note_;
 	QLineEdit *renameEdit_;
 	QToolButton *menuButton_;
