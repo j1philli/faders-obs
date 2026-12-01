@@ -263,8 +263,8 @@ static const char *plan_name(const char *plan)
 		return "Free";
 	if (!strcmp(plan, "pro"))
 		return "Pro";
-	if (!strcmp(plan, "partner"))
-		return "Partner";
+	if (!strcmp(plan, "studio"))
+		return "Studio";
 	return plan;
 }
 
@@ -335,7 +335,7 @@ static const char *split_why(const char *why)
 	if (!why || !*why || !strcmp(why, "none"))
 		return "its fader is gone";
 	if (!strcmp(why, "plan"))
-		return "needs Pro or Partner";
+		return "needs Pro or Studio";
 	if (!strcmp(why, "no youtube"))
 		return "YouTube isn't connected";
 	if (!strcmp(why, "no twitch source"))

@@ -61,7 +61,7 @@ const char *fdr_platform_name(enum fdr_platform p)
 
 bool fdr_plan_has_split(const char *plan)
 {
-	return plan && (!strcmp(plan, "pro") || !strcmp(plan, "partner"));
+	return plan && (!strcmp(plan, "pro") || !strcmp(plan, "studio"));
 }
 
 enum fdr_split_gate fdr_split_gate(const struct fdr_account *a, const struct fdr_fader_list *faders, const char *split, const char *fader)
@@ -82,7 +82,7 @@ const char *fdr_split_gate_text(enum fdr_split_gate g)
 	case FDR_SPLIT_GATE_OK:
 		return "";
 	case FDR_SPLIT_GATE_PLAN:
-		return "Needs Pro or Partner";
+		return "Needs Pro or Studio";
 	case FDR_SPLIT_GATE_YOUTUBE:
 		return "Connect YouTube to use this";
 	case FDR_SPLIT_GATE_OTHER:
