@@ -80,7 +80,7 @@ void Chip::updateAccessibleName()
 QSize Chip::sizeHint() const
 {
 	const QFontMetrics fm(font());
-	int w = PAD_X * 2 + fm.horizontalAdvance(text_);
+	int w = PAD_X * 2 + fm.horizontalAdvance(text_) + 2; // + rounding slack
 	if (new_)
 		w += GAP + QFontMetrics(tagFont(font())).horizontalAdvance(newWord()) + 8;
 	if (removable_)
@@ -194,6 +194,14 @@ void Chip::enterEvent(QEnterEvent *e)
 	hover_ = true;
 	update();
 	QWidget::enterEvent(e);
+}
+
+// OBS's theme sets fonts after a chip is made: measure again then.
+void Chip::changeEvent(QEvent *e)
+{
+	if (e->type() == QEvent::FontChange || e->type() == QEvent::StyleChange)
+		updateGeometry();
+	QWidget::changeEvent(e);
 }
 
 void Chip::leaveEvent(QEvent *e)
