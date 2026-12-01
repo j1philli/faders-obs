@@ -114,9 +114,11 @@ protected:
 	void dragMoveEvent(QDragMoveEvent *e) override { dragMoved(e, QString()); }
 	void dragLeaveEvent(QDragLeaveEvent *) override { dragLeft(); }
 	void dropEvent(QDropEvent *e) override { dropped(e, QString()); }
+	void changeEvent(QEvent *e) override;
 
 private:
 	friend class LaneHeader;
+	void updateLockGlyph();
 	void applyVisibility();
 	void updateHeader();
 	void finishRename(bool commit, bool takeFocus = true);

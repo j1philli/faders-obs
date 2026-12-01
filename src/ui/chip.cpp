@@ -41,17 +41,18 @@ public:
 		s.focusable = true;
 		return s;
 	}
-	QStringList actionNames() const override { return {toggleAction(), showMenuAction()}; }
+	// press too: Windows' UIA Invoke (NVDA's "activate") calls it.
+	QStringList actionNames() const override { return {pressAction(), toggleAction(), showMenuAction()}; }
 	void doAction(const QString &name) override
 	{
-		if (name == toggleAction())
+		if (name == toggleAction() || name == pressAction())
 			emit chip()->toggleRequested(chip()->uuid());
 		else if (name == showMenuAction())
 			emit chip()->menuRequested(chip()->uuid(), chip()->mapToGlobal(QPoint(0, chip()->height())));
 	}
 	QStringList keyBindingsForAction(const QString &name) const override
 	{
-		return name == toggleAction() ? QStringList{QStringLiteral("Space")} : QStringList{QStringLiteral("Menu")};
+		return name == showMenuAction() ? QStringList{QStringLiteral("Menu")} : QStringList{QStringLiteral("Space")};
 	}
 };
 } // namespace
@@ -141,8 +142,12 @@ void Chip::setHighlight(const QString &match)
 void Chip::updateAccessibleName()
 {
 	QString name = text_;
+#ifdef Q_OS_MACOS
+	// Selected is a state (ChipAccessible); VoiceOver doesn't always say it for a list item,
+	// so on macOS the name says it too (NVDA would say it twice).
 	if (selected_)
 		name += QStringLiteral(", selected");
+#endif
 	if (new_)
 		name += QStringLiteral(", NEW");
 	if (!where_.isEmpty())
@@ -175,7 +180,7 @@ void Chip::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	const QPalette &pal = palette();
-	const Theme t = Theme::from(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
+	const Theme &t = Theme::cached(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 	// Selected: a ✓, a fill and an outline, never colour alone (c-refined-4).
 	QColor fill = selected_ ? t.hi : t.chip;
