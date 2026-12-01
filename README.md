@@ -15,16 +15,16 @@ transitions). Your Twitch stream is not touched.
   - **The window:**
     - Its own window, not a dock. Parented to OBS's main window, never modal, with Close and no OK or Cancel: every change applies at once.
     - At least 880 × 600. It remembers where it was.
-    - On the first start after installing, with nothing placed, it opens once on **Review**, a page that goes through the NEW sources one by one.
+    - On the first start after installing, with nothing placed, it opens once on **Place your sources**: the NEW sources grouped by kind, each with **Move to…** and **Keep here**. Settings is open while there's no key.
   - **Top to bottom:**
     - A one-line status bar: connected as which channel, LIVE, how many viewers are mixing, the plan, faders used. Or what's wrong and how to fix it.
     - **Settings** opens **Send audio to Faders** (on/off), **Plugin key** (with a link to the portal) and **Only connect while I'm live**.
     - A thin callout for each problem with the stream, and for an available update.
-    - A banner with **Review N…** while sources are NEW.
+    - A banner with **Review N…** while sources are NEW (it opens Place your sources).
   - **Sources and lanes:**
-    - On the left, **Sources**: every audio source, searchable and filterable by scene.
+    - On the left, **Sources**: every audio source, searchable by name or scene, and a **Show** filter (All sources, New, On faders, Everything else).
     - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
-    - **Everything else** comes last, with NEW sources marked.
+    - **Everything else** sits below the faders, with NEW sources marked.
     - Faders past the plan are grouped as locked, with the plan that opens them.
   - **Moving sources:**
     - Drag chips or Sources rows onto a lane.
@@ -32,19 +32,19 @@ transitions). Your Twitch stream is not touched.
     - Every move is said in words, with **Undo** (Ctrl/⌘+Z). A refused move says why.
   - **The footer:** the version, links, **Debug info…** and **Close**.
   - **Debug info…:**
-    - A preview of exactly what would be shared, with source and channel names (on by default) and the recent plugin log, each switchable.
-    - **Copy**, **Save to file…**, or **Email hello@faders.tv…** (copies, then opens a draft to paste into). The same bytes every way.
+    - A preview of exactly what would be shared, with switches for source and channel names and for the recent plugin log (both on by default).
+    - **Copy to clipboard**, **Save to file…**, or **Email hello@faders.tv…** (copies, then opens a draft to paste into). The same bytes every way.
     - Nothing is uploaded. If the plugin key or stream key would be in it, there is no report (fail closed).
   - **Keyboard and assistive tech:**
     - Everything works from the keyboard.
-    - Chips are selectable list items and lane headers buttons that open and close; every move is announced.
+    - For screen readers, chips are selectable list items, lane headers are buttons that open and close, and every move is announced.
     - The window follows OBS's theme (Yami, Grey, Light) and keeps its colours readable in each. It works on HiDPI screens.
-  - **Meters:** polled about 16 times a second, only while the window shows. A lane's meter is what its layer sends; a chip's is its source, for the chips on screen.
+  - **Meters:** polled about 16 times a second while the window is visible and not minimized. A lane's meter shows what its layer sends; a chip's shows its source, for the chips on screen.
 - **Placement** (`src/placement.h`):
   - Sources start in Everything else, marked NEW, until placed. There are no rules and no track mapping.
   - A move is checked against the faders as they are now: one to a fader that is gone or past the plan is refused, and the window says why.
   - A duplicated source keeps the original's fader (OBS copies its private settings).
-  - The window reads the plugin again after each change and when audio inputs are created, renamed or removed, at most once a frame.
+  - The window reads the plugin again after each change (at most once a frame) and when audio inputs are created, renamed or removed (at most every 250 ms).
 - **Scripting:**
   - Placement: `faders_assign`, `faders_place`, `faders_placement`.
   - The window's own model: `faders_panel` (a JSON snapshot), `faders_panel_move`, `faders_panel_set_faders`, `faders_panel_set_split`, `faders_panel_set`, `faders_panel_levels` / `_watch` / `_source_levels`, and `faders_debug_report`. The headless tests drive the plugin through these.
@@ -207,7 +207,7 @@ streaming, listening on faders.tv) on:
 Bug reports are welcome (GitHub issues, or the Faders Discord: discord.gg/TA7Xd8CEAz).
 
 - **0.4.0's mixer in the OBS app:** the virtual mixer passes its matrix in headless libobs
-  (`faders-mixtest`) and cross-builds for Windows, but the Sources dialog, studio mode and
+  (`faders-mixtest`) and cross-builds for Windows, but Tools → Faders, studio mode and
   stingers haven't been clicked through in the OBS app yet.
 
 - **Intel Macs:** the universal build links each architecture against its own OBS release, but
