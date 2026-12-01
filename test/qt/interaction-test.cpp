@@ -384,6 +384,70 @@ private slots:
 		QVERIFY(!dropOn(w.lane(2)->slotFor(QStringLiteral("youtube")), QPoint(5, 5), {uuid(b, "Raid alert"), uuid(b, "Alert Box")}));
 	}
 
+	// ── Review fixes (Sol) ─────────────────────────────────────────────────────────────
+	void undoPutsBackASplitSlotsSource()
+	{
+		FakeBackend b;
+		basic(b);
+		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), true, QStringLiteral("twitch"));
+		b.splitFader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("tw:Music")));
+		QCOMPARE(fader(b, "Music (Twitch)"), QStringLiteral("(rest)")); // displaced
+		QVERIFY(w.undo());
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Music (Twitch)"), QStringLiteral("Music"));
+		QCOMPARE(b.byName(QStringLiteral("Music (Twitch)"))->platform, QStringLiteral("twitch"));
+	}
+
+	void severalCantFillOneSlot()
+	{
+		FakeBackend b;
+		basic(b);
+		b.splitFader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		QMenu *m = w.moveMenu({uuid(b, "Spotify"), uuid(b, "Raid alert")});
+		for (QAction *a : m->actions())
+			if (a->text().contains(QStringLiteral("Music ·")))
+				QVERIFY2(!a->isEnabled(), qPrintable(a->text()));
+		QVERIFY(!w.moveSources({uuid(b, "Spotify"), uuid(b, "Raid alert")}, QStringLiteral("yt:Music")));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+	}
+
+	void undoFollowsARenameAndForgetsARemovedFader()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		QVERIFY(w.moveSources({uuid(b, "Mic")}, QStringLiteral("f:Music")));
+		w.lane(0)->startRename();
+		w.lane(0)->renameField()->setText(QStringLiteral("Dialogue"));
+		QTest::keyClick(w.lane(0)->renameField(), Qt::Key_Return);
+		QCOMPARE(b.faders[0], QStringLiteral("Dialogue"));
+		QVERIFY(w.undo());
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Dialogue")); // back on the same fader, renamed
+		// A move back to a fader that's since removed is forgotten, not misrouted.
+		QVERIFY(w.moveSources({uuid(b, "Arena crowd")}, QStringLiteral("f:Effects")));
+		QMenu *menu = w.lane(1)->laneMenu();
+		for (QAction *a : menu->actions())
+			if (a->text().startsWith(QStringLiteral("Remove")))
+				a->trigger();
+		QTRY_VERIFY(!b.faders.contains(QStringLiteral("Game")));
+		QVERIFY(!w.undo());
+		QCOMPARE(fader(b, "Arena crowd"), QStringLiteral("Effects"));
+	}
+
+	void everythingElseKeysKeepAGoneFadersMemory()
+	{
+		FakeBackend b;
+		basic(b);
+		b.faders.removeAll(QStringLiteral("Voice")); // Mic's fader is gone: it plays in Everything else
+		fdr::Window w(&b);
+		QVERIFY(w.lane(-1)->chip(uuid(b, "Mic")));
+		w.moveSources({uuid(b, "Mic")}, QStringLiteral("x:rest")); // 0, or a drop on Everything else
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Voice")); // still remembered: naming a fader Voice brings it back
+	}
+
 	void autoScrollNearTheEdges()
 	{
 		FakeBackend b;
