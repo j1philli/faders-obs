@@ -10,6 +10,7 @@
  */
 #include "chip.hpp"
 
+#include <QApplication>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QPainter>
@@ -59,6 +60,16 @@ void Chip::set(const QString &text, bool isNew, bool removable, const QString &w
 	update();
 }
 
+void Chip::setSelected(bool on)
+{
+	if (selected_ == on)
+		return;
+	selected_ = on;
+	updateAccessibleName();
+	updateGeometry(); // the ✓ takes room
+	update();
+}
+
 void Chip::setHighlight(const QString &match)
 {
 	if (match_ == match)
@@ -70,6 +81,8 @@ void Chip::setHighlight(const QString &match)
 void Chip::updateAccessibleName()
 {
 	QString name = text_;
+	if (selected_)
+		name += QStringLiteral(", selected");
 	if (new_)
 		name += QStringLiteral(", NEW");
 	if (!where_.isEmpty())
@@ -81,6 +94,8 @@ QSize Chip::sizeHint() const
 {
 	const QFontMetrics fm(font());
 	int w = PAD_X * 2 + fm.horizontalAdvance(text_) + 2; // + rounding slack
+	if (selected_)
+		w += fm.horizontalAdvance(QStringLiteral("✓")) + GAP;
 	if (new_)
 		w += GAP + QFontMetrics(tagFont(font())).horizontalAdvance(newWord()) + 8;
 	if (removable_)
@@ -102,10 +117,11 @@ void Chip::paintEvent(QPaintEvent *)
 	const QPalette &pal = palette();
 	const Theme t = Theme::from(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-	QColor fill = t.chip;
-	if (hover_)
+	// Selected: a ✓, a fill and an outline, never colour alone (c-refined-4).
+	QColor fill = selected_ ? t.hi : t.chip;
+	if (hover_ && !selected_)
 		fill = t.dark ? fill.lighter(118) : fill.darker(104);
-	p.setPen(QPen(t.chipBorder, 1));
+	p.setPen(QPen(selected_ ? (t.dark ? t.hi.lighter(160) : t.hi.darker(130)) : t.chipBorder, 1));
 	p.setBrush(fill);
 	p.drawRoundedRect(r, 3, 3);
 	if (hasFocus()) { // 2 px ring in the theme's highlight colour
@@ -116,10 +132,11 @@ void Chip::paintEvent(QPaintEvent *)
 	int x = PAD_X;
 	const QFontMetrics fm(font());
 	const int right = removable_ ? removeRect().left() - GAP : width() - PAD_X;
+	const int check = selected_ ? fm.horizontalAdvance(QStringLiteral("✓")) + GAP : 0;
 	int tagWidth = 0;
 	if (new_)
 		tagWidth = QFontMetrics(tagFont(font())).horizontalAdvance(newWord()) + 8 + GAP;
-	const QString shown = fm.elidedText(text_, Qt::ElideRight, std::max(10, right - x - tagWidth));
+	const QString shown = fm.elidedText(text_, Qt::ElideRight, std::max(10, right - x - tagWidth - check));
 	const int baseline = (height() + fm.ascent() - fm.descent()) / 2;
 	// A filter's match, marked behind the text.
 	const int at = match_.isEmpty() ? -1 : shown.indexOf(match_, 0, Qt::CaseInsensitive);
@@ -130,7 +147,12 @@ void Chip::paintEvent(QPaintEvent *)
 		hl.setAlpha(110);
 		p.fillRect(QRect(mx, PAD_Y, mw, height() - PAD_Y * 2), hl);
 	}
-	p.setPen(t.text);
+	if (selected_) {
+		p.setPen(t.hiText);
+		p.drawText(x, baseline, QStringLiteral("✓"));
+		x += fm.horizontalAdvance(QStringLiteral("✓")) + GAP;
+	}
+	p.setPen(selected_ ? t.hiText : t.text);
 	p.setFont(font());
 	p.drawText(x, baseline, shown);
 	x += fm.horizontalAdvance(shown) + GAP;
@@ -147,7 +169,7 @@ void Chip::paintEvent(QPaintEvent *)
 	}
 	if (removable_) {
 		const QRect rr = removeRect().adjusted(4, 4, -4, -4);
-		QColor c = hover_ ? t.text2 : t.muted;
+		QColor c = selected_ ? t.hiText : hover_ ? t.text2 : t.muted;
 		p.setPen(QPen(c, 1.4));
 		p.drawLine(rr.topLeft(), rr.bottomRight());
 		p.drawLine(rr.topRight(), rr.bottomLeft());
@@ -157,15 +179,30 @@ void Chip::paintEvent(QPaintEvent *)
 void Chip::mousePressEvent(QMouseEvent *e)
 {
 	pressedRemove_ = e->button() == Qt::LeftButton && removeRect().contains(e->position().toPoint());
+	pressed_ = e->button() == Qt::LeftButton && !pressedRemove_;
+	pressPos_ = e->position().toPoint();
 	setFocus(Qt::MouseFocusReason);
 	QWidget::mousePressEvent(e);
+}
+
+void Chip::mouseMoveEvent(QMouseEvent *e)
+{
+	if (pressed_ && (e->position().toPoint() - pressPos_).manhattanLength() >= QApplication::startDragDistance()) {
+		pressed_ = false;
+		emit dragRequested(uuid_);
+		return;
+	}
+	QWidget::mouseMoveEvent(e);
 }
 
 void Chip::mouseReleaseEvent(QMouseEvent *e)
 {
 	if (pressedRemove_ && removeRect().contains(e->position().toPoint()))
 		emit removeRequested(uuid_);
+	else if (pressed_ && e->button() == Qt::LeftButton && rect().contains(e->position().toPoint()))
+		emit clicked(uuid_, e->modifiers());
 	pressedRemove_ = false;
+	pressed_ = false;
 	QWidget::mouseReleaseEvent(e);
 }
 
@@ -177,10 +214,33 @@ void Chip::keyPressEvent(QKeyEvent *e)
 		emit menuRequested(uuid_, mapToGlobal(QPoint(0, height())));
 		return;
 	}
-	if (removable_ && (e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace)) {
-		emit removeRequested(uuid_);
+	const bool shift = e->modifiers() & Qt::ShiftModifier;
+	switch (e->key()) {
+	case Qt::Key_Space:
+		emit toggleRequested(uuid_);
 		return;
+	case Qt::Key_Left:
+		emit navigate(uuid_, -1, 0, shift);
+		return;
+	case Qt::Key_Right:
+		emit navigate(uuid_, 1, 0, shift);
+		return;
+	case Qt::Key_Up:
+		emit navigate(uuid_, 0, -1, shift);
+		return;
+	case Qt::Key_Down:
+		emit navigate(uuid_, 0, 1, shift);
+		return;
+	case Qt::Key_A:
+		if (e->modifiers() & Qt::ControlModifier) {
+			emit selectAllRequested(uuid_);
+			return;
+		}
+		break;
+	default:
+		break;
 	}
+	// Numbers, 0 / Delete, N, + / −, Ctrl+Z and Esc are the window's (src/ui/window.cpp).
 	QWidget::keyPressEvent(e);
 }
 

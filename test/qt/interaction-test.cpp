@@ -13,12 +13,14 @@
 #include <QComboBox>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMimeData>
 #include <QScrollArea>
 #include <QScrollBar>
 
 #include "fake-backend.hpp"
 #include "ui/chip.hpp"
+#include "ui/dragdrop.hpp"
 #include "ui/lane.hpp"
 #include "ui/palette.hpp"
 #include "ui/window.hpp"
@@ -74,44 +76,6 @@ class InteractionTest : public QObject {
 
 private slots:
 	// ── The Sources palette ─────────────────────────────────────────────────────────────
-	void paletteListsEverySourceWithItsFader()
-	{
-		FakeBackend b;
-		basic(b);
-		fdr::Window w(&b);
-		fdr::SourcesPalette *p = w.sourcesPalette();
-		QVERIFY(p && p->isVisibleTo(&w));
-		QCOMPARE(p->visibleRows(), 7);
-		QCOMPARE(p->faderText(uuid(b, "Mic")), QStringLiteral("1 Voice"));
-		QCOMPARE(p->faderText(uuid(b, "Alert Box")), QStringLiteral("Everything else"));
-		QVERIFY(p->faderText(uuid(b, "Spotify")).contains(QStringLiteral("NEW")));
-		// Show: every filter has a count; NEW is counted inside Everything else; they add up.
-		QComboBox *showBox = p->findChild<QComboBox *>(QStringLiteral("show"));
-		QVERIFY(showBox);
-		QStringList items;
-		for (int i = 0; i < showBox->count(); i++)
-			items << showBox->itemText(i);
-		QCOMPARE(items, (QStringList{QStringLiteral("All sources (7)"), QStringLiteral("New (2)"), QStringLiteral("On faders (4)"), QStringLiteral("Everything else (3)")}));
-		showBox->setCurrentIndex(1);
-		QCOMPARE(p->visibleRows(), 2);
-		showBox->setCurrentIndex(2);
-		QCOMPARE(p->visibleRows(), 4);
-	}
-
-	void searchMatchesNamesAndScenes()
-	{
-		FakeBackend b;
-		basic(b);
-		fdr::Window w(&b);
-		QLineEdit *search = w.sourcesPalette()->findChild<QLineEdit *>(QStringLiteral("search"));
-		QVERIFY(search);
-		QTest::keyClicks(search, QStringLiteral("capt"));
-		QCOMPARE(w.sourcesPalette()->visibleRows(), 2);
-		search->clear();
-		QTest::keyClicks(search, QStringLiteral("brb"));
-		QCOMPARE(w.sourcesPalette()->visibleRows(), 1); // Raid alert is in BRB
-	}
-
 	void paletteBulkMove()
 	{
 		FakeBackend b;

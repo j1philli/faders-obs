@@ -14,6 +14,7 @@
 #include "lane.hpp"
 #include "review.hpp"
 #include "palette.hpp"
+#include "dragdrop.hpp"
 
 extern "C" {
 #include "../names.h"
@@ -23,6 +24,12 @@ extern "C" {
 #include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
+#include <QDrag>
+#include <QKeyEvent>
+#include <QMimeData>
+#include <QScrollBar>
+#include <QAbstractItemView>
+#include <QComboBox>
 #include <QPainter>
 #include <QUrl>
 #include <QFrame>
@@ -186,6 +193,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	palette_->setFixedWidth(318);
 	palette_->setContentsMargins(10, 9, 9, 9);
 	connect(palette_, &SourcesPalette::moveMenuRequested, this, [this](const QStringList &uuids, const QPoint &at) { moveMenu(uuids)->popup(at); });
+	palette_->view()->installEventFilter(this); // its keys: numbers, 0, M, N, Ctrl+Z… before its type-ahead
 	split->addWidget(palette_);
 
 	auto *lanesColumn = new QWidget(lanesPage);
@@ -197,8 +205,57 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), lanesColumn);
 	fadersTitle->setFont(scaled(fadersTitle->font(), 1.15, true));
 	heading->addWidget(fadersTitle);
-	heading->addWidget(mutedLabel(QStringLiteral("Right-click a source, or select it and press M, to move it."), lanesColumn), 1);
+	heading->addWidget(mutedLabel(QStringLiteral("Drag a source here, or select it and press its number."), lanesColumn), 1);
 	lc->addLayout(heading);
+
+	// What the last move did, with Undo (every move offers it).
+	confirmBar_ = new QFrame(lanesColumn);
+	confirmBar_->setObjectName(QStringLiteral("confirmBar"));
+	auto *cb = new QHBoxLayout(confirmBar_);
+	cb->setContentsMargins(8, 4, 8, 4);
+	lastMove_ = new QLabel(confirmBar_);
+	lastMove_->setObjectName(QStringLiteral("lastMove"));
+	lastMove_->setTextFormat(Qt::PlainText);
+	lastMove_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	cb->addWidget(lastMove_, 1);
+	lanesUndo_ = new QPushButton(QStringLiteral("Undo"), confirmBar_);
+	lanesUndo_->setObjectName(QStringLiteral("lanesUndo"));
+	lanesUndo_->setToolTip(QStringLiteral("Ctrl+Z"));
+	lanesUndo_->setAutoDefault(false);
+	connect(lanesUndo_, &QPushButton::clicked, this, &Window::undo);
+	cb->addWidget(lanesUndo_);
+	confirmBar_->hide();
+	lc->addWidget(confirmBar_);
+
+	// The chips selected in the lanes, and what to do with them.
+	selectionBar_ = new QFrame(lanesColumn);
+	selectionBar_->setObjectName(QStringLiteral("selectionBar"));
+	auto *sb = new QHBoxLayout(selectionBar_);
+	sb->setContentsMargins(7, 5, 7, 5);
+	selectionText_ = new QLabel(selectionBar_);
+	selectionText_->setObjectName(QStringLiteral("selectionText"));
+	QFont sf = selectionText_->font();
+	sf.setBold(true);
+	selectionText_->setFont(sf);
+	sb->addWidget(selectionText_, 1);
+	auto *selMove = new QPushButton(QStringLiteral("Move to…"), selectionBar_);
+	selMove->setObjectName(QStringLiteral("selectionMoveTo"));
+	selMove->setProperty("primary", true);
+	selMove->setAutoDefault(false);
+	connect(selMove, &QPushButton::clicked, this, [this, selMove] { moveMenu(selected_)->popup(selMove->mapToGlobal(QPoint(0, selMove->height()))); });
+	sb->addWidget(selMove);
+	auto *selRest = new QPushButton(QStringLiteral("To Everything else"), selectionBar_);
+	selRest->setObjectName(QStringLiteral("selectionToRest"));
+	selRest->setAutoDefault(false);
+	connect(selRest, &QPushButton::clicked, this, [this] { moveSources(selected_, QStringLiteral("x:rest")); });
+	sb->addWidget(selRest);
+	auto *selClear = new QPushButton(QStringLiteral("Clear"), selectionBar_);
+	selClear->setObjectName(QStringLiteral("selectionClear"));
+	selClear->setAutoDefault(false);
+	connect(selClear, &QPushButton::clicked, this, &Window::clearSelection);
+	sb->addWidget(selClear);
+	selectionBar_->hide();
+	lc->addWidget(selectionBar_);
 
 	auto *scroll = new QScrollArea(lanesColumn);
 	scroll->setObjectName(QStringLiteral("lanesScroll"));
@@ -217,6 +274,8 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	rest_->setEverythingElse();
 	rest_->setExpanded(false);
 	connect(rest_, &Lane::newTagClicked, this, &Window::showReview);
+	connect(rest_, &Lane::dropRequested, this, &Window::dropOnLane);
+	connect(rest_, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
 	lv->addWidget(rest_);
 
 	// Faders past the plan: one dashed, locked row (c-refined-1, 6).
@@ -299,6 +358,20 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	lv->addStretch(1);
 	scroll->setWidget(lanesBox);
 	lc->addWidget(scroll, 1);
+	// A drag near the top or bottom edge scrolls the lanes (faster nearer the edge).
+	scroll->viewport()->setAcceptDrops(true);
+	scroll->viewport()->installEventFilter(this);
+	autoScroll_ = new QTimer(this);
+	autoScroll_->setInterval(30);
+	connect(autoScroll_, &QTimer::timeout, this, [this] {
+		const int speed = autoScrollY_ < 0 ? 0 : autoScrollSpeed(autoScrollY_, lanesScroll_->viewport()->height());
+		if (!speed) {
+			autoScroll_->stop();
+			return;
+		}
+		QScrollBar *bar = lanesScroll_->verticalScrollBar();
+		bar->setValue(bar->value() + speed);
+	});
 	split->addWidget(lanesColumn, 1);
 	lp->addLayout(split, 1);
 	pages_->addWidget(lanesPage);
@@ -466,6 +539,11 @@ void Window::refresh()
 	review_->setSources(snap_);
 	if (!focusedChip.isEmpty())
 		focusChip(focusedChip);
+	QStringList still;
+	for (const auto &u : selected_)
+		if (snap_.find(u))
+			still << u;
+	setSelection(still);
 	fixTabOrder();
 	const int n = snap_.newCount();
 	banner_->setVisible(n > 0);
@@ -565,6 +643,19 @@ Chip *Window::chipFor(const Source &s)
 		c = new Chip(s.uuid, this);
 		connect(c, &Chip::menuRequested, this, [this](const QString &uuid, const QPoint &at) { moveMenu({uuid})->popup(at); });
 		connect(c, &Chip::removeRequested, this, [this](const QString &uuid) { moveSources({uuid}, QStringLiteral("x:rest")); });
+		connect(c, &Chip::clicked, this, &Window::selectChip);
+		connect(c, &Chip::toggleRequested, this, [this](const QString &uuid) { selectChip(uuid, Qt::ControlModifier); });
+		connect(c, &Chip::navigate, this, &Window::navigateFrom);
+		connect(c, &Chip::selectAllRequested, this, [this](const QString &uuid) {
+			if (Lane *l = laneOf(uuid)) {
+				QStringList all;
+				for (Chip *x : l->tabChips())
+					if (!x->isHidden())
+						all << x->uuid();
+				setSelection(all);
+			}
+		});
+		connect(c, &Chip::dragRequested, this, [this](const QString &uuid) { startDrag(selected_.contains(uuid) ? selected_ : QStringList{uuid}); });
 	}
 	QString where;
 	if (s.lane >= 0 && s.lane < snap_.faders.size())
@@ -643,6 +734,8 @@ void Window::applyLanes()
 			refreshTimer_->start();
 		});
 		connect(l, &Lane::youtubeTrackPicked, this, [this](int track) { backend_->setYoutubeTrack(track); });
+		connect(l, &Lane::dropRequested, this, &Window::dropOnLane);
+		connect(l, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
 		lanes_.push_back(l);
 	}
 
@@ -885,6 +978,11 @@ bool Window::moveSources(const QStringList &uuids, const QString &value)
 		if (history_.size() > 100)
 			history_.removeFirst();
 		review_->setConfirmation(m.text, true);
+		lastMove_->setText(QStringLiteral("✓ ") + m.text);
+		lanesUndo_->show();
+		confirmBar_->show();
+		selected_.clear(); // a move is done with what was selected
+		anchor_.clear();
 	}
 	if (!errors.isEmpty())
 		showFeedback(errors.size() == 1 ? errors[0] : QStringLiteral("%1 (and %2 more)").arg(errors[0]).arg(errors.size() - 1));
@@ -905,6 +1003,9 @@ bool Window::undo()
 		ok = backend_->move(item.first, item.second, &error) && ok;
 	}
 	review_->setConfirmation(ok ? QStringLiteral("Undone: %1").arg(m.text) : QStringLiteral("Couldn't undo all of that: a fader may be gone."), !history_.isEmpty());
+	lastMove_->setText(ok ? QStringLiteral("Undone: %1").arg(m.text) : QStringLiteral("Couldn't undo all of that: a fader may be gone."));
+	lanesUndo_->setVisible(!history_.isEmpty());
+	confirmBar_->show();
 	refresh();
 	return ok;
 }
@@ -998,8 +1099,338 @@ void Window::fixTabOrder()
 		QWidget::setTabOrder(order[i - 1], order[i]);
 }
 
+// ── Selecting, keys, dragging ──────────────────────────────────────────────────────────────
+
+Lane *Window::laneOf(const QString &uuid) const
+{
+	for (int i = -1; i < int(lanes_.size()); i++)
+		if (Lane *l = lane(i); l && l->chip(uuid))
+			return l;
+	return nullptr;
+}
+
+void Window::setSelection(const QStringList &uuids)
+{
+	selected_ = uuids;
+	for (auto it = chips_.cbegin(); it != chips_.cend(); ++it)
+		if (it.value())
+			it.value()->setSelected(selected_.contains(it.key()));
+	if (selected_.isEmpty()) {
+		selectionBar_->hide();
+		return;
+	}
+	Lane *common = laneOf(selected_.first());
+	for (const auto &u : selected_)
+		if (laneOf(u) != common)
+			common = nullptr;
+	QString where;
+	if (common)
+		where = common->index() < 0 ? QStringLiteral(" in Everything else") : QStringLiteral(" in %1").arg(snap_.faders.value(common->index()).name);
+	selectionText_->setText(QStringLiteral("%1 selected%2").arg(selected_.size()).arg(where));
+	selectionBar_->show();
+}
+
+void Window::clearSelection()
+{
+	anchor_.clear();
+	setSelection({});
+}
+
+// A click: alone selects it; Ctrl/⌘ adds or removes it; Shift selects from the last plain pick to
+// it, along its lane.
+void Window::selectChip(const QString &uuid, Qt::KeyboardModifiers mods)
+{
+	if (mods & Qt::ShiftModifier) {
+		Lane *l = laneOf(uuid);
+		if (l && !anchor_.isEmpty() && laneOf(anchor_) == l) {
+			const auto chips = l->tabChips();
+			int a = -1, b = -1;
+			for (int i = 0; i < chips.size(); i++) {
+				if (chips[i]->uuid() == anchor_)
+					a = i;
+				if (chips[i]->uuid() == uuid)
+					b = i;
+			}
+			QStringList range;
+			for (int i = std::min(a, b); i <= std::max(a, b); i++)
+				if (!chips[i]->isHidden())
+					range << chips[i]->uuid();
+			setSelection(range);
+			return;
+		}
+	}
+	if (mods & (Qt::ControlModifier | Qt::MetaModifier)) {
+		QStringList s = selected_;
+		if (!s.removeOne(uuid))
+			s << uuid;
+		setSelection(s);
+		return;
+	}
+	anchor_ = uuid;
+	setSelection({uuid});
+}
+
+// Arrows: along the lane (Left/Right), between rows (Up/Down; Up from the first row is the header,
+// Down from the last the next lane). Shift extends the selection.
+void Window::navigateFrom(const QString &uuid, int dx, int dy, bool extend)
+{
+	Lane *l = laneOf(uuid);
+	if (!l)
+		return;
+	QVector<Chip *> chips;
+	for (Chip *c : l->tabChips())
+		if (!c->isHidden())
+			chips << c;
+	int at = -1;
+	for (int i = 0; i < chips.size(); i++)
+		if (chips[i]->uuid() == uuid)
+			at = i;
+	if (at < 0)
+		return;
+	QWidget *target = nullptr;
+	if (dx) {
+		const int to = at + dx;
+		if (to >= 0 && to < chips.size())
+			target = chips[to];
+	} else {
+		const QRect here = chips[at]->geometry();
+		Chip *best = nullptr;
+		int bestDist = INT_MAX;
+		for (Chip *c : chips) {
+			const QRect r = c->geometry();
+			const bool otherRow = dy < 0 ? r.bottom() < here.top() : r.top() > here.bottom();
+			if (!otherRow)
+				continue;
+			const int dist = std::abs(r.center().y() - here.center().y()) * 4 + std::abs(r.center().x() - here.center().x());
+			if (dist < bestDist)
+				bestDist = dist, best = c;
+		}
+		target = best;
+		if (!target && dy < 0)
+			target = l->header();
+		if (!target && dy > 0) {
+			const int next = l->index() + 1;
+			if (Lane *n = next < lanes_.size() ? lanes_[next] : rest_; n && n != l)
+				target = n->header();
+		}
+	}
+	if (!target)
+		return;
+	if (extend) {
+		QStringList s = selected_;
+		if (!s.contains(uuid))
+			s << uuid;
+		if (auto *c = qobject_cast<Chip *>(target); c && !s.contains(c->uuid()))
+			s << c->uuid();
+		setSelection(s);
+	}
+	target->setFocus(Qt::TabFocusReason);
+}
+
+void Window::nextNew()
+{
+	QStringList fresh;
+	for (const auto &s : snap_.sources)
+		if (s.isNew())
+			fresh << s.uuid;
+	if (fresh.isEmpty())
+		return;
+	std::sort(fresh.begin(), fresh.end(), [this](const QString &a, const QString &b) { return snap_.find(a)->name.compare(snap_.find(b)->name, Qt::CaseInsensitive) < 0; });
+	QString from;
+	if (auto *c = qobject_cast<Chip *>(QApplication::focusWidget()))
+		from = c->uuid();
+	const int at = fresh.indexOf(from);
+	focusChip(fresh[(at + 1) % fresh.size()]);
+}
+
+QStringList Window::keyTargets(bool fromPalette) const
+{
+	if (fromPalette)
+		return palette_->selectedUuids();
+	if (!selected_.isEmpty())
+		return selected_;
+	if (auto *c = qobject_cast<Chip *>(QApplication::focusWidget()))
+		return {c->uuid()};
+	return {};
+}
+
+// A number key: that fader, if it can take them; a locked or split fader says why instead.
+void Window::moveToNumber(const QStringList &uuids, int number)
+{
+	if (uuids.isEmpty())
+		return;
+	if (number == 0) {
+		moveSources(uuids, QStringLiteral("x:rest"));
+		return;
+	}
+	const int i = number - 1;
+	if (i >= snap_.faders.size()) {
+		showFeedback(QStringLiteral("There's no fader %1.").arg(number));
+		return;
+	}
+	const Fader &f = snap_.faders[i];
+	if (f.locked) {
+		showFeedback(f.unlockPlan.isEmpty() ? QStringLiteral("\"%1\" is locked: it isn't in your plan.").arg(f.name)
+						    : QStringLiteral("\"%1\" is locked: it needs %2. Its sources play in Everything else.").arg(f.name, f.unlockPlan));
+		return;
+	}
+	if (snap_.split.lane == i && !snap_.split.fader.isEmpty()) {
+		showFeedback(QStringLiteral("\"%1\" takes one Twitch source and one YouTube source: use Move to… (M) to pick which.").arg(f.name));
+		return;
+	}
+	moveSources(uuids, QStringLiteral("f:") + f.name);
+}
+
+bool Window::handleKey(QKeyEvent *e, bool fromPalette)
+{
+	// Never while typing (a search, a filter, a rename, the key).
+	QWidget *focus = QApplication::focusWidget();
+	if (qobject_cast<QLineEdit *>(focus) || (qobject_cast<QComboBox *>(focus) && static_cast<QComboBox *>(focus)->isEditable()))
+		return false;
+	const auto mods = e->modifiers() & ~Qt::KeypadModifier;
+	const int key = e->key();
+	if (mods == Qt::NoModifier || mods == Qt::ShiftModifier) {
+		if (key >= Qt::Key_1 && key <= Qt::Key_9 && mods == Qt::NoModifier) {
+			moveToNumber(keyTargets(fromPalette), key - Qt::Key_0);
+			return true;
+		}
+		if ((key == Qt::Key_0 || key == Qt::Key_Delete) && mods == Qt::NoModifier) {
+			moveToNumber(keyTargets(fromPalette), 0);
+			return true;
+		}
+		if (key == Qt::Key_M && fromPalette && mods == Qt::NoModifier) {
+			const QStringList t = keyTargets(true);
+			if (!t.isEmpty())
+				moveMenu(t)->popup(palette_->view()->mapToGlobal(palette_->view()->visualRect(palette_->view()->currentIndex()).bottomLeft()));
+			return true;
+		}
+		if (key == Qt::Key_N && mods == Qt::NoModifier) {
+			nextNew();
+			return true;
+		}
+		if (key == Qt::Key_Plus || key == Qt::Key_Equal || key == Qt::Key_Minus) {
+			const bool open = key != Qt::Key_Minus;
+			for (int i = -1; i < int(lanes_.size()); i++)
+				lane(i)->setExpanded(open);
+			return true;
+		}
+		if (key == Qt::Key_Slash) {
+			palette_->searchField()->setFocus(Qt::ShortcutFocusReason);
+			return true;
+		}
+		if (key == Qt::Key_Escape && (!selected_.isEmpty() || !palette_->selectedUuids().isEmpty())) {
+			clearSelection();
+			palette_->clearSelection();
+			return true;
+		}
+	}
+	if (e->matches(QKeySequence::Undo)) {
+		undo();
+		return true;
+	}
+	if (e->matches(QKeySequence::Find)) {
+		// In a lane with a filter, its filter; otherwise the Sources search.
+		for (int i = -1; i < int(lanes_.size()); i++)
+			if (Lane *l = lane(i); l->isAncestorOf(focus) && l->filterField()) {
+				l->filterField()->setFocus(Qt::ShortcutFocusReason);
+				return true;
+			}
+		palette_->searchField()->setFocus(Qt::ShortcutFocusReason);
+		return true;
+	}
+	return false;
+}
+
+void Window::keyPressEvent(QKeyEvent *event)
+{
+	if (handleKey(event, false))
+		return;
+	QWidget::keyPressEvent(event);
+}
+
+void Window::startDrag(const QStringList &uuids)
+{
+	if (uuids.isEmpty())
+		return;
+	auto *drag = new QDrag(this);
+	drag->setMimeData(sourcesMimeData(uuids));
+	// The ghost: the first name, or how many.
+	const QString label = uuids.size() == 1 && snap_.find(uuids[0]) ? snap_.find(uuids[0])->name : QStringLiteral("%1 sources").arg(uuids.size());
+	const QFontMetrics fm(font());
+	const qreal dpr = devicePixelRatioF();
+	QPixmap ghost(QSize(fm.horizontalAdvance(label) + 20, fm.height() + 10) * dpr);
+	ghost.setDevicePixelRatio(dpr);
+	ghost.fill(Qt::transparent);
+	{
+		QPainter p(&ghost);
+		p.setRenderHint(QPainter::Antialiasing);
+		p.setBrush(theme_.hi);
+		p.setPen(theme_.hi.lighter(150));
+		p.drawRoundedRect(QRectF(0.5, 0.5, ghost.width() / dpr - 1, ghost.height() / dpr - 1), 3, 3);
+		p.setPen(theme_.hiText);
+		p.drawText(QRect(0, 0, int(ghost.width() / dpr), int(ghost.height() / dpr)), Qt::AlignCenter, label);
+	}
+	drag->setPixmap(ghost);
+	drag->exec(Qt::MoveAction); // Esc cancels
+	stopAutoScroll();
+}
+
+void Window::dropOnLane(int index, const QStringList &uuids, const QString &platform)
+{
+	stopAutoScroll();
+	if (index < 0) {
+		moveSources(uuids, QStringLiteral("x:rest"));
+		return;
+	}
+	if (index >= snap_.faders.size())
+		return;
+	const QString name = snap_.faders[index].name;
+	if (platform == QLatin1String("twitch"))
+		moveSources(uuids, QStringLiteral("tw:") + name);
+	else if (platform == QLatin1String("youtube"))
+		moveSources(uuids, QStringLiteral("yt:") + name);
+	else
+		moveSources(uuids, QStringLiteral("f:") + name);
+}
+
+void Window::autoScrollAt(const QPoint &viewportPos)
+{
+	autoScrollY_ = viewportPos.y();
+	if (autoScrollSpeed(autoScrollY_, lanesScroll_->viewport()->height()) && !autoScroll_->isActive())
+		autoScroll_->start();
+}
+
+void Window::stopAutoScroll()
+{
+	autoScrollY_ = -1;
+	autoScroll_->stop();
+}
+
 bool Window::eventFilter(QObject *watched, QEvent *event)
 {
+	if (watched == palette_->view() && event->type() == QEvent::KeyPress) {
+		if (handleKey(static_cast<QKeyEvent *>(event), true))
+			return true;
+	}
+	if (lanesScroll_ && watched == lanesScroll_->viewport()) {
+		switch (event->type()) {
+		case QEvent::DragEnter:
+		case QEvent::DragMove: {
+			auto *e = static_cast<QDragMoveEvent *>(event);
+			if (sourcesFromMime(e->mimeData()).isEmpty())
+				break;
+			e->accept();
+			autoScrollAt(e->position().toPoint());
+			return true;
+		}
+		case QEvent::DragLeave:
+		case QEvent::Drop:
+			stopAutoScroll();
+			break;
+		default:
+			break;
+		}
+	}
 	if ((watched == lockedTitle_ || watched == lockedWhy_) && event->type() == QEvent::MouseButtonRelease) {
 		lockedToggle_->click();
 		return true;

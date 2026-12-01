@@ -11,6 +11,10 @@
 #include "lane.hpp"
 #include "chip.hpp"
 #include "flowlayout.hpp"
+#include "dragdrop.hpp"
+
+#include <QDragEnterEvent>
+#include <QMimeData>
 
 #include <QAction>
 #include <QComboBox>
@@ -37,6 +41,7 @@ public:
 	{
 		setObjectName(QStringLiteral("laneHeader"));
 		setFocusPolicy(Qt::StrongFocus);
+		setAcceptDrops(true);
 	}
 
 protected:
@@ -63,6 +68,11 @@ protected:
 		setFocus(Qt::MouseFocusReason);
 	}
 	void contextMenuEvent(QContextMenuEvent *e) override { lane_->openMenu(e->globalPos()); }
+	// A collapsed lane's header takes drops too, and opens after a moment under one.
+	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, QString(), true); }
+	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, QString()); }
+	void dragLeaveEvent(QDragLeaveEvent *) override { lane_->dragLeft(); }
+	void dropEvent(QDropEvent *e) override { lane_->dropped(e, QString()); }
 	void paintEvent(QPaintEvent *e) override
 	{
 		QWidget::paintEvent(e);
@@ -121,9 +131,25 @@ QLabel *muted(const QString &text, QWidget *parent)
 	l->setProperty("muted", true); // coloured by the window's style sheet (theme.cpp)
 	return l;
 }
-QWidget *makeSlot(const QString &platform, const QString &title, QLabel **empty, QWidget *parent)
+// One of the split fader's slots: it takes a drop of exactly one source, for its platform.
+class SlotFrame : public QFrame {
+public:
+	SlotFrame(Lane *lane, const QString &platform, QWidget *parent) : QFrame(parent), lane_(lane), platform_(platform) { setAcceptDrops(true); }
+
+protected:
+	void dragEnterEvent(QDragEnterEvent *e) override { lane_->dragEntered(e, platform_, false); }
+	void dragMoveEvent(QDragMoveEvent *e) override { lane_->dragMoved(e, platform_); }
+	void dragLeaveEvent(QDragLeaveEvent *) override { lane_->dragLeft(); }
+	void dropEvent(QDropEvent *e) override { lane_->dropped(e, platform_); }
+
+private:
+	Lane *lane_;
+	QString platform_;
+};
+
+QWidget *makeSlot(Lane *lane, const QString &platform, const QString &title, QLabel **empty, QWidget *parent)
 {
-	auto *slot = new QFrame(parent);
+	auto *slot = new SlotFrame(lane, platform, parent);
 	slot->setObjectName(QStringLiteral("slot"));
 	slot->setProperty("platform", platform);
 	slot->setAccessibleName(QStringLiteral("%1 source").arg(title));
@@ -146,6 +172,11 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 {
 	setObjectName(QStringLiteral("lane")); // styled by the window (theme.cpp)
 	setProperty("index", index);
+	setAcceptDrops(true);
+	springTimer_ = new QTimer(this);
+	springTimer_->setSingleShot(true);
+	springTimer_->setInterval(SPRING_OPEN_MS);
+	connect(springTimer_, &QTimer::timeout, this, [this] { setExpanded(true); });
 	auto *v = new QVBoxLayout(this);
 	v->setContentsMargins(0, 0, 0, 0);
 	v->setSpacing(0);
@@ -202,6 +233,11 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	summaryTail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	summaryTail_->hide();
 	h->addWidget(summaryTail_, 1);
+	dropHint_ = new QLabel(header_);
+	dropHint_->setObjectName(QStringLiteral("dropHint"));
+	dropHint_->setFont(smaller(dropHint_->font(), 0.92, true));
+	dropHint_->hide();
+	h->addWidget(dropHint_);
 	menuButton_ = new QToolButton(header_);
 	menuButton_->setText(QStringLiteral("⋯"));
 	menuButton_->setProperty("flat", true);
@@ -255,8 +291,8 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	slots_ = new QWidget(body_);
 	auto *sv = new QVBoxLayout(slots_);
 	sv->setContentsMargins(0, 0, 0, 0);
-	twitchSlot_ = makeSlot(QStringLiteral("twitch"), QStringLiteral("Twitch"), &twitchEmpty_, slots_);
-	youtubeSlot_ = makeSlot(QStringLiteral("youtube"), QStringLiteral("YouTube"), &youtubeEmpty_, slots_);
+	twitchSlot_ = makeSlot(this, QStringLiteral("twitch"), QStringLiteral("Twitch"), &twitchEmpty_, slots_);
+	youtubeSlot_ = makeSlot(this, QStringLiteral("youtube"), QStringLiteral("YouTube"), &youtubeEmpty_, slots_);
 	sv->addWidget(twitchSlot_);
 	sv->addWidget(youtubeSlot_);
 	auto *trackRow = new QHBoxLayout;
@@ -622,6 +658,75 @@ void Lane::finishRename(bool commit, bool takeFocus)
 	name_->show();
 	if (takeFocus)
 		header_->setFocus(Qt::OtherFocusReason);
+}
+
+// ── Drops ────────────────────────────────────────────────────────────────────────────────
+// What a drop here would do, said in words before it happens ("Drop: move 3 here"); a lane that
+// can't take it says why and refuses.
+void Lane::dragEntered(QDragEnterEvent *e, const QString &platform, bool header)
+{
+	const QStringList uuids = sourcesFromMime(e->mimeData());
+	if (uuids.isEmpty()) {
+		e->ignore();
+		return;
+	}
+	e->acceptProposedAction(); // entered: the hint shows even where the drop is refused
+	QString hint;
+	if (locked_)
+		hint = fader_.unlockPlan.isEmpty() ? QStringLiteral("Locked: not in your plan") : QStringLiteral("Locked: needs %1").arg(fader_.unlockPlan);
+	else if (split_ && platform.isEmpty())
+		hint = QStringLiteral("Drop on Twitch or YouTube");
+	else if (split_ && uuids.size() > 1)
+		hint = QStringLiteral("One source per platform");
+	else if (split_)
+		hint = QStringLiteral("Drop: %1 source").arg(platform == QLatin1String("twitch") ? QStringLiteral("Twitch") : QStringLiteral("YouTube"));
+	else
+		hint = uuids.size() == 1 ? QStringLiteral("Drop: move it here") : QStringLiteral("Drop: move %1 here").arg(uuids.size());
+	dropHint_->setText(hint);
+	dropHint_->show();
+	summary_->hide();
+	summaryTail_->hide();
+	setProperty("drop", !locked_ && !(split_ && (platform.isEmpty() || uuids.size() > 1)));
+	style()->unpolish(this);
+	style()->polish(this);
+	if (header && !expanded_)
+		springTimer_->start();
+	emit dragHover(mapToGlobal(e->position().toPoint()));
+}
+
+void Lane::dragMoved(QDragMoveEvent *e, const QString &platform)
+{
+	const QStringList uuids = sourcesFromMime(e->mimeData());
+	const bool can = !uuids.isEmpty() && !locked_ && !(split_ && (platform.isEmpty() || uuids.size() > 1));
+	if (can)
+		e->acceptProposedAction();
+	else
+		e->ignore();
+	emit dragHover(mapToGlobal(e->position().toPoint()));
+}
+
+void Lane::dragLeft()
+{
+	springTimer_->stop();
+	dropHint_->hide();
+	summary_->show();
+	updateHeader();
+	setProperty("drop", false);
+	style()->unpolish(this);
+	style()->polish(this);
+}
+
+void Lane::dropped(QDropEvent *e, const QString &platform)
+{
+	const QStringList uuids = sourcesFromMime(e->mimeData());
+	const bool can = !uuids.isEmpty() && !locked_ && !(split_ && (platform.isEmpty() || uuids.size() > 1));
+	dragLeft();
+	if (!can) {
+		e->ignore();
+		return;
+	}
+	e->acceptProposedAction();
+	emit dropRequested(index_, uuids, platform);
 }
 
 bool Lane::eventFilter(QObject *watched, QEvent *event)

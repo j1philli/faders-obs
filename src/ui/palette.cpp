@@ -21,6 +21,7 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSortFilterProxyModel>
+#include <QStyledItemDelegate>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -118,6 +119,19 @@ private:
 	QVector<Fader> faders_;
 };
 
+// Selected rows show a ✓ as well as the fill, so selection never depends on colour (c-refined-1).
+class CheckDelegate : public QStyledItemDelegate {
+public:
+	using QStyledItemDelegate::QStyledItemDelegate;
+
+protected:
+	void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
+	{
+		QStyledItemDelegate::initStyleOption(option, index);
+		option->text = (option->state & QStyle::State_Selected ? QStringLiteral("✓  ") : QStringLiteral("    ")) + option->text;
+	}
+};
+
 class SourcesFilter : public QSortFilterProxyModel {
 public:
 	using QSortFilterProxyModel::QSortFilterProxyModel;
@@ -184,7 +198,8 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	view_->setUniformRowHeights(true); // hundreds of rows stay cheap
 	view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	view_->setSelectionBehavior(QAbstractItemView::SelectRows);
-	view_->setDragEnabled(false); // dragging arrives with the lanes taking drops (next change)
+	view_->setDragEnabled(true);
+	view_->setItemDelegateForColumn(0, new CheckDelegate(view_));
 	view_->setDragDropMode(QAbstractItemView::DragOnly);
 	view_->setDefaultDropAction(Qt::MoveAction);
 	view_->setContextMenuPolicy(Qt::CustomContextMenu);

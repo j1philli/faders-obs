@@ -26,6 +26,8 @@ public:
 	QString uuid() const { return uuid_; }
 	QString text() const { return text_; }
 	bool isNew() const { return new_; }
+	bool isSelected() const { return selected_; }
+	void setSelected(bool on);
 	// name, NEW, whether ✕ is offered and where it plays (for the spoken name).
 	void set(const QString &text, bool isNew, bool removable, const QString &where);
 	// Mark the part of the name a lane filter matched ("" = none).
@@ -37,11 +39,19 @@ public:
 signals:
 	void menuRequested(const QString &uuid, const QPoint &globalPos);
 	void removeRequested(const QString &uuid);
+	// A click (Ctrl/⌘ toggles, Shift selects a range), Space, or an arrow (dx, dy; Shift extends).
+	void clicked(const QString &uuid, Qt::KeyboardModifiers modifiers);
+	void toggleRequested(const QString &uuid);
+	void navigate(const QString &uuid, int dx, int dy, bool extend);
+	void selectAllRequested(const QString &uuid);
+	// Pressed and moved far enough: the window starts a drag.
+	void dragRequested(const QString &uuid);
 
 protected:
 	void paintEvent(QPaintEvent *) override;
 	void mousePressEvent(QMouseEvent *) override;
 	void mouseReleaseEvent(QMouseEvent *) override;
+	void mouseMoveEvent(QMouseEvent *) override;
 	void keyPressEvent(QKeyEvent *) override;
 	void contextMenuEvent(QContextMenuEvent *) override;
 	void enterEvent(QEnterEvent *) override;
@@ -53,7 +63,9 @@ private:
 	void updateAccessibleName();
 
 	QString uuid_, text_, where_, match_;
-	bool new_ = false, removable_ = false, hover_ = false, pressedRemove_ = false;
+	bool new_ = false, removable_ = false, hover_ = false, pressedRemove_ = false, selected_ = false;
+	QPoint pressPos_;
+	bool pressed_ = false;
 };
 
 } // namespace fdr

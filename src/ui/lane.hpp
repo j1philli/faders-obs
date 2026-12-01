@@ -76,6 +76,12 @@ public:
 	void startRename();
 	QLineEdit *renameField() const { return renameEdit_; }
 
+	// Drops, for the header and the split fader's slots as well as the lane (src/ui/lane.cpp).
+	void dragEntered(QDragEnterEvent *e, const QString &platform, bool header);
+	void dragMoved(QDragMoveEvent *e, const QString &platform);
+	void dragLeft();
+	void dropped(QDropEvent *e, const QString &platform);
+
 	// Set by the window: try a rename, return "" when done or the rule it broke.
 	std::function<QString(const QString &)> commitRename;
 
@@ -85,9 +91,17 @@ signals:
 	void splitRequested(int index, bool on);
 	void youtubeTrackPicked(int track);
 	void newTagClicked();
+	// A drop of sources here (platform: the split fader's slot, "" for the lane itself).
+	void dropRequested(int index, const QStringList &uuids, const QString &platform);
+	// Where a drag is over the lanes now (global), for auto-scroll.
+	void dragHover(const QPoint &globalPos);
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;
+	void dragEnterEvent(QDragEnterEvent *e) override { dragEntered(e, QString(), false); }
+	void dragMoveEvent(QDragMoveEvent *e) override { dragMoved(e, QString()); }
+	void dragLeaveEvent(QDragLeaveEvent *) override { dragLeft(); }
+	void dropEvent(QDropEvent *e) override { dropped(e, QString()); }
 
 private:
 	friend class LaneHeader;
@@ -123,6 +137,8 @@ private:
 	QLabel *splitInfo_, *splitWarnings_;
 	QLabel *empty_;
 	QMenu *menu_ = nullptr;
+	QLabel *dropHint_;
+	class QTimer *springTimer_;
 	bool settingTrack_ = false, last_ = false;
 };
 
