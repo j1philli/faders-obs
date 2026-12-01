@@ -1,0 +1,99 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+// A stand-in for the plugin behind Tools → Faders' window (src/ui/backend.hpp), for test/qt.
+// It keeps sources, faders, the plan and the split fader in memory and checks every move with the
+// plugin's own rules (src/placement.c, src/split.c, src/names.c), the way src/plugin-main.c does.
+// What the real plugin does with the same calls is tested headless (test/panel.c).
+#pragma once
+#include "ui/backend.hpp"
+
+#include <QVector>
+
+extern "C" {
+#include "placement.h"
+#include "split.h"
+#include "names.h"
+}
+
+namespace fdr::test {
+
+struct FakeSource {
+	QString uuid, name, kind, kindName;
+	bool placed = false; // false: NEW
+	QString fader;       // when placed: "" = Everything else
+	QString platform;    // "twitch" / "youtube" / ""
+	QStringList scenes;
+};
+
+class FakeBackend : public Backend {
+	Q_OBJECT
+
+public:
+	QVector<FakeSource> sources;
+	QStringList faders{QStringLiteral("Voice"), QStringLiteral("Game"), QStringLiteral("Music")};
+	QString plan = QStringLiteral("pro");
+	int allowance = 4; // 0 = not known
+	bool youtube = true;
+	QString splitFader;
+	int youtubeTrack = 0;
+	QString key = QStringLiteral("fdr_test_key_123456");
+	bool enabled = true, onlyLive = true;
+	int moves = 0, refusals = 0, snapshots = 0;
+
+	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), bool placed = false,
+		 const QString &platform = QString())
+	{
+		FakeSource s;
+		s.uuid = QStringLiteral("uuid-%1").arg(sources.size() + 1);
+		s.name = name;
+		s.kind = kind;
+		s.kindName = kind == QLatin1String("ffmpeg_source")           ? QStringLiteral("Media Source")
+			     : kind == QLatin1String("browser_source")        ? QStringLiteral("Browser")
+			     : kind == QLatin1String("coreaudio_input_capture") ? QStringLiteral("Audio Input Capture")
+										: kind;
+		s.placed = placed || !fader.isEmpty();
+		s.fader = fader;
+		s.platform = platform;
+		s.scenes = {QStringLiteral("Gameplay")};
+		sources.push_back(s);
+	}
+	FakeSource *byName(const QString &name)
+	{
+		for (auto &s : sources)
+			if (s.name == name)
+				return &s;
+		return nullptr;
+	}
+
+	Snapshot snapshot() override;
+	bool move(const QString &uuid, const QString &value, QString *error) override;
+	bool setFaders(const QStringList &names, QString *error) override;
+	bool setSplit(const QString &fader, bool on, QString *error) override;
+	void setYoutubeTrack(int track) override
+	{
+		youtubeTrack = track;
+		emit changed();
+	}
+	void setKey(const QString &k) override
+	{
+		key = k;
+		emit changed();
+	}
+	void setEnabled(bool on) override
+	{
+		enabled = on;
+		emit changed();
+	}
+	void setOnlyLive(bool on) override
+	{
+		onlyLive = on;
+		emit changed();
+	}
+	void notify() { emit changed(); }
+};
+
+} // namespace fdr::test
