@@ -29,6 +29,10 @@ npm ci --no-audit --no-fund
 
 # Run all registered tests, including every settings migration and panel listing.
 ctest --test-dir build --output-on-failure --no-tests=error
+# Tools → Faders' window: Qt Test on the offscreen platform, against the official Qt 6.11.1 (test/qt).
+cmake -S test/qt -B build-qt -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$PWD/.deps/qt6-test" >/dev/null
+cmake --build build-qt --config Release || { echo "##teamcity[buildProblem description='the window tests did not build']"; exit 1; }
+ctest --test-dir build-qt --output-on-failure || { echo "##teamcity[buildProblem description='Tools → Faders window: a Qt test failed']"; exit 1; }
 
 # libobs behaviour the virtual mixer relies on (PROTOCOL.md "Virtual mixer"): every check must pass.
 build/faders-mixcheck > mixcheck.log 2>&1 || { grep -E "^(PASS|FAIL|SKIP)" mixcheck.log; echo "##teamcity[buildProblem description='faders-mixcheck: a libobs mixer assumption failed']"; exit 1; }
