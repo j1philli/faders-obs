@@ -27,8 +27,14 @@ public:
 	void setKey(const QString &key) override;
 	void setEnabled(bool on) override;
 	void setOnlyLive(bool on) override;
+	QVector<float> laneLevels() override;
+	void watchSources(const QStringList &uuids) override;
+	QHash<QString, float> sourceLevels() override;
 	// The plugin says something changed (fdr_window_changed).
 	void notify() { emit changed(); }
+
+private:
+	QVector<float> lastLevels_; // when the plugin is busy, the last reading stands
 };
 
 } // namespace fdr

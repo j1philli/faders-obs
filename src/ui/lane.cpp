@@ -12,6 +12,8 @@
 #include "chip.hpp"
 #include "flowlayout.hpp"
 #include "dragdrop.hpp"
+#include "meter.hpp"
+#include "theme.hpp"
 
 #include <QDragEnterEvent>
 #include <QMimeData>
@@ -33,6 +35,46 @@
 #include <QVBoxLayout>
 
 namespace fdr {
+
+// A lane's level: a slim bar in its header (what this lane sends to viewers). It has a name and a
+// tooltip in dB, so it isn't colour alone, and it doesn't announce itself as it moves.
+class LaneMeter : public QWidget {
+public:
+	explicit LaneMeter(QWidget *parent) : QWidget(parent)
+	{
+		setObjectName(QStringLiteral("laneMeter"));
+		setFixedSize(54, 6);
+		setToolTip(QStringLiteral("silent"));
+	}
+	void set(double v)
+	{
+		if (std::abs(v - level_) < 0.01 && !(v == 0 && level_ != 0))
+			return;
+		level_ = v;
+		setToolTip(meterText(v));
+		if (isVisible())
+			update();
+	}
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter p(this);
+		p.setRenderHint(QPainter::Antialiasing);
+		const Theme t = Theme::from(palette());
+		p.setPen(Qt::NoPen);
+		p.setBrush(t.border);
+		p.drawRoundedRect(QRectF(rect()), 2, 2);
+		if (level_ > 0) {
+			p.setBrush(level_ > 0.95 ? t.warn : t.ok);
+			p.drawRoundedRect(QRectF(0, 0, width() * level_, height()), 2, 2);
+		}
+	}
+
+private:
+	double level_ = 0;
+};
+
 
 // The header row: focusable, F2 renames, Enter/Space folds, right-click is the lane's menu.
 class LaneHeader : public QWidget {
@@ -233,6 +275,8 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	summaryTail_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	summaryTail_->hide();
 	h->addWidget(summaryTail_, 1);
+	meterBar_ = new LaneMeter(header_);
+	h->addWidget(meterBar_);
 	dropHint_ = new QLabel(header_);
 	dropHint_->setObjectName(QStringLiteral("dropHint"));
 	dropHint_->setFont(smaller(dropHint_->font(), 0.92, true));
@@ -489,6 +533,7 @@ void Lane::updateHeader()
 	setProperty("locked", locked_);
 	style()->unpolish(this);
 	style()->polish(this);
+	meterBar_->setAccessibleName(QStringLiteral("%1 level").arg(index_ < 0 ? QStringLiteral("Everything else") : fader_.name));
 	header_->setAccessibleName(QStringLiteral("%1, %2%3%4, %5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
 								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
 }
@@ -508,7 +553,13 @@ void Lane::setExpanded(bool on)
 	body_->setVisible(on);
 	updateHeader();
 	if (changed)
-		emit expandedChanged(); // what's below it moves (a drag over it may now be over another lane)
+		emit expandedChanged(); // what's below it moves (a drag may be over another lane), and meters follow what's on screen
+}
+
+void Lane::setMeterLevel(double level)
+{
+	meter_ = level;
+	meterBar_->set(level);
 }
 
 void Lane::applyVisibility()

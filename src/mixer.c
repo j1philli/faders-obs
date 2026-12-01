@@ -104,6 +104,10 @@ struct fdr_mixer {
 	int requested_count;
 	int max_stems; // plan allowance; faders past it fold into REST
 	int n_wire;    // faders actually sent (≤ n_faders)
+	// Meters: each layer's running peak since the window last read it (float bits), and how many
+	// layers the last tick had. Written by the audio thread, taken by the UI (no lock either way).
+	volatile long level_bits[FDR_MAX_STEMS];
+	volatile long level_n;
 	struct snapshot *snap;
 	struct fade fade;
 	obs_weak_source_t *dropped[MAX_ENTRIES];
@@ -679,6 +683,23 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		m->st.fader_sq[f] += energy(acc[f][0], acc[f][1]);
 	}
 
+	// The meters' running peaks (what each layer carries, gated and faded like the stream).
+	for (int f = 0; f <= n_wire; f++) {
+		float pk = peak_of(acc[f][1], peak_of(acc[f][0], 0));
+		uint32_t b32;
+		memcpy(&b32, &pk, sizeof(b32));
+		long bits = (long)b32, was; // the float's bits (a long is 32 bits on Windows, 64 on macOS)
+		do {
+			was = os_atomic_load_long(&m->level_bits[f]);
+			uint32_t w32 = (uint32_t)was;
+			float old;
+			memcpy(&old, &w32, sizeof(old));
+			if (was != 0 && old >= pk)
+				break;
+		} while (!os_atomic_compare_swap_long(&m->level_bits[f], was, bits));
+	}
+	os_atomic_set_long(&m->level_n, n_wire + 1);
+
 	// Interleave and hand over: faders 0..n_wire-1, then Everything else.
 	for (int f = 0; f <= n_wire; f++) {
 		for (size_t i = 0; i < FRAMES; i++) {
@@ -1229,6 +1250,23 @@ static int cmp_u64(const void *a, const void *b)
 {
 	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
 	return x < y ? -1 : x > y;
+}
+
+int fdr_mixer_take_levels(fdr_mixer_t *m, float *out, int max)
+{
+	if (!m)
+		return 0;
+	int n = (int)os_atomic_load_long(&m->level_n);
+	if (n > max)
+		n = max;
+	if (n > FDR_MAX_STEMS)
+		n = FDR_MAX_STEMS;
+	for (int i = 0; i < n; i++) {
+		long bits = os_atomic_exchange_long(&m->level_bits[i], 0);
+		uint32_t b32 = (uint32_t)bits;
+		memcpy(&out[i], &b32, sizeof(float));
+	}
+	return n;
 }
 
 void fdr_mixer_stats_json(fdr_mixer_t *m, struct dstr *out)

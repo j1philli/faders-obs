@@ -32,6 +32,7 @@ namespace fdr {
 
 class Chip;
 class FlowLayout;
+class LaneMeter;
 class LaneHeader;
 
 class Lane : public QFrame {
@@ -66,6 +67,9 @@ public:
 	Chip *chip(const QString &uuid) const;
 	bool isLocked() const { return locked_; }
 	bool isSplit() const { return split_; }
+	// The level of what this lane sends (0…1 on the meter scale): its fader's layer, or the rest.
+	double meterLevel() const { return meter_; }
+	void setMeterLevel(double level);
 	QWidget *slotFor(const QString &platform) const;
 	QWidget *header() const;
 	// Show a chip that Show all / the filter hides (keyboard focus is going to it).
@@ -140,6 +144,8 @@ private:
 	QLabel *empty_;
 	QMenu *menu_ = nullptr;
 	QLabel *dropHint_;
+	LaneMeter *meterBar_;
+	double meter_ = 0;
 	class QTimer *springTimer_;
 	bool settingTrack_ = false, last_ = false;
 };

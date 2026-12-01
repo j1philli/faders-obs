@@ -79,4 +79,37 @@ void ObsBackend::setOnlyLive(bool on)
 	fdr_panel_set_only_live(on);
 }
 
+QVector<float> ObsBackend::laneLevels()
+{
+	float lv[32];
+	bool running = false;
+	const int n = fdr_panel_levels(lv, 32, &running);
+	if (n < 0)
+		return lastLevels_; // busy: no new reading
+	lastLevels_ = QVector<float>(lv, lv + n);
+	return lastLevels_;
+}
+
+void ObsBackend::watchSources(const QStringList &uuids)
+{
+	std::vector<QByteArray> bytes;
+	for (const auto &u : uuids)
+		bytes.push_back(u.toUtf8());
+	std::vector<const char *> ptrs;
+	for (const auto &b : bytes)
+		ptrs.push_back(b.constData());
+	fdr_panel_watch(ptrs.data(), int(ptrs.size()));
+}
+
+QHash<QString, float> ObsBackend::sourceLevels()
+{
+	const char *uuids[256];
+	float peaks[256];
+	const int n = fdr_panel_source_levels(uuids, peaks, 256);
+	QHash<QString, float> out;
+	for (int i = 0; i < n; i++)
+		out.insert(QString::fromUtf8(uuids[i]), peaks[i]);
+	return out;
+}
+
 } // namespace fdr
