@@ -103,9 +103,9 @@ void ObsBackend::watchSources(const QStringList &uuids)
 
 QHash<QString, float> ObsBackend::sourceLevels()
 {
-	const char *uuids[256];
-	float peaks[256];
-	const int n = fdr_panel_source_levels(uuids, peaks, 256);
+	std::vector<const char *> uuids(1024);
+	std::vector<float> peaks(1024);
+	const int n = fdr_panel_source_levels(uuids.data(), peaks.data(), int(uuids.size()));
 	QHash<QString, float> out;
 	for (int i = 0; i < n; i++)
 		out.insert(QString::fromUtf8(uuids[i]), peaks[i]);

@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "mixer.h"
+#include "atomic-peak.h"
 #include "placement.h"
 #include "splitmix.h"
 #include "logring.h"
@@ -684,20 +685,8 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 	}
 
 	// The meters' running peaks (what each layer carries, gated and faded like the stream).
-	for (int f = 0; f <= n_wire; f++) {
-		float pk = peak_of(acc[f][1], peak_of(acc[f][0], 0));
-		uint32_t b32;
-		memcpy(&b32, &pk, sizeof(b32));
-		long bits = (long)b32, was; // the float's bits (a long is 32 bits on Windows, 64 on macOS)
-		do {
-			was = os_atomic_load_long(&m->level_bits[f]);
-			uint32_t w32 = (uint32_t)was;
-			float old;
-			memcpy(&old, &w32, sizeof(old));
-			if (was != 0 && old >= pk)
-				break;
-		} while (!os_atomic_compare_swap_long(&m->level_bits[f], was, bits));
-	}
+	for (int f = 0; f <= n_wire; f++)
+		fdr_peak_raise(&m->level_bits[f], peak_of(acc[f][1], peak_of(acc[f][0], 0)));
 	os_atomic_set_long(&m->level_n, n_wire + 1);
 
 	// Interleave and hand over: faders 0..n_wire-1, then Everything else.
@@ -905,8 +894,12 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	memcpy(m->names, names, sizeof(names));
 	m->n_faders = n;
 	m->n_wire = wire;
-	if (changed || split_changed)
+	if (changed || split_changed) {
+		// Reset at publication so a late tick on the old layout cannot refill the meters.
+		for (int i = 0; i < FDR_MAX_STEMS; i++)
+			os_atomic_set_long(&m->level_bits[i], 0);
 		announce(m);
+	}
 	bool warn = snap->overflow && !m->overflow_warned;
 	m->overflow_warned = m->overflow_warned || snap->overflow;
 	pthread_mutex_unlock(&m->mu);
@@ -1261,11 +1254,8 @@ int fdr_mixer_take_levels(fdr_mixer_t *m, float *out, int max)
 		n = max;
 	if (n > FDR_MAX_STEMS)
 		n = FDR_MAX_STEMS;
-	for (int i = 0; i < n; i++) {
-		long bits = os_atomic_exchange_long(&m->level_bits[i], 0);
-		uint32_t b32 = (uint32_t)bits;
-		memcpy(&out[i], &b32, sizeof(float));
-	}
+	for (int i = 0; i < n; i++)
+		out[i] = fdr_peak_take(&m->level_bits[i]);
 	return n;
 }
 

@@ -429,6 +429,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	connect(watchTimer_, &QTimer::timeout, this, &Window::updateWatched);
 	connect(lanesScroll_->verticalScrollBar(), &QScrollBar::valueChanged, watchTimer_, qOverload<>(&QTimer::start));
 	connect(rest_, &Lane::expandedChanged, watchTimer_, qOverload<>(&QTimer::start));
+	connect(rest_, &Lane::visibilityChanged, watchTimer_, qOverload<>(&QTimer::start));
 	connect(lockedToggle_, &QToolButton::clicked, watchTimer_, qOverload<>(&QTimer::start));
 
 	// The plugin says when something changed; many changes at once are read once.
@@ -451,6 +452,14 @@ void Window::applyTheme()
 void Window::changeEvent(QEvent *event)
 {
 	QWidget::changeEvent(event);
+	if (event->type() == QEvent::WindowStateChange && meterTimer_) {
+		if (isMinimized())
+			stopMeters(); // not every platform hides a minimized window
+		else if (isVisible() && !meterTimer_->isActive()) {
+			meterTimer_->start();
+			watchTimer_->start();
+		}
+	}
 	if (event->type() == QEvent::PaletteChange && !inThemeChange_) {
 		inThemeChange_ = true;
 		applyTheme();
@@ -776,6 +785,7 @@ void Window::applyLanes()
 				movedUnderDrag_ = true;
 		});
 		connect(l, &Lane::expandedChanged, watchTimer_, qOverload<>(&QTimer::start));
+		connect(l, &Lane::visibilityChanged, watchTimer_, qOverload<>(&QTimer::start));
 		connect(l, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
 		connect(l, &Lane::dragLeftLane, this, &Window::stopAutoScroll);
 		lanes_.push_back(l);
@@ -934,6 +944,7 @@ void Window::setFaders(const QStringList &names)
 
 void Window::showReview()
 {
+	watchTimer_->start(); // the lanes go out of view: their chips aren't metered
 	review_->setSources(snap_);
 	review_->setConfirmation(QString(), false); // a confirmation from the lanes would be stale here
 	pages_->setCurrentWidget(review_);
@@ -941,6 +952,7 @@ void Window::showReview()
 
 void Window::showLanes()
 {
+	watchTimer_->start();
 	pages_->setCurrentIndex(0);
 }
 
@@ -1183,6 +1195,7 @@ void Window::focusChip(const QString &uuid)
 			lockedToggle_->setText(QStringLiteral("▾"));
 		}
 		c->setFocus(Qt::OtherFocusReason);
+		watchTimer_->start();
 		return;
 	}
 }
@@ -1637,6 +1650,8 @@ void Window::moveEvent(QMoveEvent *event)
 void Window::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
+	if (watchTimer_)
+		watchTimer_->start(); // more or fewer chips fit
 	emit stateChanged();
 }
 
@@ -1651,14 +1666,31 @@ void Window::showEvent(QShowEvent *event)
 void Window::hideEvent(QHideEvent *event)
 {
 	QWidget::hideEvent(event);
-	// Hidden: no polling and no source meters (each volmeter costs a little audio-thread work).
+	stopMeters();
+	emit stateChanged();
+}
+
+// Hidden or minimized: no polling and no source meters (each volmeter costs a little audio-thread
+// work), and no old levels when it comes back.
+void Window::stopMeters()
+{
 	meterTimer_->stop();
 	watchTimer_->stop();
 	if (!watched_.isEmpty()) {
 		watched_.clear();
 		backend_->watchSources({});
 	}
-	emit stateChanged();
+	for (int i = -1; i < int(lanes_.size()); i++)
+		lane(i)->setMeterLevel(0);
+	for (auto it = chips_.cbegin(); it != chips_.cend(); ++it)
+		if (it.value())
+			it.value()->setMeterLevel(0);
+}
+
+Window::~Window()
+{
+	if (!watched_.isEmpty())
+		backend_->watchSources({});
 }
 
 void Window::pollMeters()
@@ -1667,9 +1699,15 @@ void Window::pollMeters()
 	const int n = int(lanes_.size());
 	// Faders first, then Everything else; nothing (not sending) lets every meter fall.
 	const bool have = lv.size() == n + 1;
-	for (int i = 0; i < n; i++)
-		lanes_[i]->setMeterLevel(meterStep(lanes_[i]->meterLevel(), have ? lv[i] : 0.0f));
-	rest_->setMeterLevel(meterStep(rest_->meterLevel(), have ? lv[n] : 0.0f));
+	for (int i = 0; i < n; i++) {
+		const bool shown = have && i < snap_.faders.size() && !snap_.faders[i].locked;
+		lanes_[i]->setMeterShown(shown);
+		if (shown)
+			lanes_[i]->setMeterLevel(meterStep(lanes_[i]->meterLevel(), lv[i]));
+	}
+	rest_->setMeterShown(have);
+	if (have)
+		rest_->setMeterLevel(meterStep(rest_->meterLevel(), lv[n]));
 	if (watched_.isEmpty())
 		return;
 	const QHash<QString, float> peaks = backend_->sourceLevels();
@@ -1687,7 +1725,7 @@ void Window::updateWatched()
 	QWidget *vp = lanesScroll_->viewport();
 	const QRect view = vp->rect();
 	QStringList now;
-	for (auto it = chips_.cbegin(); it != chips_.cend(); ++it) {
+	for (auto it = chips_.cbegin(); pages_->currentIndex() == 0 && !isMinimized() && it != chips_.cend(); ++it) {
 		Chip *c = it.value();
 		if (!c || !c->isVisibleTo(this) || pages_->currentIndex() != 0)
 			continue;

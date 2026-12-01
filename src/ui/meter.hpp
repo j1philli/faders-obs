@@ -9,7 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 // How a meter moves: a peak (linear) shown on a −60…0 dB scale, rising at once and falling back
-// smoothly (about 1.3 s from full to nothing at the window's 15–20 Hz).
+// smoothly (1 s from full to nothing: 0.06 of the scale per 60 ms poll, 60 dB/s).
 #pragma once
 #include <QString>
 #include <algorithm>
@@ -32,6 +32,14 @@ inline double meterScale(float peak)
 inline double meterStep(double shown, float peak)
 {
 	return std::max(meterScale(peak), shown - METER_FALL);
+}
+// What a screen reader is told: coarse (6 dB steps), so it doesn't change 16 times a second.
+inline QString meterWords(double shown)
+{
+	if (shown <= 0.0)
+		return QStringLiteral("silent");
+	const int db = int(std::lround(METER_FLOOR_DB * (1.0 - shown) / 6.0)) * 6;
+	return QStringLiteral("about %1 dB").arg(db);
 }
 inline QString meterText(double shown)
 {
