@@ -100,6 +100,12 @@ extern "C" void fdr_window_changed(void)
 		backend->notify();
 }
 
+extern "C" void fdr_window_theme_changed(void)
+{
+	if (window)
+		window->themeChanged();
+}
+
 extern "C" bool fdr_window_visible(void)
 {
 	return window && window->isVisible();

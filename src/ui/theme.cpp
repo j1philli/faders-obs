@@ -10,6 +10,10 @@
  */
 #include "theme.hpp"
 
+#include <algorithm>
+#include <cmath>
+#include <initializer_list>
+
 namespace fdr {
 
 namespace {
@@ -22,6 +26,33 @@ QColor mix(const QColor &a, const QColor &b, double t)
 QString c(const QColor &q)
 {
 	return q.name(QColor::HexRgb);
+}
+
+// WCAG 2 relative luminance and contrast ratio.
+double luminance(const QColor &q)
+{
+	auto ch = [](double v) { return v <= 0.04045 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+	return 0.2126 * ch(q.redF()) + 0.7152 * ch(q.greenF()) + 0.0722 * ch(q.blueF());
+}
+double contrast(const QColor &a, const QColor &b)
+{
+	const double x = luminance(a), y = luminance(b);
+	return (std::max(x, y) + 0.05) / (std::min(x, y) + 0.05);
+}
+// `fg`, moved toward white (dark themes) or black (light ones) only as far as it takes to read
+// against every one of `on` at `need`:1. A theme's own colour where it already does.
+QColor readable(QColor fg, std::initializer_list<QColor> on, double need, bool dark)
+{
+	const QColor to = dark ? QColor(Qt::white) : QColor(Qt::black);
+	for (int step = 0; step < 40; step++) {
+		double least = 21;
+		for (const QColor &bg : on)
+			least = std::min(least, contrast(fg, bg));
+		if (least >= need)
+			break;
+		fg = mix(fg, to, 0.06);
+	}
+	return fg;
 }
 } // namespace
 
@@ -50,6 +81,17 @@ Theme Theme::from(const QPalette &p)
 	t.ok = QColor(t.dark ? "#4cbe7a" : "#1d7a43");
 	t.warn = QColor(t.dark ? "#e0a83a" : "#8a5700");
 	t.err = QColor(t.dark ? "#ff5c6c" : "#c62833");
+	// Every theme reads (test/qt/theme-test.cpp): text 4.5:1, rings, glyphs and meters 3:1, on
+	// whatever each sits on. Light themes' pale highlight (Yami Light) would make a ring and NEW
+	// you can't see, so those go darker until they read.
+	t.muted = readable(t.muted, {t.win, t.alt}, 4.5, t.dark);
+	t.lock = readable(t.lock, {t.win, t.alt}, 3, t.dark);
+	t.focus = readable(t.focus, {t.win, t.alt, t.chip}, 3, t.dark);
+	t.fresh = readable(t.fresh, {t.alt, t.chip}, 4.5, t.dark);
+	t.err = readable(t.err, {t.win, t.alt}, 4.5, t.dark);
+	t.ok = readable(t.ok, {t.alt}, 3, t.dark);
+	t.warn = readable(t.warn, {t.alt}, 3, t.dark);
+	t.live = readable(t.live, {QColor(Qt::white)}, 4.5, false); // white LIVE on it: darker
 	return t;
 }
 

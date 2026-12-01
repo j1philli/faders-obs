@@ -22,6 +22,7 @@ extern "C" {
 #include "../names.h"
 }
 
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -121,6 +122,12 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 {
 	setWindowTitle(QStringLiteral("Faders"));
 	setObjectName(QStringLiteral("FadersWindow"));
+	static const bool accessible = [] { // what chips and lane headers are, for screen readers
+		QAccessible::installFactory(chipAccessible);
+		QAccessible::installFactory(laneHeaderAccessible);
+		return true;
+	}();
+	Q_UNUSED(accessible);
 	setWindowModality(Qt::NonModal);
 	setAttribute(Qt::WA_DeleteOnClose, false); // Close hides it; Tools → Faders shows it again
 	setMinimumSize(designSize());
@@ -1121,6 +1128,7 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 			history_.removeFirst();
 		review_->setConfirmation(m.text, true);
 		lastMove_->setText(QStringLiteral("✓ ") + m.text);
+		announce(lastMove_->text());
 		lanesUndo_->show();
 		confirmBar_->show();
 		selected_.clear(); // a move is done with what was selected
@@ -1146,6 +1154,7 @@ bool Window::undo()
 	}
 	review_->setConfirmation(ok ? QStringLiteral("Undone: %1").arg(m.text) : QStringLiteral("Couldn't undo all of that: a fader may be gone."), !history_.isEmpty());
 	lastMove_->setText(ok ? QStringLiteral("Undone: %1").arg(m.text) : QStringLiteral("Couldn't undo all of that: a fader may be gone."));
+	announce(lastMove_->text(), !ok);
 	lanesUndo_->setVisible(!history_.isEmpty());
 	confirmBar_->show();
 	refresh();
@@ -1156,6 +1165,26 @@ void Window::showFeedback(const QString &text)
 {
 	feedback_->setText(text);
 	feedbackBar_->setVisible(!text.isEmpty());
+	if (!text.isEmpty())
+		announce(text, true);
+}
+
+void Window::announce(const QString &text, bool urgent)
+{
+	// Said as the bar shows it: a screen reader hears every move, undo and refusal without
+	// having to find the bar (c-refined: "every move is confirmed in words").
+	QAccessibleAnnouncementEvent ev(this, text);
+	ev.setPoliteness(urgent ? QAccessible::AnnouncementPoliteness::Assertive : QAccessible::AnnouncementPoliteness::Polite);
+	QAccessible::updateAccessibility(&ev);
+}
+
+void Window::themeChanged()
+{
+	inThemeChange_ = true;
+	applyTheme();
+	inThemeChange_ = false;
+	if (backend_)
+		refreshTimer_->start(); // chips and glyphs repaint in the new colours
 }
 
 QByteArray Window::saveState() const
