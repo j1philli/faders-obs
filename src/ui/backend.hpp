@@ -20,6 +20,13 @@
 
 namespace fdr {
 
+// Debug info…: the report as the plugin built it (src/report.c via src/panel.h).
+struct DebugReport {
+	bool ok = false;
+	QString text, error; // error: why there's no report (fail closed)
+	int sources = 0, logLines = 0;
+};
+
 class Backend : public QObject {
 	Q_OBJECT
 
@@ -46,6 +53,8 @@ public:
 	virtual void watchSources(const QStringList &uuids) = 0;
 	// The watched sources' peaks since the last read.
 	virtual QHash<QString, float> sourceLevels() = 0;
+	// Debug info…: names on or off, the plugin log in or out. Never uploads anything.
+	virtual DebugReport debugReport(bool names, bool withLog) = 0;
 
 signals:
 	// Something the window shows changed: read snapshot() again (the window coalesces).

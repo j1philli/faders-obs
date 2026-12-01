@@ -656,15 +656,15 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		yy = 0;
 		if (drop) {
 			snprintf(m->mismatch, sizeof(m->mismatch), "%s", drop);
-			fdr_log(LOG_WARNING, "\"%s\" is sent to Faders but is not in your stream (Track %d) the same way: moved to Everything else for this session. Check the source's track and that it isn't monitor-only.", drop, m->stream_track);
+			fdr_log(LOG_WARNING, "\"" FDR_LOGNAME "\" is sent to Faders but is not in your stream (Track %d) the same way: moved to Everything else for this session. Check the source's track and that it isn't monitor-only.", drop, m->stream_track);
 			fdr_uplink_set_mismatch(m->uplink, drop);
 		}
 		if (dup) {
 			snprintf(m->duplicate, sizeof(m->duplicate), "%s", dup);
-			fdr_log(LOG_WARNING, "\"%s\" is in your stream (Track %d) more than once: it is captured twice, or another source plays the same audio. Its fader only controls one copy; the other is in Everything else.", dup, m->stream_track);
+			fdr_log(LOG_WARNING, "\"" FDR_LOGNAME "\" is in your stream (Track %d) more than once: it is captured twice, or another source plays the same audio. Its fader only controls one copy; the other is in Everything else.", dup, m->stream_track);
 			fdr_uplink_set_duplicate(m->uplink, dup);
 		} else if (dup_gone) {
-			fdr_log(LOG_INFO, "\"%s\" is no longer in your stream more than once", m->duplicate);
+			fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" is no longer in your stream more than once", m->duplicate);
 			m->duplicate[0] = 0;
 			fdr_uplink_set_duplicate(m->uplink, NULL);
 		}
@@ -919,7 +919,7 @@ static void on_transition_start(void *data, calldata_t *cd)
 		m->dbg_until = f.start_ns + 1000000000ULL;
 	pthread_mutex_unlock(&m->mu);
 	if (getenv("FADERS_DEBUG"))
-		fdr_log(LOG_INFO, "transition start: %s → %s, %llu ms, A tree %d, B tree %d, modelled=%d", name_a, name_b, (unsigned long long)(dur / 1000000ULL), f.na, f.nb, f.active);
+		fdr_log(LOG_INFO, "transition start: \"" FDR_LOGNAME "\" → \"" FDR_LOGNAME "\", %llu ms, A tree %d, B tree %d, modelled=%d", name_a, name_b, (unsigned long long)(dur / 1000000ULL), f.na, f.nb, f.active);
 	obs_source_release(a);
 	obs_source_release(b);
 }
@@ -969,7 +969,7 @@ static void *rebuild_thread(void *param)
 			m->max_stems = allowed;
 			int wire = m->n_faders < allowed ? m->n_faders : allowed;
 			if (m->n_faders > allowed)
-				fdr_log(LOG_INFO, "your plan includes %d faders: \"%s\" and later are folded into Everything else", allowed, m->names[allowed]);
+				fdr_log(LOG_INFO, "your plan includes %d faders: \"" FDR_LOGNAME "\" and later are folded into Everything else", allowed, m->names[allowed]);
 			m->n_wire = wire;
 			announce(m);
 			pthread_mutex_unlock(&m->mu);
@@ -1128,7 +1128,7 @@ void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int m
 	m->max_stems = max_stems;
 	int wire = m->n_faders < max_stems ? m->n_faders : max_stems;
 	if (wire != m->n_wire && m->n_faders > max_stems)
-		fdr_log(LOG_INFO, "your plan includes %d faders: \"%s\" and later are folded into Everything else", max_stems, m->names[max_stems]);
+		fdr_log(LOG_INFO, "your plan includes %d faders: \"" FDR_LOGNAME "\" and later are folded into Everything else", max_stems, m->names[max_stems]);
 	m->n_wire = wire;
 	announce(m);
 	pthread_mutex_unlock(&m->mu);

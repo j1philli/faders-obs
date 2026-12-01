@@ -37,6 +37,7 @@ public:
 	QVector<FakeSource> sources;
 	QStringList faders{QStringLiteral("Voice"), QStringLiteral("Game"), QStringLiteral("Music")};
 	QString plan = QStringLiteral("pro");
+	Tone statusTone = Tone::Ok;
 	int allowance = 4; // 0 = not known
 	bool youtube = true;
 	QString splitFader;
@@ -49,6 +50,11 @@ public:
 	QHash<QString, float> sourcePeaks;
 	QStringList watched;
 	int levelReads = 0;
+	// The debug report: fails closed when reportError is set; names off leaves no source names.
+	QString reportError;
+	int reports = 0;
+	bool lastNames = true, lastLog = true;
+	QString removedLine = QStringLiteral("Nothing was uploaded. Removed before you saw this: your plugin key, 2 folder paths (your user name).");
 
 	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), bool placed = false,
 		 const QString &platform = QString())
@@ -107,6 +113,27 @@ public:
 		return lanes;
 	}
 	void watchSources(const QStringList &uuids) override { watched = uuids; }
+	DebugReport debugReport(bool names, bool withLog) override
+	{
+		reports++;
+		lastNames = names;
+		lastLog = withLog;
+		DebugReport r;
+		if (!reportError.isEmpty()) {
+			r.error = reportError;
+			return r;
+		}
+		r.ok = true;
+		r.sources = int(sources.size());
+		r.logLines = 14; // what the switch adds, on or off
+		QStringList lines{QStringLiteral("## Faders debug info"), QString(), removedLine, QString()};
+		for (const auto &s : sources)
+			lines << QStringLiteral("- %1: %2").arg(names ? s.name : QStringLiteral("Source %1").arg(&s - sources.data() + 1), s.placed ? s.fader : QStringLiteral("new"));
+		if (withLog)
+			lines << QString() << QStringLiteral("**Recent plugin log** (last 14 of 14, UTC)") << QStringLiteral("é ✓ ünïcode line");
+		r.text = lines.join(QLatin1Char('\n')) + QLatin1Char('\n');
+		return r;
+	}
 	QHash<QString, float> sourceLevels() override
 	{
 		QHash<QString, float> out;

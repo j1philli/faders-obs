@@ -194,6 +194,27 @@ static int fader_names(obs_data_t *s, char names[][FDR_STEM_NAME_MAX], int max)
 static char last_names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
 static int n_last_names = -1;
 
+// Every fader name used this session (main thread), newest last: the log can hold renamed and
+// removed ones, which a debug report with names off must hide too.
+#define USED_NAMES 128
+static char used_names[USED_NAMES][FDR_STEM_NAME_MAX];
+static int n_used_names;
+static void remember_names(const char names[][FDR_STEM_NAME_MAX], int n)
+{
+	for (int i = 0; i < n; i++) {
+		bool known = false;
+		for (int j = 0; j < n_used_names && !known; j++)
+			known = strcmp(used_names[j], names[i]) == 0;
+		if (known || !names[i][0])
+			continue;
+		if (n_used_names == USED_NAMES) { // full: forget the oldest
+			memmove(used_names[0], used_names[1], sizeof(used_names[0]) * (USED_NAMES - 1));
+			n_used_names--;
+		}
+		snprintf(used_names[n_used_names++], FDR_STEM_NAME_MAX, "%s", names[i]);
+	}
+}
+
 static obs_data_array_t *names_array(const char *const *names, int n)
 {
 	obs_data_array_t *arr = obs_data_array_create();
@@ -900,6 +921,7 @@ static void *src_create(obs_data_t *settings, obs_source_t *source)
 	if (erase_legacy_tracks(settings))
 		save_settings(settings);
 	n_last_names = fader_names(settings, last_names, FDR_MAX_FADERS);
+	remember_names(last_names, n_last_names);
 	return source;
 }
 
@@ -1690,7 +1712,7 @@ static bool evict_split_platform(void *param, obs_source_t *s)
 	if (s == ev->keep || !is_audio_input(s) || saved_placement(s, name) != FDR_SAVED_FADER || astrcmpi(name, ev->fader) != 0 || platform_of(s) != ev->platform)
 		return true;
 	store_placement(s, "", FDR_PLATFORM_ALL);
-	fdr_log(LOG_INFO, "\"%s\" → Everything else (replaced as %s's %s source)", obs_source_get_name(s), ev->fader, ev->platform == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
+	fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → Everything else (replaced as " FDR_LOGNAME "'s %s source)", obs_source_get_name(s), ev->fader, ev->platform == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
 	return true;
 }
 
@@ -1713,7 +1735,7 @@ static bool place_split_source(obs_data_t *settings, obs_source_t *s, const char
 			else
 				dstr_cat(error, "only a fader with \"Two sources: one per platform\" takes a source per platform.");
 		}
-		fdr_log(LOG_INFO, "move of \"%s\" to %s refused: %s", s ? obs_source_get_name(s) : "?", value ? value : "(null)", fdr_split_reject_name(r));
+		fdr_log(LOG_INFO, "move of \"" FDR_LOGNAME "\" to \"" FDR_LOGNAME "\" refused: %s", s ? obs_source_get_name(s) : "?", value ? value : "(null)", fdr_split_reject_name(r));
 		return false;
 	}
 	// Every other source of that platform saved on it goes to Everything else, not just the one the
@@ -1721,7 +1743,7 @@ static bool place_split_source(obs_data_t *settings, obs_source_t *s, const char
 	struct split_evict ev = {fader, p, s};
 	obs_enum_sources(evict_split_platform, &ev);
 	store_placement(s, fader, p);
-	fdr_log(LOG_INFO, "\"%s\" → %s (%s)", obs_source_get_name(s), fader, p == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
+	fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → " FDR_LOGNAME " (%s)", obs_source_get_name(s), fader, p == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
 	return true;
 }
 
@@ -1747,7 +1769,7 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 			else
 				dstr_cat(error, "that isn't a place a source can go.");
 		}
-		fdr_log(LOG_INFO, "move of \"%s\" to %s refused: %s", s ? obs_source_get_name(s) : "?", value ? value : "(null)", fdr_reject_name(r));
+		fdr_log(LOG_INFO, "move of \"" FDR_LOGNAME "\" to \"" FDR_LOGNAME "\" refused: %s", s ? obs_source_get_name(s) : "?", value ? value : "(null)", fdr_reject_name(r));
 		return false;
 	}
 	// The split fader holds its Twitch and YouTube sources and nothing else.
@@ -1756,7 +1778,7 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 			dstr_printf(error,
 				    "Couldn't move \"%s\": \"%s\" takes one Twitch source and one YouTube source. Use Move to… → %s · Twitch or %s · YouTube.",
 				    s ? obs_source_get_name(s) : "?", name, name, name);
-		fdr_log(LOG_INFO, "move of \"%s\" to %s refused: only two", s ? obs_source_get_name(s) : "?", value);
+		fdr_log(LOG_INFO, "move of \"" FDR_LOGNAME "\" to \"" FDR_LOGNAME "\" refused: only two", s ? obs_source_get_name(s) : "?", value);
 		return false;
 	}
 	if (!s) {
@@ -1768,7 +1790,10 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 		return true;
 	const char *to = kind == FDR_VALUE_FADER ? name : kind == FDR_VALUE_REST ? "" : NULL;
 	store_placement(s, to, FDR_PLATFORM_ALL); // a plain move: no platform any more
-	fdr_log(LOG_INFO, "\"%s\" → %s", obs_source_get_name(s), !to ? "not placed (new)" : *to ? to : "Everything else");
+	if (to && *to)
+		fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → " FDR_LOGNAME, obs_source_get_name(s), to);
+	else
+		fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → %s", obs_source_get_name(s), to ? "Everything else" : "not placed (new)");
 	return true;
 }
 
@@ -1813,14 +1838,14 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struc
 				dstr_catf(&error, "it has %d sources, and it would hold only one for Twitch and one for YouTube. Move the others off it first.", here.on_fader);
 			else
 				dstr_cat(&error, "it isn't in your plan.");
-			fdr_log(LOG_INFO, "split on \"%s\" refused: %s", fader, fdr_split_reject_name(r));
+			fdr_log(LOG_INFO, "split on \"" FDR_LOGNAME "\" refused: %s", fader, fdr_split_reject_name(r));
 		} else {
 			obs_data_set_string(settings, FDR_SPLIT_FADER_KEY, fader);
 			if (here.only) {
 				store_placement(here.only, fader, FDR_PLATFORM_TWITCH);
-				fdr_log(LOG_INFO, "\"%s\" is %s's Twitch source", obs_source_get_name(here.only), fader);
+				fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" is " FDR_LOGNAME "'s Twitch source", obs_source_get_name(here.only), fader);
 			}
-			fdr_log(LOG_INFO, "fader \"%s\": two sources, one per platform", fader);
+			fdr_log(LOG_INFO, "fader \"" FDR_LOGNAME "\": two sources, one per platform", fader);
 		}
 		obs_source_release(here.tw);
 		obs_source_release(here.yt);
@@ -1830,7 +1855,7 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struc
 			store_placement(v.src.tw, v.fader, FDR_PLATFORM_ALL);
 		if (v.src.yt)
 			store_placement(v.src.yt, "", FDR_PLATFORM_ALL);
-		fdr_log(LOG_INFO, "fader \"%s\": one source list again", fader);
+		fdr_log(LOG_INFO, "fader \"" FDR_LOGNAME "\": one source list again", fader);
 	}
 	split_view_free(&v);
 	if (ok)
@@ -1932,11 +1957,12 @@ static void follow_renames(obs_data_t *settings, const char names[][FDR_STEM_NAM
 			obs_enum_sources(rename_source, &r);
 			if (!astrcmpi(obs_data_get_string(settings, FDR_SPLIT_FADER_KEY), r.from))
 				obs_data_set_string(settings, FDR_SPLIT_FADER_KEY, r.to); // still the split fader
-			fdr_log(LOG_INFO, "fader \"%s\" renamed to \"%s\": its sources follow", r.from, r.to);
+			fdr_log(LOG_INFO, "fader \"" FDR_LOGNAME "\" renamed to \"" FDR_LOGNAME "\": its sources follow", r.from, r.to);
 		}
 	}
 	memcpy(last_names, names, sizeof(last_names));
 	n_last_names = n;
+	remember_names(names, n);
 }
 
 static void src_update(void *data, obs_data_t *settings)
@@ -2278,6 +2304,12 @@ int fdr_panel_levels(float *out, int max, bool *running)
 	if (k < max)
 		out[k++] = wire[n_wire];
 	return k;
+}
+
+static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines);
+bool fdr_panel_debug_report(bool names, bool with_log, char **report, const char **error, int *n_sources, int *n_log_lines)
+{
+	return debug_report(names, !with_log, report, error, n_sources, n_log_lines);
 }
 
 void fdr_panel_watch(const char *const *uuids, int n)
@@ -3023,7 +3055,9 @@ static int utc_offset_minutes(time_t now)
 }
 
 // Build the report. true: *report is it (bfree() it). false: *error says why there is none.
-static bool debug_report(bool names, char **report, const char **error)
+// no_log leaves the plugin's log out (Tools → Faders' dialog has a switch); counts: the audio
+// inputs and log lines in it, for the dialog's labels (either may be NULL).
+static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines)
 {
 	*report = NULL;
 	*error = NULL;
@@ -3048,6 +3082,9 @@ static bool debug_report(bool names, char **report, const char **error)
 	struct fdr_report_fader faders[FDR_MAX_FADERS];
 	for (int i = 0; i < r.faders.list.n; i++)
 		faders[i] = (struct fdr_report_fader){r.faders.names[i], i < r.faders.list.open};
+	const char *used[USED_NAMES];
+	for (int i = 0; i < n_used_names; i++)
+		used[i] = used_names[i];
 	static struct fdr_log_line log[FDR_LOG_LINES];
 	uint64_t log_total = 0;
 	int n_log = fdr_logring_copy(log, FDR_LOG_LINES, &log_total);
@@ -3115,17 +3152,24 @@ static bool debug_report(bool names, char **report, const char **error)
 			  split.src.yt ? obs_source_get_name(split.src.yt) : "", split.track, split_codes, split.acc.split_max_faders},
 		.faders = faders,
 		.n_faders = r.faders.list.n,
+		.former_faders = used,
+		.n_former_faders = n_used_names,
 		.allowance = known_allowance(settings, &st, &allow_plan),
 		.sources = r.list,
 		.n_sources = r.n,
 		.audio_total = r.total,
 		.past_limit = r.total > FDR_MAX_AUDIO_SOURCES ? r.total - FDR_MAX_AUDIO_SOURCES : 0,
 		.log = log,
-		.n_log = n_log,
+		.n_log = no_log ? 0 : n_log,
+		.log_left_out = no_log,
 		.log_total = log_total,
 		.redact = {.plugin_key = key, .stream_key = stream_key, .user_names = {getenv("USER") ? getenv("USER") : getenv("USERNAME"), home_user(home, sizeof(home))}},
 	};
 	fdr_sysinfo_get(&in.sys);
+	if (n_sources)
+		*n_sources = r.total;
+	if (n_log_lines)
+		*n_log_lines = n_log; // what the switch adds, on or off
 	char *text = NULL;
 	bool ok = fdr_report_build(&in, &text) == 0;
 	if (ok) {
@@ -3152,8 +3196,11 @@ static void proc_debug_report(void *unused, calldata_t *cd)
 	UNUSED_PARAMETER(unused);
 	char *report = NULL;
 	const char *error = NULL;
-	bool ok = debug_report(calldata_bool(cd, "names"), &report, &error);
+	int n_sources = 0, n_log = 0;
+	bool ok = debug_report(calldata_bool(cd, "names"), calldata_bool(cd, "no_log"), &report, &error, &n_sources, &n_log);
 	calldata_set_bool(cd, "ok", ok);
+	calldata_set_int(cd, "sources", n_sources);
+	calldata_set_int(cd, "log_lines", n_log);
 	calldata_set_string(cd, "report", report ? report : "");
 	calldata_set_string(cd, "error", error ? error : "");
 	bfree(report);
@@ -3197,7 +3244,7 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_placement(in string source, out string saved, out string effective, out string state, out string platform)", proc_placement, NULL);
 	proc_handler_add(ph, "void faders_frontend_event(in int event)", proc_frontend_event, NULL);
 	proc_handler_add(ph, "void faders_dialog_opens(out int n)", proc_dialog_opens, NULL);
-	proc_handler_add(ph, "void faders_debug_report(in bool names, out bool ok, out string report, out string error)", proc_debug_report, NULL);
+	proc_handler_add(ph, "void faders_debug_report(in bool names, in bool no_log, out bool ok, out string report, out string error, out int sources, out int log_lines)", proc_debug_report, NULL);
 	proc_handler_add(ph, "void faders_status(out string status)", proc_status, NULL);
 	proc_handler_add(ph, "void faders_panel(out string json)", proc_panel, NULL);
 	proc_handler_add(ph, "void faders_panel_move(in string uuid, in string value, out bool ok, out string error)", proc_panel_move, NULL);

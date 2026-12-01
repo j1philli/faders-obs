@@ -104,13 +104,17 @@ static char *run(const char *in, matcher m, const fdr_redact_ctx *ctx, int *coun
 	return out.s;
 }
 
+// A key this short (a custom server's) still goes, wherever it is, even inside a word: shorter
+// than this, it's no secret worth guarding and would eat ordinary text.
+#define FDR_SECRET_MIN 4
+
 // ── Layer 1: known values ──────────────────────────────────────────────────────────────
 // The plugin key and stream key: exact, case-sensitive. The user name: case-insensitive, at
 // word boundaries, only if 3+ characters (a 2-letter name would eat ordinary words).
 static size_t m_secret(const char *p, const char *v, const char *placeholder, buf *rep)
 {
 	size_t n = v ? strlen(v) : 0;
-	if (n >= 8 && !strncmp(p, v, n)) {
+	if (n >= FDR_SECRET_MIN && !strncmp(p, v, n)) {
 		puts_(rep, placeholder);
 		return n;
 	}
@@ -586,7 +590,7 @@ int fdr_redact_leaks(const char *report, const fdr_redact_ctx *ctx)
 {
 	const char *known[] = {ctx->plugin_key, ctx->stream_key};
 	for (size_t i = 0; i < 2; i++)
-		if (known[i] && strlen(known[i]) >= 8 && strstr(report, known[i]))
+		if (known[i] && strlen(known[i]) >= FDR_SECRET_MIN && strstr(report, known[i]))
 			return 1;
 	return 0;
 }

@@ -32,6 +32,13 @@ struct fdr_log_line {
 	uint64_t seq; // 1, 2, …: lines ever kept, in order
 };
 
+// A name in a line (a source, a fader, a scene): fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → …", name).
+// The ring keeps the marks around it, so a debug report with names off hides every logged name,
+// even one that's gone since; OBS's log (the sink) gets the line without them.
+#define FDR_LOGNAME_OPEN '\x1d'
+#define FDR_LOGNAME_CLOSE '\x1e'
+#define FDR_LOGNAME "\x1d%s\x1e"
+
 // Where every line also goes (the plugin: blog "[faders] …"), or NULL.
 typedef void (*fdr_log_sink_t)(int level, const char *msg);
 void fdr_log_set_sink(fdr_log_sink_t sink);

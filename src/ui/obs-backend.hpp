@@ -30,6 +30,7 @@ public:
 	QVector<float> laneLevels() override;
 	void watchSources(const QStringList &uuids) override;
 	QHash<QString, float> sourceLevels() override;
+	DebugReport debugReport(bool names, bool withLog) override;
 	// The plugin says something changed (fdr_window_changed).
 	void notify() { emit changed(); }
 

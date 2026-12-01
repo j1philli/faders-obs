@@ -65,6 +65,13 @@ QString Theme::styleSheet() const
 		       "QFrame#lane[drop=\"true\"] { border: 2px dashed %5; background: %2; }"
 		       "QFrame#slot { border: 1px solid %1; border-radius: 3px; background: transparent; }"
 		       "#footer { border-top: 1px solid %1; }"
+		       "QLabel#removed { background: %2; border-left: 3px solid %5; padding: 6px 10px; }"
+		       "QLabel#error { background: %14; border-left: 3px solid %13; padding: 6px 10px; font-weight: bold; }"
+		       "QLabel[hint=\"true\"] { color: %6; }"
+		       "QPushButton[primary=\"true\"] QLabel { color: %9; }"
+		       "QPushButton#refresh { text-decoration: underline; }"
+		       "QPushButton[primary=\"true\"]:disabled { background: transparent; color: %6; border: 1px solid %1; }"
+		       "QPushButton[primary=\"true\"] QLabel:disabled { color: %6; }"
 		       "QLabel[muted=\"true\"] { color: %6; }"
 		       "QLabel[tag=\"new\"] { color: %7; border: 1px solid %7; border-radius: 2px; padding: 0 3px; font-weight: bold; }"
 		       "QLabel[tag=\"live\"] { color: white; background: %8; border-radius: 2px; padding: 0 3px; font-weight: bold; }"
@@ -77,7 +84,8 @@ QString Theme::styleSheet() const
 		       "#reviewHeader { border-bottom: 1px solid %1; }"
 		       "QFrame#reviewRow { border: 1px solid transparent; border-radius: 3px; }")
 		.arg(c(border), c(hiSoft), c(border2), c(alt), c(hi), c(muted), c(fresh), c(live), c(hiText))
-		.arg(c(text2), c(dark ? QColor("#1d3329") : QColor("#e5f5eb")), c(chipBorder));
+		.arg(c(text2), c(dark ? QColor("#1d3329") : QColor("#e5f5eb")), c(chipBorder))
+		.arg(c(err), c(mix(win, err, dark ? 0.18 : 0.1)));
 }
 
 } // namespace fdr
