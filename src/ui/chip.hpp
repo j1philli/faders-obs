@@ -46,6 +46,7 @@ protected:
 	void contextMenuEvent(QContextMenuEvent *) override;
 	void enterEvent(QEnterEvent *) override;
 	void leaveEvent(QEvent *) override;
+	void changeEvent(QEvent *) override;
 
 private:
 	QRect removeRect() const;
