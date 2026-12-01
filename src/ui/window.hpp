@@ -128,6 +128,7 @@ private:
 	void showFeedback(const QString &text);
 	QString describe(const QStringList &uuids, const QString &value, const QStringList &previous) const;
 	void setFaders(const QStringList &names);
+	void followFaderChange(const QStringList &before, const QStringList &after);
 	QStringList faderNames() const;
 	Chip *chipFor(const Source &s);
 

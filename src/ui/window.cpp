@@ -705,10 +705,12 @@ void Window::applyLanes()
 			const fdr_name_problem p = fdr_name_check(typed.constData(), ptrs.data(), int(ptrs.size()));
 			if (p != FDR_NAME_OK)
 				return QString::fromUtf8(fdr_name_problem_text(p));
+			const QStringList before = names;
 			names[i] = text.trimmed();
 			QString error;
 			if (!backend_->setFaders(names, &error))
 				return error.isEmpty() ? QStringLiteral("That name didn't work.") : error;
+			followFaderChange(before, names);
 			refresh();
 			return QString();
 		};
@@ -843,11 +845,49 @@ QStringList Window::faderNames() const
 	return names;
 }
 
+// Undo history names faders: follow a rename, and forget moves back to a fader that's gone (an
+// Undo then would fail, or land on a different fader that later took the name).
+void Window::followFaderChange(const QStringList &before, const QStringList &after)
+{
+	QHash<QString, QString> renamed;
+	QStringList removed;
+	if (before.size() == after.size()) {
+		for (int i = 0; i < before.size(); i++)
+			if (before[i] != after[i] && !after.contains(before[i]) && !before.contains(after[i]))
+				renamed.insert(before[i], after[i]);
+	}
+	for (const auto &b : before)
+		if (!after.contains(b) && !renamed.contains(b))
+			removed << b;
+	auto fix = [&](QString &value) -> bool { // false: refers to a removed fader
+		const int colon = value.indexOf(QLatin1Char(':'));
+		const QString kind = value.left(colon), name = value.mid(colon + 1);
+		if (kind != QLatin1String("f") && kind != QLatin1String("tw") && kind != QLatin1String("yt"))
+			return true;
+		if (removed.contains(name))
+			return false;
+		if (renamed.contains(name))
+			value = kind + QLatin1Char(':') + renamed.value(name);
+		return true;
+	};
+	for (int i = int(history_.size()) - 1; i >= 0; i--) {
+		bool keep = true;
+		for (auto &item : history_[i].items)
+			keep = fix(item.second) && keep;
+		if (!keep)
+			history_.removeAt(i);
+	}
+	lanesUndo_->setVisible(!history_.isEmpty());
+}
+
 void Window::setFaders(const QStringList &names)
 {
 	QString error;
+	const QStringList before = faderNames();
 	if (!backend_->setFaders(names, &error))
 		showFeedback(error);
+	else
+		followFaderChange(before, names);
 	// Not now: this runs inside a lane's own menu action, and the lane may be the one removed.
 	refreshTimer_->start();
 }
@@ -903,8 +943,10 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 		if (snap_.split.lane == i && !snap_.split.fader.isEmpty()) {
 			bool onlyTw = picked.size() == 1 && picked[0]->uuid == snap_.split.twitch;
 			bool onlyYt = picked.size() == 1 && picked[0]->uuid == snap_.split.youtube;
-			add(QStringLiteral("%1  %2 · Twitch%3").arg(num, esc(f.name), onlyTw ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("tw:") + f.name, !onlyTw);
-			add(QStringLiteral("%1  %2 · YouTube%3").arg(num, esc(f.name), onlyYt ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("yt:") + f.name, !onlyYt);
+			const bool several = picked.size() > 1; // a slot holds one source
+			const QString one = several ? QStringLiteral(" (one source per platform)") : QString();
+			add(QStringLiteral("%1  %2 · Twitch%3%4").arg(num, esc(f.name), onlyTw ? QStringLiteral(" (it's here)") : QString(), one), QStringLiteral("tw:") + f.name, !onlyTw && !several);
+			add(QStringLiteral("%1  %2 · YouTube%3%4").arg(num, esc(f.name), onlyYt ? QStringLiteral(" (it's here)") : QString(), one), QStringLiteral("yt:") + f.name, !onlyYt && !several);
 			continue;
 		}
 		const bool here = allIn(i);
@@ -957,10 +999,33 @@ QString Window::describe(const QStringList &uuids, const QString &value, const Q
 	return QStringLiteral("Moved %1 to %2.").arg(who, faderOf(value));
 }
 
-bool Window::moveSources(const QStringList &uuids, const QString &value)
+bool Window::moveSources(const QStringList &requested, const QString &value)
 {
 	Move m;
 	QStringList errors, moved, previous;
+	// A split fader's slot holds one source: several can't all go there (the last would win).
+	const bool toSlot = value.startsWith(QLatin1String("tw:")) || value.startsWith(QLatin1String("yt:"));
+	if (toSlot && requested.size() > 1) {
+		showFeedback(QStringLiteral("%1 takes one source per platform: move one at a time.").arg(faderOf(value)));
+		return false;
+	}
+	// Already in Everything else (and not NEW): nothing to do. Writing "placed in Everything
+	// else" over a source whose fader is gone would forget that fader, so it couldn't come back.
+	QStringList uuids;
+	for (const auto &u : requested) {
+		const Source *s = snap_.find(u);
+		if (value == QLatin1String("x:rest") && s && s->lane < 0 && !s->isNew())
+			continue;
+		uuids << u;
+	}
+	// The source a split slot holds now goes to Everything else when another takes the slot:
+	// remember it, so Undo puts it back.
+	QString occupant;
+	if (toSlot && !uuids.isEmpty() && !snap_.split.fader.isEmpty() && faderOf(value).compare(snap_.split.fader, Qt::CaseInsensitive) == 0) {
+		occupant = value.startsWith(QLatin1String("tw:")) ? snap_.split.twitch : snap_.split.youtube;
+		if (occupant == uuids.first())
+			occupant.clear();
+	}
 	for (const auto &uuid : uuids) {
 		const QString before = snap_.placementValue(uuid);
 		QString error;
@@ -972,6 +1037,8 @@ bool Window::moveSources(const QStringList &uuids, const QString &value)
 			errors << (error.isEmpty() ? QStringLiteral("That move didn't happen.") : error);
 		}
 	}
+	if (!occupant.isEmpty() && !m.items.isEmpty())
+		m.items.push_back({occupant, value}); // undone after the new one has left the slot
 	if (!m.items.isEmpty()) {
 		m.text = describe(moved, value, previous);
 		history_.push_back(m);
