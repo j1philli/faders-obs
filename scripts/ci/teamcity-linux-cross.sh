@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# TeamCity (Linux agent, Docker ubuntu:24.04): cross-compile faders.dll with MinGW-w64 and check
-# it statically (exports + every OBS import exists in the release DLLs), and build the NSIS
+# TeamCity (Linux agent, Docker ubuntu:24.04): cross-compile faders.dll with clang-cl + xwin
+# (MSVC ABI, so it links the Qt OBS ships; scripts/cross-windows.sh) and check it statically
+# (exports, MSVC runtime, every OBS and Qt import exists in OBS 32.2.2's DLLs), and build the NSIS
 # installer plus a zip of the plugin folder for installing by hand. This is the release build.
 # With the AZURE_* signing variables set (main only, see scripts/sign-windows.sh) the DLL,
 # installer and uninstaller are signed with Azure Trusted Signing.
@@ -10,9 +11,9 @@ cd "$(dirname "$0")/../.."
 # The checkout persists between builds: drop earlier versions' installers so only this one is an artifact.
 rm -f faders-obs-*-windows.exe faders-obs-*-windows.zip
 export DEBIAN_FRONTEND=noninteractive
-if ! command -v x86_64-w64-mingw32-gcc >/dev/null; then
+if ! command -v lld-link >/dev/null || ! command -v bsdtar >/dev/null; then
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends mingw-w64 cmake make llvm git curl unzip ca-certificates python3 nsis >/dev/null
+  apt-get install -y -qq --no-install-recommends clang lld llvm cmake ninja-build git curl unzip libarchive-tools ca-certificates python3 nsis >/dev/null
 fi
 sign=()
 if [ -n "${AZURE_SIGNING_ACCOUNT:-}" ]; then
@@ -20,7 +21,7 @@ if [ -n "${AZURE_SIGNING_ACCOUNT:-}" ]; then
   sign=(-DSIGN="$PWD/scripts/sign-windows.sh")
 fi
 ./scripts/cross-windows.sh
-python3 scripts/ci/check-windows-dll.py build-win/faders.dll .deps/win/lib
+python3 scripts/ci/check-windows-dll.py build-win/faders.dll .deps/win/lib || { echo "##teamcity[buildProblem description='faders.dll: an export, the MSVC runtime, or an OBS or Qt import is wrong']"; exit 1; }
 [ ${#sign[@]} -eq 0 ] || ./scripts/sign-windows.sh build-win/faders.dll
 VERSION="${FADERS_VERSION:-$(sed -n 's/^project(faders VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)}"
 # Extracted into a plugins folder (e.g. %ProgramData%\obs-studio\plugins), the zip gives the

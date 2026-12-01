@@ -1,10 +1,12 @@
 # Faders OBS plugin — one codebase for macOS and Windows. Only the WebSocket transport differs
-# (src/ws-apple.m vs src/ws-win.c); capture, encoding, protocol and UI are shared C.
+# (src/ws-apple.m vs src/ws-win.c); capture, encoding and protocol are shared C, and Tools →
+# Faders' window is shared Qt/C++ (src/ui/), built against the Qt OBS ships.
 #
 # Dependencies live in .deps/ (scripts/fetch-deps.sh on macOS, scripts/fetch-deps-windows.ps1 on
-# Windows, scripts/cross-windows.sh to cross-compile the Windows DLL from macOS).
+# Windows, scripts/cross-windows.sh to cross-compile the Windows DLL with clang-cl from macOS or
+# Linux).
 cmake_minimum_required(VERSION 3.24)
-project(faders VERSION 0.5.3 LANGUAGES C)
+project(faders VERSION 0.5.3 LANGUAGES C CXX)
 # Plugin Manager metadata (OBS 32+ reads data/manifest.json): written from the project version so
 # it can't drift; committed so the installers, which package data/, always include it.
 configure_file("${CMAKE_SOURCE_DIR}/cmake/manifest.json.in" "${CMAKE_SOURCE_DIR}/data/manifest.json" @ONLY NEWLINE_STYLE UNIX)
@@ -14,6 +16,8 @@ set(OBS_SRC "${CMAKE_SOURCE_DIR}/.deps/obs-studio-src" CACHE PATH "obs-studio so
 # libobs headers use SIMDe on non-x86 (header-only).
 set(SIMDE_INCLUDE "${CMAKE_SOURCE_DIR}/.deps/simde" CACHE PATH "SIMDe headers")
 set(CMAKE_C_STANDARD 17)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # libobs headers include obsconfig.h, which OBS generates at build time.
 set(GEN "${CMAKE_BINARY_DIR}/generated")
@@ -21,6 +25,9 @@ file(MAKE_DIRECTORY "${GEN}")
 file(WRITE "${GEN}/obsconfig.h" "#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n")
 
 set(FADERS_SOURCES src/plugin-main.c src/fader-settings.c src/uplink.c src/mixer.c src/placement.c src/split.c src/splitmix.c src/logring.c src/redact.c src/report.c src/sysinfo.c)
+# Tools → Faders' window (Qt Widgets). The Qt is OBS's own: obs-deps 2026-07-15, Qt 6.11.1, what
+# OBS 32.2 and newer ship (src/obs-version.h). The plugin never ships Qt; it uses the one in OBS.
+set(FADERS_UI_SOURCES src/ui/window.cpp src/ui/window.hpp src/ui/frontend.cpp src/ui/frontend.h)
 set(OBS_INCLUDES "${GEN}" "${OBS_SRC}/libobs" "${OBS_SRC}/frontend/api" "${SIMDE_INCLUDE}")
 
 if(APPLE)
@@ -30,10 +37,11 @@ if(APPLE)
     set(CMAKE_OSX_ARCHITECTURES "arm64")
   endif()
   set(OBS_APP "${CMAKE_SOURCE_DIR}/.deps/OBS.app" CACHE PATH "OBS.app providing libobs")
+  set(QT_ROOT "${CMAKE_SOURCE_DIR}/.deps/qt6-mac" CACHE PATH "OBS's Qt (obs-deps qt6, universal)")
   set(OPUS_ROOT "${CMAKE_SOURCE_DIR}/.deps/opus" CACHE PATH "Static libopus (macOS 13 target)")
   set(FRAMEWORKS "${OBS_APP}/Contents/Frameworks")
 
-  add_library(faders MODULE ${FADERS_SOURCES} src/ws-apple.m)
+  add_library(faders MODULE ${FADERS_SOURCES} ${FADERS_UI_SOURCES} src/ws-apple.m)
   set_source_files_properties(src/ws-apple.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   target_link_options(faders PRIVATE "-F${FRAMEWORKS}")
   target_link_libraries(faders PRIVATE "-framework libobs" "${FRAMEWORKS}/obs-frontend-api.dylib" "${OPUS_ROOT}/lib/libopus.a" "-framework Foundation")
@@ -43,7 +51,10 @@ if(APPLE)
     MACOSX_BUNDLE_GUI_IDENTIFIER tv.faders.obs-plugin
     MACOSX_BUNDLE_BUNDLE_NAME faders
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
-    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION})
+    MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+    # Qt resolves to the frameworks inside OBS.app (same @rpath install names, already loaded).
+    INSTALL_RPATH "@executable_path/../Frameworks"
+    BUILD_WITH_INSTALL_RPATH ON)
   # Locale data lives in the bundle's Resources, where OBS looks for module data on macOS.
   add_custom_command(TARGET faders POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/data" "$<TARGET_BUNDLE_CONTENT_DIR:faders>/Resources"
@@ -59,21 +70,23 @@ elseif(WIN32)
   # Import libraries generated from the official OBS release DLLs (no libobs build needed).
   set(OBS_WIN_LIBDIR "${CMAKE_SOURCE_DIR}/.deps/win/lib" CACHE PATH "obs/obs-frontend-api/w32-pthreads import libs")
   set(OPUS_ROOT "${CMAKE_SOURCE_DIR}/.deps/win/opus" CACHE PATH "Static libopus for Windows")
+  set(QT_ROOT "${CMAKE_SOURCE_DIR}/.deps/win/qt6" CACHE PATH "OBS's Qt (obs-deps qt6, x64, MSVC-built)")
   list(APPEND OBS_INCLUDES "${OBS_SRC}/deps/w32-pthreads")
+  # OBS's Qt is built with MSVC, so the plugin must be MSVC-ABI: MSVC itself, or clang-cl
+  # (cmake/clang-cl-xwin.cmake). MinGW can't link it.
+  if(NOT MSVC)
+    message(FATAL_ERROR "Windows builds need MSVC or clang-cl (cmake/clang-cl-xwin.cmake): OBS's Qt is MSVC-built")
+  endif()
 
-  add_library(faders MODULE ${FADERS_SOURCES} src/ws-win.c)
-  target_compile_definitions(faders PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN)
-  if(MSVC)
-    set(OBS_IMPORT_LIBS "${OBS_WIN_LIBDIR}/obs.lib" "${OBS_WIN_LIBDIR}/obs-frontend-api.lib" "${OBS_WIN_LIBDIR}/w32-pthreads.lib")
-    set(OPUS_LIB "${OPUS_ROOT}/lib/opus.lib")
-  else()
-    set(OBS_IMPORT_LIBS "${OBS_WIN_LIBDIR}/libobs.dll.a" "${OBS_WIN_LIBDIR}/libobs-frontend-api.dll.a" "${OBS_WIN_LIBDIR}/libw32-pthreads.dll.a")
-    set(OPUS_LIB "${OPUS_ROOT}/lib/libopus.a")
-    # No libgcc / libwinpthread DLLs next to the plugin: OBS doesn't ship them.
-    target_link_options(faders PRIVATE -static-libgcc -static)
-    target_sources(faders PRIVATE src/faders.def)
-    set(MINGW_SHIM "-include${CMAKE_SOURCE_DIR}/compat/mingw-msvc-intrinsics.h")
-    target_compile_options(faders PRIVATE ${MINGW_SHIM})
+  add_library(faders MODULE ${FADERS_SOURCES} ${FADERS_UI_SOURCES} src/ws-win.c)
+  # _CRT_SECURE_NO_WARNINGS: the portable C calls (snprintf, getenv…) are used on purpose.
+  target_compile_definitions(faders PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  set(OBS_IMPORT_LIBS "${OBS_WIN_LIBDIR}/obs.lib" "${OBS_WIN_LIBDIR}/obs-frontend-api.lib" "${OBS_WIN_LIBDIR}/w32-pthreads.lib")
+  set(OPUS_LIB "${OPUS_ROOT}/lib/opus.lib")
+  if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+    # libobs's util_uint64.h calls MSVC's _udiv128, which clang-cl lacks.
+    set(CLANG_CL_SHIM "/FI${CMAKE_SOURCE_DIR}/compat/clang-cl-intrinsics.h")
+    target_compile_options(faders PRIVATE ${CLANG_CL_SHIM})
   endif()
   target_link_libraries(faders PRIVATE ${OBS_IMPORT_LIBS} "${OPUS_LIB}" winhttp advapi32)
   # OBS layout: obs-plugins/64bit/faders.dll + data/obs-plugins/faders/locale/*.ini
@@ -100,6 +113,14 @@ if(NOT MSVC)
   target_compile_options(faders PRIVATE -Wall -Wno-unused-parameter $<$<COMPILE_LANGUAGE:C>:-Wno-deprecated-declarations>)
 endif()
 
+list(PREPEND CMAKE_PREFIX_PATH "${QT_ROOT}")
+find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets)
+if(Qt6_VERSION VERSION_LESS 6.11 OR Qt6_VERSION VERSION_GREATER_EQUAL 6.12)
+  message(FATAL_ERROR "Qt ${Qt6_VERSION}: the plugin must build against OBS's Qt 6.11 (obs-deps 2026-07-15)")
+endif()
+set_target_properties(faders PROPERTIES AUTOMOC ON)
+target_link_libraries(faders PRIVATE Qt6::Core Qt6::Gui Qt6::Widgets)
+
 # Headless test host: real libobs, no GUI; plays WAVs as sources on the streamed track and loads the plugin.
 add_executable(faders-headless test/headless.c)
 target_include_directories(faders-headless PRIVATE ${OBS_INCLUDES})
@@ -109,10 +130,7 @@ if(APPLE)
   target_link_libraries(faders-headless PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-headless PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-headless PRIVATE -static-libgcc -static)
-    target_compile_options(faders-headless PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-headless PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-headless faders)
 
@@ -140,10 +158,7 @@ if(APPLE)
   target_link_libraries(faders-mixcheck PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-mixcheck PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-mixcheck PRIVATE -static-libgcc -static)
-    target_compile_options(faders-mixcheck PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-mixcheck PRIVATE ${CLANG_CL_SHIM})
 endif()
 
 # Mixer test: the virtual mixer through the real plugin (test/mixtest.c).
@@ -155,10 +170,7 @@ if(APPLE)
   target_link_libraries(faders-mixtest PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-mixtest PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-mixtest PRIVATE -static-libgcc -static)
-    target_compile_options(faders-mixtest PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-mixtest PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-mixtest faders)
 
@@ -175,10 +187,7 @@ if(APPLE)
   target_link_libraries(faders-oracle-streak PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-oracle-streak PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-oracle-streak PRIVATE -static-libgcc -static)
-    target_compile_options(faders-oracle-streak PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-oracle-streak PRIVATE ${CLANG_CL_SHIM})
 endif()
 
 # A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c): the real
@@ -192,10 +201,7 @@ if(APPLE)
   target_link_libraries(faders-uplink-timeline PRIVATE "-framework libobs" "${OPUS_ROOT}/lib/libopus.a")
 else()
   target_link_libraries(faders-uplink-timeline PRIVATE ${OBS_IMPORT_LIBS} "${OPUS_LIB}")
-  if(NOT MSVC)
-    target_link_options(faders-uplink-timeline PRIVATE -static-libgcc -static)
-    target_compile_options(faders-uplink-timeline PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-uplink-timeline PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_test(NAME uplink-timeline COMMAND faders-uplink-timeline)
 
@@ -212,10 +218,7 @@ foreach(test_src ${PANEL_LISTING_TESTS})
     target_link_libraries(faders-${test_name} PRIVATE "-framework libobs")
   else()
     target_link_libraries(faders-${test_name} PRIVATE ${OBS_IMPORT_LIBS})
-    if(NOT MSVC)
-      target_link_options(faders-${test_name} PRIVATE -static-libgcc -static)
-      target_compile_options(faders-${test_name} PRIVATE ${MINGW_SHIM})
-    endif()
+    target_compile_options(faders-${test_name} PRIVATE ${CLANG_CL_SHIM})
   endif()
   add_dependencies(faders-${test_name} faders)
   add_test(NAME ${test_name} COMMAND faders-${test_name})
@@ -238,10 +241,7 @@ if(APPLE)
   target_link_libraries(faders-identity PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-identity PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-identity PRIVATE -static-libgcc -static)
-    target_compile_options(faders-identity PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-identity PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-identity faders)
 
@@ -266,10 +266,7 @@ if(APPLE)
   target_link_libraries(faders-placement PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-placement PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-placement PRIVATE -static-libgcc -static)
-    target_compile_options(faders-placement PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-placement PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-placement faders)
 foreach(scenario model legacy duplicate validate capacity sharkey2 refresh cancel firstrun firstrun-placed)
@@ -297,10 +294,7 @@ foreach(split_test faders-split faders-split-mix)
     target_link_libraries(${split_test} PRIVATE "-framework libobs")
   else()
     target_link_libraries(${split_test} PRIVATE ${OBS_IMPORT_LIBS})
-    if(NOT MSVC)
-      target_link_options(${split_test} PRIVATE -static-libgcc -static)
-      target_compile_options(${split_test} PRIVATE ${MINGW_SHIM})
-    endif()
+    target_compile_options(${split_test} PRIVATE ${CLANG_CL_SHIM})
   endif()
   add_dependencies(${split_test} faders)
 endforeach()
@@ -332,10 +326,7 @@ if(APPLE)
   target_link_libraries(faders-debug-report PRIVATE "-framework libobs")
 else()
   target_link_libraries(faders-debug-report PRIVATE ${OBS_IMPORT_LIBS})
-  if(NOT MSVC)
-    target_link_options(faders-debug-report PRIVATE -static-libgcc -static)
-    target_compile_options(faders-debug-report PRIVATE ${MINGW_SHIM})
-  endif()
+  target_compile_options(faders-debug-report PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-debug-report faders)
 add_test(NAME debug-report-plugin COMMAND faders-debug-report)

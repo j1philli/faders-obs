@@ -3,6 +3,7 @@
 # Fetches everything the macOS build links against into .deps/ (not committed):
 #   OBS.app (libobs + frontend API, official release) · obs-studio headers (same tag)
 #   SIMDe (header-only, needed by libobs headers on arm64) · libopus (static, macOS 13 target)
+#   OBS's Qt (obs-deps, for the window) · the official Qt base of the same version (its tests)
 # Apple Silicon deps go in OBS.app / opus; with FADERS_INTEL=1 (default) also the Intel release
 # in OBS-x86_64.app / opus-x86_64, for the universal plugin (scripts/build-macos.sh).
 set -euo pipefail
@@ -51,6 +52,16 @@ build_opus() { # <arch> <prefix>
 }
 build_opus arm64 opus
 [ "${FADERS_INTEL:-1}" = 1 ] && build_opus x86_64 opus-x86_64
+
+# OBS's own Qt, for Tools → Faders' window: obs-deps 2026-07-15 = Qt 6.11.1, the Qt OBS 32.2.2's
+# CMakePresets pins and OBS 32.2+ ships. Universal; the plugin links it but never ships it.
+QT_DEPS="2026-07-15"
+QT_MAC_SHA256="d4b8058612a7067e44b2205fe7925ee24e9ec6b15ac8c29d3e6230c70030b102"
+if [ ! -f qt6-mac/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake ]; then
+  curl -fSL -o qt6-mac.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
+  echo "$QT_MAC_SHA256  qt6-mac.tar.xz" | shasum -a 256 -c -
+  rm -rf qt6-mac && mkdir qt6-mac && tar xf qt6-mac.tar.xz -C qt6-mac && rm qt6-mac.tar.xz
+fi
 
 # Qt for the window's tests (test/qt): the official Qt 6.11.1 base (OBS's Qt has no QtTest), same
 # version as OBS's. Qt's .7z archives unpack with macOS's own tar (libarchive).
