@@ -776,12 +776,25 @@ static void scenario_refresh(void)
 		snprintf(name, sizeof(name), "Loaded %d", i);
 		loaded[i] = make("ffmpeg_source", name);
 	}
+	// A script writes the settings mid-switch (faders_configure is just a settings update).
+	obs_data_t *none = obs_data_create();
+	obs_source_update(settings_source, none);
 	pump_for(700);
 	long r_during = redraws() - r5;
 	frontend_event(OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED);
 	pump_for(700);
 	long r_after = redraws() - r5 - r_during;
 	result(r_during == 0 && r_after >= 1 && r_after <= 2, "refresh 3 a collection switch redraws once, after it", "during the switch %ld (want 0), after %ld (want 1-2)", r_during, r_after);
+
+	// A settings change that isn't a move (a script's faders_configure, OBS writing the settings):
+	// the open window hears of it on the next tick, once, not from inside the update.
+	long r6 = redraws();
+	obs_source_update(settings_source, none);
+	long r_inline = redraws() - r6;
+	pump_for(300);
+	long r_tick = redraws() - r6;
+	result(r_inline == 0 && r_tick == 1, "refresh 4 a settings change reaches the window on the next tick", "inside the update %ld (want 0), after a tick %ld (want 1)", r_inline, r_tick);
+	obs_data_release(none);
 	for (int i = 0; i < 20; i++)
 		drop(loaded[i]);
 	obs_scene_release(scene);

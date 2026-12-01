@@ -242,9 +242,20 @@ static void scenario_window(void)
 	result(lists, "window 5 a Twitch slot and a YouTube slot, both empty", "twitch [%s] youtube [%s], fader \"%s\"", slot("twitch"), slot("youtube"), split_string("fader"));
 	// "Which OBS track goes to YouTube?": none picked yet, and Track 1-6 only.
 	bool none_picked = split_int("track") == 0;
+	// Every one of Track 1-6 can be picked; 7 and -1 can't.
+	int took = 0;
+	for (int t = 1; t <= 6; t++) {
+		pick_track(t);
+		took += split_int("track") == t && settings_int("split_youtube_track") == t;
+	}
+	pick_track(0);
 	pick_track(7);
 	bool no_seven = split_int("track") == 0 && settings_int("split_youtube_track") == 0;
-	result(none_picked && no_seven, "window 6 the YouTube track: Track 1-6, none picked", "picked %lld at first; after Track 7: %lld (want 0)", none_picked ? 0LL : split_int("track"), split_int("track"));
+	pick_track(4);
+	pick_track(-1);
+	bool no_minus = split_int("track") == 0;
+	result(none_picked && took == 6 && no_seven && no_minus, "window 6 the YouTube track: Track 1-6, none picked", "picked %lld at first; Track 1-6 taken %d/6; after 7: %lld, after -1: %lld (want 0)", none_picked ? 0LL : split_int("track"), took,
+	       no_seven ? 0LL : 7LL, split_int("track"));
 	result(strstr(split_string("info"), "Counts as 1 fader.") != NULL, "window 7 \"Counts as 1 fader.\"", "\"%s\"", split_string("info"));
 	// Only Pro and Partner, both platforms, both sources and the track: says what's missing.
 	result(strstr(split_string("info"), "pick") != NULL || strstr(split_string("info"), "Pick") != NULL, "window 8 says what's still missing", "\"%s\"", split_string("info"));
