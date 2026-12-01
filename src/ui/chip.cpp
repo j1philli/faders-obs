@@ -16,10 +16,12 @@
 #include <QPainterPath>
 #include <QStyle>
 
+#include "theme.hpp"
+
 namespace fdr {
 
 namespace {
-constexpr int PAD_X = 8, PAD_Y = 4, GAP = 6, REMOVE = 14;
+constexpr int PAD_X = 8, PAD_Y = 3, GAP = 5, REMOVE = 14;
 QString newWord()
 {
 	return QStringLiteral("NEW");
@@ -98,17 +100,18 @@ void Chip::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	const QPalette &pal = palette();
+	const Theme t = Theme::from(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
-	QColor fill = pal.color(QPalette::Button);
+	QColor fill = t.chip;
 	if (hover_)
-		fill = fill.lightness() > 128 ? fill.darker(108) : fill.lighter(115);
-	p.setPen(QPen(pal.color(QPalette::Mid), 1));
+		fill = t.dark ? fill.lighter(118) : fill.darker(104);
+	p.setPen(QPen(t.chipBorder, 1));
 	p.setBrush(fill);
-	p.drawRoundedRect(r, 4, 4);
+	p.drawRoundedRect(r, 3, 3);
 	if (hasFocus()) { // 2 px ring in the theme's highlight colour
-		p.setPen(QPen(pal.color(QPalette::Highlight), 2));
+		p.setPen(QPen(t.focus, 2));
 		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(r.adjusted(1, 1, -1, -1), 4, 4);
+		p.drawRoundedRect(QRectF(rect()).adjusted(1, 1, -1, -1), 3, 3);
 	}
 	int x = PAD_X;
 	const QFontMetrics fm(font());
@@ -127,7 +130,7 @@ void Chip::paintEvent(QPaintEvent *)
 		hl.setAlpha(110);
 		p.fillRect(QRect(mx, PAD_Y, mw, height() - PAD_Y * 2), hl);
 	}
-	p.setPen(pal.color(QPalette::ButtonText));
+	p.setPen(t.text);
 	p.setFont(font());
 	p.drawText(x, baseline, shown);
 	x += fm.horizontalAdvance(shown) + GAP;
@@ -135,17 +138,16 @@ void Chip::paintEvent(QPaintEvent *)
 		const QFont tf = tagFont(font());
 		const QFontMetrics tfm(tf);
 		const QRect tag(x, (height() - tfm.height()) / 2 - 1, tfm.horizontalAdvance(newWord()) + 8, tfm.height() + 2);
-		p.setPen(QPen(pal.color(QPalette::Highlight), 1));
+		p.setPen(QPen(t.fresh, 1));
 		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(QRectF(tag).adjusted(0.5, 0.5, -0.5, -0.5), 3, 3);
+		p.drawRoundedRect(QRectF(tag).adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
 		p.setFont(tf);
 		p.drawText(tag, Qt::AlignCenter, newWord());
 		p.setFont(font());
 	}
 	if (removable_) {
-		const QRect rr = removeRect().adjusted(3, 3, -3, -3);
-		QColor c = pal.color(QPalette::ButtonText);
-		c.setAlpha(hover_ ? 230 : 150);
+		const QRect rr = removeRect().adjusted(4, 4, -4, -4);
+		QColor c = hover_ ? t.text2 : t.muted;
 		p.setPen(QPen(c, 1.4));
 		p.drawLine(rr.topLeft(), rr.bottomRight());
 		p.drawLine(rr.topRight(), rr.bottomLeft());

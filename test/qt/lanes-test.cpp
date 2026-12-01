@@ -21,6 +21,7 @@
 #include "fake-backend.hpp"
 #include "ui/chip.hpp"
 #include "ui/lane.hpp"
+#include "ui/palette.hpp"
 #include "ui/review.hpp"
 #include "ui/window.hpp"
 
@@ -85,15 +86,18 @@ private slots:
 		QVERIFY(banner->text().contains(QStringLiteral("never places a source for you")));
 	}
 
-	void everythingElseStartsCollapsedAndNamesItsSources()
+	void everythingElseStartsCollapsedWithItsCounts()
 	{
 		FakeBackend b;
 		basic(b);
 		fdr::Window w(&b);
 		QVERIFY(!w.lane(-1)->expanded());
 		QVERIFY(w.lane(0)->expanded());
-		// A collapsed lane lists its first sources by name, and the real count.
-		QVERIFY(w.lane(-1)->headerText().contains(QStringLiteral("Alert Box")));
+		// c-refined-1: Everything else, collapsed, gives its count and its NEW count as text.
+		QVERIFY2(w.lane(-1)->headerText().contains(QStringLiteral("5 sources, 3 NEW among them")), qPrintable(w.lane(-1)->headerText()));
+		// c-refined-4: a collapsed fader lists its first sources by name, with the real count.
+		w.lane(1)->setExpanded(false);
+		QVERIFY2(w.lane(1)->headerText().contains(QStringLiteral("2 sources: Capture card · HDMI, Game Capture")), qPrintable(w.lane(1)->headerText()));
 		w.lane(-1)->setExpanded(true);
 		QCOMPARE(w.lane(-1)->chipCount(), 5);
 	}
@@ -233,8 +237,10 @@ private slots:
 		QVERIFY(title);
 		QVERIFY2(title->text().contains(QStringLiteral("Faders 4–5")), qPrintable(title->text()));
 		QLabel *why = locked->findChild<QLabel *>(QStringLiteral("lockedWhy"));
-		QVERIFY(why && why->text().contains(QStringLiteral("Pro")));
-		QVERIFY(why->text().contains(QStringLiteral("Everything else"))); // where their audio is
+		QVERIFY(why && why->text() == QStringLiteral("Locked · Pro plan")); // c-refined-1's row
+		QLabel *note = locked->findChild<QLabel *>(QStringLiteral("lockedNote"));
+		QVERIFY(note && note->text().contains(QStringLiteral("Everything else"))); // where their audio is, inside
+		QVERIFY(locked->accessibleName().contains(QStringLiteral("Everything else")));
 		// The source saved on a locked fader stays listed under it, and says why.
 		QCOMPARE(w.lane(3)->count(), 1);
 		QVERIFY(w.lane(3)->isLocked());
@@ -517,6 +523,49 @@ private slots:
 	}
 
 	// ── The window follows the plugin ──────────────────────────────────────────────────
+	// ── The Sources palette beside the lanes (c-refined-1) ───────────────────────────────
+	void paletteListsEverySourceWithItsFader()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		QVERIFY(p && p->isVisibleTo(&w));
+		QCOMPARE(p->visibleRows(), 8);
+		QCOMPARE(p->faderText(b.byName(QStringLiteral("Mic"))->uuid), QStringLiteral("1 Voice"));
+		QCOMPARE(p->faderText(b.byName(QStringLiteral("Alert Box"))->uuid), QStringLiteral("Everything else"));
+		QVERIFY(p->faderText(b.byName(QStringLiteral("Spotify"))->uuid).contains(QStringLiteral("NEW")));
+		// Show: every filter has a count; NEW is counted inside Everything else; they add up.
+		QComboBox *showBox = p->findChild<QComboBox *>(QStringLiteral("show"));
+		QVERIFY(showBox);
+		QStringList items;
+		for (int i = 0; i < showBox->count(); i++)
+			items << showBox->itemText(i);
+		QCOMPARE(items, (QStringList{QStringLiteral("All sources (8)"), QStringLiteral("New (3)"), QStringLiteral("On faders (3)"), QStringLiteral("Everything else (5)")}));
+		showBox->setCurrentIndex(1);
+		QCOMPARE(p->visibleRows(), 3);
+		showBox->setCurrentIndex(3);
+		QCOMPARE(p->visibleRows(), 5);
+	}
+
+	void paletteSearchMatchesNamesAndScenes()
+	{
+		FakeBackend b;
+		basic(b);
+		b.byName(QStringLiteral("Raid alert"))->scenes = {QStringLiteral("Alerts"), QStringLiteral("BRB")};
+		fdr::Window w(&b);
+		QLineEdit *search = w.sourcesPalette()->findChild<QLineEdit *>(QStringLiteral("search"));
+		QVERIFY(search);
+		QTest::keyClicks(search, QStringLiteral("capt"));
+		QCOMPARE(w.sourcesPalette()->visibleRows(), 2);
+		search->clear();
+		QTest::keyClicks(search, QStringLiteral("brb"));
+		QCOMPARE(w.sourcesPalette()->visibleRows(), 1); // Raid alert is in BRB
+		// Right-click there is Move to…, the same menu.
+		w.sourcesPalette()->select({b.byName(QStringLiteral("Raid alert"))->uuid});
+		QCOMPARE(w.sourcesPalette()->selectedUuids(), QStringList{b.byName(QStringLiteral("Raid alert"))->uuid});
+	}
+
 	// ── Review fixes ───────────────────────────────────────────────────────────────────
 	void undoKnowsAFaderCalledRest()
 	{

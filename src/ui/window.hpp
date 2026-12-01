@@ -18,6 +18,7 @@
 // replaces the lanes while open. Pure Qt: it talks to the plugin through a Backend.
 #pragma once
 #include "model.hpp"
+#include "theme.hpp"
 
 #include <QByteArray>
 #include <QPixmap>
@@ -48,6 +49,7 @@ class Backend;
 class Chip;
 class Lane;
 class Review;
+class SourcesPalette;
 
 class Window : public QWidget {
 	Q_OBJECT
@@ -76,12 +78,14 @@ public:
 	// Undo the last move (or set of moves): each source goes back where it was, NEW included.
 	bool undo();
 	const Snapshot &snapshot() const { return snap_; }
+	SourcesPalette *sourcesPalette() const { return palette_; }
 
 signals:
 	// Moved, resized, shown or hidden: the host should remember saveState().
 	void stateChanged();
 
 protected:
+	void changeEvent(QEvent *event) override;
 	bool eventFilter(QObject *watched, QEvent *event) override;
 	void moveEvent(QMoveEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
@@ -95,6 +99,7 @@ private:
 	};
 
 	void keepOnScreen();
+	void applyTheme();
 	void focusChip(const QString &uuid);
 	void fixTabOrder();
 	void buildStatus(QVBoxLayout *into);
@@ -123,7 +128,6 @@ private:
 	QWidget *callouts_;
 	QVBoxLayout *calloutsLayout_;
 	QToolButton *settingsToggle_;
-	QLabel *settingsSummary_;
 	QWidget *settingsBody_;
 	QCheckBox *enabled_, *onlyLive_;
 	QLineEdit *key_;
@@ -137,7 +141,10 @@ private:
 	QVector<Lane *> lanes_;
 	Lane *rest_;
 	QFrame *lockedGroup_;
-	QLabel *lockedTitle_, *lockedWhy_;
+	QLabel *lockedTitle_, *lockedWhy_, *lockedGlyph_, *lockedNote_;
+	SourcesPalette *palette_;
+	Theme theme_;
+	bool inThemeChange_ = false;
 	QToolButton *lockedToggle_;
 	QWidget *lockedBody_;
 	QVBoxLayout *lockedLayout_;
