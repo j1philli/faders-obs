@@ -34,6 +34,8 @@
 #include "sysinfo.h"
 #include "obs-version.h"
 #include "ui/frontend.h"
+#include "panel.h"
+#include "names.h"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("faders", "en-US")
@@ -763,9 +765,18 @@ static bool refresh_queued;
 static volatile bool redraw_wanted;
 static long dialog_redraws; // test hook: update_properties signals seen
 
+// Tools → Faders' window reads the model again (it coalesces too); the count is a test hook.
+static long panel_changes;
+static void notify_window(void)
+{
+	os_atomic_inc_long(&panel_changes);
+	fdr_window_changed();
+}
+
 static void redraw_window(void *unused)
 {
 	UNUSED_PARAMETER(unused);
+	notify_window();
 	if (settings_source)
 		obs_source_update_properties(settings_source);
 }
@@ -839,6 +850,7 @@ static void refresh_window(void *unused)
 		save_settings(s);
 	}
 	obs_data_release(s);
+	notify_window();
 	obs_source_update_properties(settings_source);
 }
 
@@ -1338,6 +1350,71 @@ static void add_split_list(obs_properties_t *group, struct dialog_model *m, int 
 
 // The split fader's block: its two lists, YouTube's track, the box, what it counts as and what
 // still needs doing, and the track checks per platform.
+// What the split fader counts as and what it still needs (HTML), for both windows.
+static void split_info_html(const struct split_view *v, const char *fader, struct dstr *text)
+{
+	struct dstr name = {0};
+	cat_escaped(&name, fader);
+	dstr_printf(text, "Counts as 1 fader. Viewers get two sliders: %s · Twitch and %s · YouTube, with their own platform's at 100%% and the other at 0%%.", name.array, name.array);
+	dstr_free(&name);
+	switch (v->state.why) {
+	case FDR_SPLIT_ON:
+		break;
+	case FDR_SPLIT_PLAN:
+		dstr_cat(text, "<br><b>Off for now:</b> it needs Pro or Partner. Your picks are kept, and the YouTube source plays in Everything else until then.");
+		break;
+	case FDR_SPLIT_NO_YOUTUBE:
+		dstr_cat(text, "<br><b>Off for now:</b> connect YouTube to your Faders account to use this. Your picks are kept.");
+		break;
+	case FDR_SPLIT_LOCKED:
+		dstr_cat(text, "<br><b>Off:</b> this fader isn't in your plan, so it plays in Everything else.");
+		break;
+	case FDR_SPLIT_TOO_MANY:
+		dstr_catf(text, "<br><b>Off:</b> with a fader split per platform, the stream holds %d faders at most.", FDR_SPLIT_STEMS_MAX - 1 - FDR_SPLIT_EXTRA);
+		break;
+	case FDR_SPLIT_QUALITY:
+		// The hub's splitMaxFaders: more would leave viewers who join late too little catch-up.
+		if (v->acc.split_max_faders > 0)
+			dstr_catf(text, "<br><b>Off for now:</b> Too many faders for two sources at this audio quality (max %d with a split). Your picks are kept.", v->acc.split_max_faders);
+		else
+			dstr_cat(text, "<br><b>Off for now:</b> two sources aren't available at this audio quality. Your picks are kept.");
+		break;
+	default: {
+		dstr_cat(text, "<br><b>To turn it on, pick</b> ");
+		const char *missing[3];
+		int n = 0;
+		if (!v->src.tw)
+			missing[n++] = "a Twitch source";
+		if (!v->src.yt)
+			missing[n++] = "a YouTube source";
+		if (!v->track)
+			missing[n++] = "the YouTube track";
+		for (int i = 0; i < n; i++)
+			dstr_catf(text, "%s%s", i == 0 ? "" : i == n - 1 ? " and " : ", ", missing[i]);
+		dstr_cat(text, ".");
+		break;
+	}
+	}
+}
+
+// The split's track problems, one line each (HTML, <br>-separated), or nothing.
+static void split_warnings_html(const struct split_view *v, struct dstr *text)
+{
+	if (!v->src.tw || !v->src.yt || !v->track)
+		return;
+	unsigned w = split_warnings(v);
+	if (w & FDR_SPLIT_WARN_TWITCH_NOT_ON_TRACK)
+		dstr_catf(text, "%sTwitch source isn't on Track %d.", text->len ? "<br>" : "", v->stream_track);
+	if (w & FDR_SPLIT_WARN_YOUTUBE_NOT_ON_TRACK)
+		dstr_catf(text, "%sYouTube source isn't on Track %d.", text->len ? "<br>" : "", v->track);
+	if (w & FDR_SPLIT_WARN_TWITCH_ON_YOUTUBE_TRACK)
+		dstr_catf(text, "%sTwitch source is also on the YouTube track: YouTube viewers will hear it twice.", text->len ? "<br>" : "");
+	if (w & FDR_SPLIT_WARN_YOUTUBE_ON_TWITCH_TRACK)
+		dstr_catf(text, "%sYouTube source is also on the Twitch track: Twitch viewers will hear it twice.", text->len ? "<br>" : "");
+	if (w & FDR_SPLIT_WARN_YOUTUBE_TRACK_SILENT)
+		dstr_catf(text, "%sTrack %d, the one you picked for YouTube, is silent.", text->len ? "<br>" : "", v->track);
+}
+
 static void add_split_block(obs_properties_t *group, struct dialog_model *m, int fader)
 {
 	const struct split_view *v = m->split;
@@ -1353,68 +1430,15 @@ static void add_split_block(obs_properties_t *group, struct dialog_model *m, int
 	}
 	add_split_checkbox(group, m, fader);
 
-	struct dstr text = {0}, name = {0};
-	cat_escaped(&name, m->names[fader]);
-	dstr_printf(&text, "Counts as 1 fader. Viewers get two sliders: %s · Twitch and %s · YouTube, with their own platform's at 100%% and the other at 0%%.", name.array, name.array);
-	switch (v->state.why) {
-	case FDR_SPLIT_ON:
-		break;
-	case FDR_SPLIT_PLAN:
-		dstr_cat(&text, "<br><b>Off for now:</b> it needs Pro or Partner. Your picks are kept, and the YouTube source plays in Everything else until then.");
-		break;
-	case FDR_SPLIT_NO_YOUTUBE:
-		dstr_cat(&text, "<br><b>Off for now:</b> connect YouTube to your Faders account to use this. Your picks are kept.");
-		break;
-	case FDR_SPLIT_LOCKED:
-		dstr_cat(&text, "<br><b>Off:</b> this fader isn't in your plan, so it plays in Everything else.");
-		break;
-	case FDR_SPLIT_TOO_MANY:
-		dstr_catf(&text, "<br><b>Off:</b> with a fader split per platform, the stream holds %d faders at most.", FDR_SPLIT_STEMS_MAX - 1 - FDR_SPLIT_EXTRA);
-		break;
-	case FDR_SPLIT_QUALITY:
-		// The hub's splitMaxFaders: more would leave viewers who join late too little catch-up.
-		if (v->acc.split_max_faders > 0)
-			dstr_catf(&text, "<br><b>Off for now:</b> Too many faders for two sources at this audio quality (max %d with a split). Your picks are kept.", v->acc.split_max_faders);
-		else
-			dstr_cat(&text, "<br><b>Off for now:</b> two sources aren't available at this audio quality. Your picks are kept.");
-		break;
-	default: {
-		dstr_cat(&text, "<br><b>To turn it on, pick</b> ");
-		const char *missing[3];
-		int n = 0;
-		if (!v->src.tw)
-			missing[n++] = "a Twitch source";
-		if (!v->src.yt)
-			missing[n++] = "a YouTube source";
-		if (!v->track)
-			missing[n++] = "the YouTube track";
-		for (int i = 0; i < n; i++)
-			dstr_catf(&text, "%s%s", i == 0 ? "" : i == n - 1 ? " and " : ", ", missing[i]);
-		dstr_cat(&text, ".");
-		break;
-	}
-	}
+	struct dstr text = {0};
+	split_info_html(v, m->names[fader], &text);
 	add_hint(group, "split_info", text.array);
-
 	// Each platform's source on its own track, and not on the other's.
-	if (v->src.tw && v->src.yt && v->track) {
-		unsigned w = split_warnings(v);
-		dstr_copy(&text, "");
-		if (w & FDR_SPLIT_WARN_TWITCH_NOT_ON_TRACK)
-			dstr_catf(&text, "%sTwitch source isn't on Track %d.", text.len ? "<br>" : "", v->stream_track);
-		if (w & FDR_SPLIT_WARN_YOUTUBE_NOT_ON_TRACK)
-			dstr_catf(&text, "%sYouTube source isn't on Track %d.", text.len ? "<br>" : "", v->track);
-		if (w & FDR_SPLIT_WARN_TWITCH_ON_YOUTUBE_TRACK)
-			dstr_catf(&text, "%sTwitch source is also on the YouTube track: YouTube viewers will hear it twice.", text.len ? "<br>" : "");
-		if (w & FDR_SPLIT_WARN_YOUTUBE_ON_TWITCH_TRACK)
-			dstr_catf(&text, "%sYouTube source is also on the Twitch track: Twitch viewers will hear it twice.", text.len ? "<br>" : "");
-		if (w & FDR_SPLIT_WARN_YOUTUBE_TRACK_SILENT)
-			dstr_catf(&text, "%sTrack %d, the one you picked for YouTube, is silent.", text.len ? "<br>" : "", v->track);
-		if (text.len)
-			add_callout(group, "split_status", TONE_WARN, "Check the tracks per platform", text.array);
-	}
+	dstr_copy(&text, "");
+	split_warnings_html(v, &text);
+	if (text.len)
+		add_callout(group, "split_status", TONE_WARN, "Check the tracks per platform", text.array);
 	dstr_free(&text);
-	dstr_free(&name);
 }
 
 static void add_assignment_rows(obs_properties_t *group, obs_data_t *settings, int allowance)
@@ -1501,6 +1525,57 @@ static void add_assignment_rows(obs_properties_t *group, obs_data_t *settings, i
 	split_view_free(&split);
 }
 
+// The stream's problems and an available update, each a callout under the status (both windows):
+// a title (HTML) and a body (HTML). Free them with dstr_free.
+struct callout {
+	const char *id;
+	enum tone tone;
+	struct dstr title, body;
+};
+#define MAX_CALLOUTS 4
+static int stream_callouts(obs_data_t *settings, const fdr_uplink_status *st, struct callout *out)
+{
+	int n = 0;
+	if (st->stream_track_silent) {
+		struct callout *c = &out[n++];
+		*c = (struct callout){.id = "stream_silent", .tone = TONE_ERROR};
+		dstr_copy(&c->title, "Your stream has no audio");
+		dstr_printf(&c->body,
+			    "Track %d, the one OBS streams, is silent, so viewers hear nothing. In Edit → Advanced Audio "
+			    "Properties, tick Track %d for your mic, game and music. <a href=\"" SETUP_URL "\">Setup guide</a>",
+			    st->stream_track, st->stream_track);
+	}
+	if (st->mix_mismatch[0]) {
+		struct callout *c = &out[n++];
+		*c = (struct callout){.id = "mix_mismatch", .tone = TONE_WARN};
+		dstr_cat(&c->title, "\"");
+		cat_escaped(&c->title, st->mix_mismatch);
+		dstr_cat(&c->title, "\" moved to Everything else");
+		dstr_printf(&c->body,
+			    "It's sent to Faders but isn't in your stream the same way: not on Track %d, captured twice, or "
+			    "monitor only. Fix the source, then restart the stream. <a href=\"" DOCS_URL "\">How to assign sources</a>",
+			    st->stream_track);
+	}
+	if (st->mix_duplicate[0]) {
+		struct callout *c = &out[n++];
+		*c = (struct callout){.id = "mix_duplicate", .tone = TONE_WARN};
+		dstr_cat(&c->title, "\"");
+		cat_escaped(&c->title, st->mix_duplicate);
+		dstr_cat(&c->title, "\" is in your stream twice");
+		dstr_copy(&c->body, "It's captured twice (for example by Desktop Audio as well), or another source plays the same "
+				    "audio. Its fader controls one copy; the other stays in Everything else.");
+	}
+	// The hub says when a newer release is out (kept in the settings, so it outlives the stream).
+	const char *update = pending_update(settings);
+	if (update) {
+		struct callout *c = &out[n++];
+		*c = (struct callout){.id = "update", .tone = TONE_ACCENT};
+		dstr_printf(&c->title, "Faders %s is available", update);
+		dstr_printf(&c->body, "You have %s. <a href=\"%s\">Download the update</a>", FDR_VERSION_STR, DOWNLOAD_URL);
+	}
+	return n;
+}
+
 static obs_properties_t *src_properties(void *data)
 {
 	UNUSED_PARAMETER(data);
@@ -1518,43 +1593,12 @@ static obs_properties_t *src_properties(void *data)
 	add_html(props, "status_info", html.array);
 	status_view_free(&view);
 
-	if (st.stream_track_silent) {
-		dstr_printf(&html,
-			    "Track %d, the one OBS streams, is silent, so viewers hear nothing. In Edit → Advanced Audio "
-			    "Properties, tick Track %d for your mic, game and music. <a href=\"" SETUP_URL "\">Setup guide</a>",
-			    st.stream_track, st.stream_track);
-		add_callout(props, "stream_silent", TONE_ERROR, "Your stream has no audio", html.array);
-	}
-	if (st.mix_mismatch[0]) {
-		struct dstr title = {0};
-		dstr_cat(&title, "\"");
-		cat_escaped(&title, st.mix_mismatch);
-		dstr_cat(&title, "\" moved to Everything else");
-		dstr_printf(&html,
-			    "It's sent to Faders but isn't in your stream the same way: not on Track %d, captured twice, or "
-			    "monitor only. Fix the source, then restart the stream. <a href=\"" DOCS_URL "\">How to assign sources</a>",
-			    st.stream_track);
-		add_callout(props, "mix_mismatch", TONE_WARN, title.array, html.array);
-		dstr_free(&title);
-	}
-	if (st.mix_duplicate[0]) {
-		struct dstr title = {0};
-		dstr_cat(&title, "\"");
-		cat_escaped(&title, st.mix_duplicate);
-		dstr_cat(&title, "\" is in your stream twice");
-		add_callout(props, "mix_duplicate", TONE_WARN, title.array,
-			    "It's captured twice (for example by Desktop Audio as well), or another source plays the same "
-			    "audio. Its fader controls one copy; the other stays in Everything else.");
-		dstr_free(&title);
-	}
-	// The hub says when a newer release is out (kept in the settings, so it outlives the stream).
-	const char *update = pending_update(settings);
-	if (update) {
-		struct dstr title = {0};
-		dstr_printf(&title, "Faders %s is available", update);
-		dstr_printf(&html, "You have %s. <a href=\"%s\">Download the update</a>", FDR_VERSION_STR, DOWNLOAD_URL);
-		add_callout(props, "update", TONE_ACCENT, title.array, html.array);
-		dstr_free(&title);
+	struct callout callouts[MAX_CALLOUTS];
+	int n_callouts = stream_callouts(settings, &st, callouts);
+	for (int i = 0; i < n_callouts; i++) {
+		add_callout(props, callouts[i].id, callouts[i].tone, callouts[i].title.array, callouts[i].body.array);
+		dstr_free(&callouts[i].title);
+		dstr_free(&callouts[i].body);
 	}
 
 	// ── Connection: the group's tick is the on/off switch and greys out the rest ─────────
@@ -1698,8 +1742,8 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 	if (kind == FDR_VALUE_FADER && fdr_split_check_move(obs_data_get_string(settings, FDR_SPLIT_FADER_KEY), name) == FDR_SPLIT_REJECT_ONLY_TWO) {
 		if (error)
 			dstr_printf(error,
-				    "Couldn't move \"%s\": \"%s\" takes one Twitch source and one YouTube source. Pick them in its Twitch source and YouTube source lists.",
-				    s ? obs_source_get_name(s) : "?", name);
+				    "Couldn't move \"%s\": \"%s\" takes one Twitch source and one YouTube source. Use Move to… → %s · Twitch or %s · YouTube.",
+				    s ? obs_source_get_name(s) : "?", name, name, name);
 		fdr_log(LOG_INFO, "move of \"%s\" to %s refused: only two", s ? obs_source_get_name(s) : "?", value);
 		return false;
 	}
@@ -1734,7 +1778,7 @@ static bool place_item(obs_data_t *settings, const char *item, const char *value
 // "Two sources: one per platform" ticked or unticked on `fader`. Ticking is checked (split.h): its
 // one source, if any, becomes its Twitch source. Unticking keeps the Twitch source on the fader
 // and puts the YouTube source in Everything else. A refusal goes to the window's feedback line.
-static bool toggle_split(obs_data_t *settings, const char *fader, bool on)
+static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struct dstr *error_out)
 {
 	struct split_view v;
 	split_view_get(settings, &v);
@@ -1777,7 +1821,9 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on)
 		fdr_log(LOG_INFO, "fader \"%s\": one source list again", fader);
 	}
 	split_view_free(&v);
-	if (ok)
+	if (error_out)
+		dstr_move(error_out, &error);
+	else if (ok)
 		dstr_free(&move_feedback);
 	else
 		dstr_move(&move_feedback, &error);
@@ -1798,7 +1844,7 @@ static bool apply_dialog_changes(obs_data_t *settings)
 			if (now == (row->item[0] == '1'))
 				continue;
 			changed = true;
-			toggle_split(settings, row->fader, now);
+			toggle_split(settings, row->fader, now, NULL);
 			continue;
 		}
 		const char *now = obs_data_get_string(settings, row->key);
@@ -1929,15 +1975,361 @@ static struct obs_source_info settings_source_info = {
 	.update = src_update,
 };
 
+// ── Tools → Faders' window: the model it reads, the changes it makes (panel.h) ──────────
+// One snapshot as JSON, rebuilt from what's true whenever the window asks (it asks after each
+// notify_window, coalesced). Every change goes through the same checks as a script's.
+
+static const char *tone_name(enum tone t)
+{
+	static const char *const names[] = {"neutral", "ok", "warn", "error", "accent"};
+	return names[t];
+}
+
+struct panel_source {
+	obs_source_t *src; // not a reference: only used within one snapshot, on the UI thread
+	obs_data_t *data;
+	obs_data_array_t *scenes;
+	int n_scenes;
+};
+struct panel_build {
+	struct panel_source *list;
+	int n, cap;
+	struct fader_set faders;
+	const struct split_view *split;
+	const char *scene; // the scene being walked
+};
+
+static bool panel_add_source(void *param, obs_source_t *s)
+{
+	struct panel_build *b = param;
+	if (!is_audio_input(s))
+		return true;
+	if (b->n == b->cap) {
+		b->cap = b->cap ? b->cap * 2 : 64;
+		b->list = brealloc(b->list, sizeof(*b->list) * (size_t)b->cap);
+	}
+	struct panel_source *ps = &b->list[b->n++];
+	ps->src = s;
+	ps->data = obs_data_create();
+	ps->scenes = obs_data_array_create();
+	ps->n_scenes = 0;
+	const char *kind = obs_source_get_id(s);
+	obs_data_set_string(ps->data, "uuid", obs_source_get_uuid(s));
+	obs_data_set_string(ps->data, "name", obs_source_get_name(s));
+	obs_data_set_string(ps->data, "kind", kind);
+	const char *kind_name = obs_source_get_display_name(kind);
+	obs_data_set_string(ps->data, "kind_name", kind_name && *kind_name ? kind_name : kind);
+	enum fdr_saved saved;
+	enum fdr_state state;
+	char name[FDR_STEM_NAME_MAX];
+	int lane = effective_placement(&b->faders, s, &saved, name, &state);
+	// Listed where it was put: a locked or dropped source stays under its fader.
+	if (state == FDR_STATE_LOCKED || state == FDR_STATE_DROPPED)
+		lane = fdr_place_find(&b->faders.list, name);
+	const char *state_name = fdr_state_name(state);
+	if (state == FDR_STATE_ON_FADER) {
+		enum fdr_split_role role = split_role_of(b->split, s);
+		// Its YouTube source while the split is off stays in its slot (it plays in Everything
+		// else, and says so); anything else saved on it is listed in Everything else.
+		if (role == FDR_SPLIT_ROLE_PARKED || role == FDR_SPLIT_ROLE_EXTRA) {
+			lane = role == FDR_SPLIT_ROLE_PARKED ? lane : -1;
+			state_name = fdr_split_role_name(role);
+		}
+	}
+	// Past what the mixer takes, a source isn't mixed on its own: it plays in Everything else.
+	if (b->n > FDR_MAX_AUDIO_SOURCES) {
+		state_name = "unmixed";
+		lane = -1;
+	}
+	obs_data_set_string(ps->data, "saved", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : name);
+	obs_data_set_string(ps->data, "state", state_name);
+	obs_data_set_int(ps->data, "lane", lane);
+	obs_data_set_string(ps->data, "platform", fdr_platform_name(platform_of(s)));
+	return true;
+}
+
+static void panel_note_scene(struct panel_build *b, obs_source_t *src)
+{
+	for (int i = 0; i < b->n; i++) {
+		struct panel_source *ps = &b->list[i];
+		if (ps->src != src)
+			continue;
+		for (int j = 0; j < ps->n_scenes; j++) {
+			obs_data_t *it = obs_data_array_item(ps->scenes, (size_t)j);
+			bool dup = !strcmp(obs_data_get_string(it, "value"), b->scene);
+			obs_data_release(it);
+			if (dup)
+				return;
+		}
+		obs_data_t *it = obs_data_create();
+		obs_data_set_string(it, "value", b->scene);
+		obs_data_array_push_back(ps->scenes, it);
+		obs_data_release(it);
+		ps->n_scenes++;
+		return;
+	}
+}
+static bool panel_scene_item(obs_scene_t *scene, obs_sceneitem_t *item, void *param)
+{
+	UNUSED_PARAMETER(scene);
+	struct panel_build *b = param;
+	if (obs_sceneitem_is_group(item))
+		obs_sceneitem_group_enum_items(item, panel_scene_item, b);
+	else
+		panel_note_scene(b, obs_sceneitem_get_source(item));
+	return true;
+}
+static bool panel_scene(void *param, obs_source_t *scene_source)
+{
+	struct panel_build *b = param;
+	obs_scene_t *scene = obs_scene_from_source(scene_source);
+	if (!scene || obs_source_is_group(scene_source))
+		return true;
+	b->scene = obs_source_get_name(scene_source);
+	obs_scene_enum_items(scene, panel_scene_item, b);
+	return true;
+}
+
+static void panel_set_html(obs_data_t *d, const char *key, const char *html)
+{
+	obs_data_set_string(d, key, html ? html : "");
+}
+
+char *fdr_panel_snapshot(void)
+{
+	obs_data_t *root = obs_data_create();
+	obs_data_t *settings = settings_source ? obs_source_get_settings(settings_source) : obs_data_create();
+	fdr_uplink_status st;
+	get_status(&st);
+	obs_data_set_string(root, "version", FDR_VERSION_STR);
+
+	struct status_view view;
+	describe_status(settings, &st, &view);
+	obs_data_t *status = obs_data_create();
+	obs_data_set_string(status, "tone", tone_name(view.tone));
+	obs_data_set_string(status, "title", view.title.array ? view.title.array : "");
+	panel_set_html(status, "detail", view.detail.array);
+	panel_set_html(status, "meta", view.meta.array);
+	obs_data_set_string(status, "fine", view.fine.array ? view.fine.array : "");
+	obs_data_set_bool(status, "live", view.live);
+	obs_data_set_obj(root, "status", status);
+	obs_data_release(status);
+	status_view_free(&view);
+
+	struct callout callouts[MAX_CALLOUTS];
+	int n_callouts = stream_callouts(settings, &st, callouts);
+	obs_data_array_t *carr = obs_data_array_create();
+	for (int i = 0; i < n_callouts; i++) {
+		obs_data_t *c = obs_data_create();
+		obs_data_set_string(c, "id", callouts[i].id);
+		obs_data_set_string(c, "tone", tone_name(callouts[i].tone));
+		panel_set_html(c, "title", callouts[i].title.array);
+		panel_set_html(c, "body", callouts[i].body.array);
+		obs_data_array_push_back(carr, c);
+		obs_data_release(c);
+		dstr_free(&callouts[i].title);
+		dstr_free(&callouts[i].body);
+	}
+	obs_data_set_array(root, "callouts", carr);
+	obs_data_array_release(carr);
+
+	obs_data_t *set = obs_data_create();
+	obs_data_set_bool(set, "enabled", obs_data_get_bool(settings, "enabled"));
+	obs_data_set_string(set, "key", obs_data_get_string(settings, "key"));
+	obs_data_set_bool(set, "only_live", obs_data_get_bool(settings, "only_live"));
+	obs_data_set_obj(root, "settings", set);
+	obs_data_release(set);
+
+	static struct split_view split; // large: off the stack (UI thread only)
+	split_view_get(settings, &split);
+	const struct fader_set *f = &split.faders;
+	obs_data_set_string(root, "plan", split.acc.plan);
+	int allowance = known_allowance(settings, &st, NULL);
+	obs_data_set_int(root, "allowance", allowance);
+	obs_data_set_int(root, "max_faders", FDR_MAX_FADERS);
+	obs_data_array_t *farr = obs_data_array_create();
+	for (int i = 0; i < f->list.n; i++) {
+		obs_data_t *fd = obs_data_create();
+		bool locked = i >= f->list.open;
+		obs_data_set_string(fd, "name", f->names[i]);
+		obs_data_set_bool(fd, "locked", locked);
+		const char *unlock = locked ? fdr_plan_for_faders(i + 1) : NULL;
+		obs_data_set_string(fd, "unlock_plan", unlock ? unlock : "");
+		enum fdr_split_gate g = fdr_split_gate(&split.acc.a, &f->list, split.fader, f->names[i]);
+		obs_data_set_string(fd, "split_gate", g == FDR_SPLIT_GATE_OK ? "" : fdr_split_gate_text(g));
+		obs_data_array_push_back(farr, fd);
+		obs_data_release(fd);
+	}
+	obs_data_set_array(root, "faders", farr);
+	obs_data_array_release(farr);
+
+	obs_data_t *sp = obs_data_create();
+	obs_data_set_string(sp, "fader", split.fader);
+	obs_data_set_int(sp, "index", split.index);
+	obs_data_set_bool(sp, "on", split.state.on);
+	obs_data_set_string(sp, "why", fdr_split_why_name(split.state.why));
+	obs_data_set_int(sp, "track", split.track);
+	obs_data_set_string(sp, "twitch", split.src.tw ? obs_source_get_uuid(split.src.tw) : "");
+	obs_data_set_string(sp, "youtube", split.src.yt ? obs_source_get_uuid(split.src.yt) : "");
+	struct dstr text = {0};
+	if (split.index >= 0) {
+		split_info_html(&split, split.fader, &text);
+		obs_data_set_string(sp, "info", text.array);
+		dstr_copy(&text, "");
+		split_warnings_html(&split, &text);
+	}
+	obs_data_set_string(sp, "warnings", text.array ? text.array : "");
+	dstr_free(&text);
+	obs_data_set_obj(root, "split", sp);
+	obs_data_release(sp);
+
+	struct panel_build b = {.faders = split.faders, .split = &split};
+	// The copy's pointers point into split.faders, which outlives the build.
+	for (int i = 0; i < b.faders.list.n; i++)
+		b.faders.ptrs[i] = b.faders.names[i];
+	b.faders.list.names = b.faders.ptrs;
+	obs_enum_sources(panel_add_source, &b);
+	obs_enum_scenes(panel_scene, &b);
+	obs_data_array_t *sarr = obs_data_array_create();
+	for (int i = 0; i < b.n; i++) {
+		obs_data_set_array(b.list[i].data, "scenes", b.list[i].scenes);
+		obs_data_array_push_back(sarr, b.list[i].data);
+		obs_data_array_release(b.list[i].scenes);
+		obs_data_release(b.list[i].data);
+	}
+	bfree(b.list);
+	obs_data_set_array(root, "sources", sarr);
+	obs_data_array_release(sarr);
+	obs_data_set_int(root, "unmixed", b.n > FDR_MAX_AUDIO_SOURCES ? b.n - FDR_MAX_AUDIO_SOURCES : 0);
+	split_view_free(&split);
+
+	char *json = bstrdup(obs_data_get_json(root));
+	obs_data_release(root);
+	obs_data_release(settings);
+	return json;
+}
+
+static void copy_error(char *out, size_t size, const struct dstr *e)
+{
+	if (out && size)
+		snprintf(out, size, "%s", e->array ? e->array : "");
+}
+
+bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size)
+{
+	obs_source_t *s = uuid && *uuid ? obs_get_source_by_uuid(uuid) : NULL;
+	if (s && !is_audio_input(s)) {
+		obs_source_release(s);
+		s = NULL;
+	}
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	struct dstr e = {0};
+	bool ok = place_source(settings, s, value, &e);
+	if (!ok && !e.len)
+		dstr_copy(&e, "That move didn't happen.");
+	copy_error(error, error_size, &e);
+	dstr_free(&e);
+	obs_data_release(settings);
+	obs_source_release(s);
+	if (ok)
+		notify_window();
+	return ok;
+}
+
+// Apply a change to the settings the way an edit does (src_update: saved, applied, renames).
+static void panel_update(obs_data_t *change)
+{
+	obs_source_update(settings_source, change);
+	notify_window();
+}
+
+bool fdr_panel_set_faders(const char *const *names, int n, char *error, size_t error_size)
+{
+	struct dstr e = {0};
+	if (n > FDR_MAX_FADERS)
+		dstr_printf(&e, "There can be %d faders at most.", FDR_MAX_FADERS);
+	for (int i = 0; i < n && !e.len; i++) {
+		const char *others[FDR_MAX_FADERS];
+		int k = 0;
+		for (int j = 0; j < n; j++)
+			if (j != i)
+				others[k++] = names[j];
+		enum fdr_name_problem p = fdr_name_check(names[i], others, k);
+		if (p != FDR_NAME_OK)
+			dstr_copy(&e, fdr_name_problem_text(p));
+	}
+	if (e.len) {
+		copy_error(error, error_size, &e);
+		dstr_free(&e);
+		return false;
+	}
+	char trimmed[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
+	const char *ptrs[FDR_MAX_FADERS];
+	for (int i = 0; i < n; i++) {
+		clean_name(names[i], trimmed[i]);
+		ptrs[i] = trimmed[i];
+	}
+	obs_data_t *change = obs_data_create();
+	obs_data_array_t *arr = names_array(ptrs, n);
+	obs_data_set_array(change, S_FADERS, arr);
+	obs_data_array_release(arr);
+	panel_update(change);
+	obs_data_release(change);
+	copy_error(error, error_size, &e);
+	return true;
+}
+
+bool fdr_panel_set_split(const char *fader, bool on, char *error, size_t error_size)
+{
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	struct dstr e = {0};
+	bool ok = toggle_split(settings, fader ? fader : "", on, &e);
+	obs_data_release(settings);
+	copy_error(error, error_size, &e);
+	dstr_free(&e);
+	// Saved and applied like any edit (the split fader's key is in the settings).
+	obs_data_t *none = obs_data_create();
+	panel_update(none);
+	obs_data_release(none);
+	return ok;
+}
+
+void fdr_panel_set_youtube_track(int track)
+{
+	obs_data_t *change = obs_data_create();
+	obs_data_set_int(change, FDR_SPLIT_TRACK_KEY, track >= 0 && track <= 6 ? track : 0);
+	panel_update(change);
+	obs_data_release(change);
+}
+
+void fdr_panel_set_key(const char *key)
+{
+	obs_data_t *change = obs_data_create();
+	obs_data_set_string(change, "key", key ? key : "");
+	panel_update(change);
+	obs_data_release(change);
+}
+
+void fdr_panel_set_enabled(bool on)
+{
+	obs_data_t *change = obs_data_create();
+	obs_data_set_bool(change, "enabled", on);
+	panel_update(change);
+	obs_data_release(change);
+}
+
+void fdr_panel_set_only_live(bool on)
+{
+	obs_data_t *change = obs_data_create();
+	obs_data_set_bool(change, "only_live", on);
+	panel_update(change);
+	obs_data_release(change);
+}
+
 // ── Frontend glue ───────────────────────────────────────────────────────────────────────
 
 static long dialog_opens; // test hook: times Tools → Faders was opened by the plugin or the menu
 static bool have_window;  // OBS has a main window to open Tools → Faders' window from
-
-static void open_classic(void)
-{
-	obs_frontend_open_source_properties(settings_source);
-}
 
 static const char *window_state(void)
 {
@@ -1954,25 +2346,22 @@ static void remember_window_state(const char *state)
 	obs_data_release(settings);
 }
 
-static const struct fdr_window_host window_host = {open_classic, window_state, remember_window_state};
+static const struct fdr_window_host window_host = {window_state, remember_window_state};
 
 static void open_settings(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	os_atomic_inc_long(&dialog_opens);
-	if (have_window)
-		fdr_window_show();
-	else
-		open_classic();
+	fdr_window_show();
 }
 
-// At startup (first start, or a release to announce): straight to where the NEW sources and the
-// update notice are shown, which is still the settings window until the lanes reach the window.
-static void open_settings_at_start(void *unused)
+// At startup: the first start opens Place your sources (every source is NEW), a release to
+// announce opens the window, which shows the notice under the status.
+static void open_at_first_start(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	os_atomic_inc_long(&dialog_opens);
-	open_classic();
+	fdr_window_show_review();
 }
 
 // Once per release: open Tools → Faders at startup so the update notice is seen without a stream.
@@ -2018,8 +2407,10 @@ static void on_finished_loading(void)
 	bool update = announce_update(settings);
 	if (first || update || !obs_data_has_user_value(plugin_state, S_FIRST_START))
 		save_settings(settings);
-	if (first || update)
-		obs_queue_task(OBS_TASK_UI, open_settings_at_start, NULL, false);
+	if (first)
+		obs_queue_task(OBS_TASK_UI, open_at_first_start, NULL, false);
+	else if (update)
+		obs_queue_task(OBS_TASK_UI, open_settings, NULL, false);
 	obs_data_release(settings);
 }
 
@@ -2269,6 +2660,69 @@ static void proc_dialog_redraws(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	calldata_set_int(cd, "n", os_atomic_load_long(&dialog_redraws));
+}
+
+// ── Tools → Faders' window, for scripts and the headless tests (panel.h) ──────────────────
+static void proc_panel(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char *json = fdr_panel_snapshot();
+	calldata_set_string(cd, "json", json);
+	bfree(json);
+}
+static void proc_panel_move(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+static void proc_panel_set_faders(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char list[1024], error[512];
+	snprintf(list, sizeof(list), "%s", calldata_string(cd, "names") ? calldata_string(cd, "names") : "");
+	const char *names[FDR_MAX_FADERS + 1];
+	int n = 0;
+	// "\n"-joined; strsep isn't on Windows.
+	for (char *line = list; *list && n <= FDR_MAX_FADERS;) {
+		char *nl = strchr(line, '\n');
+		names[n++] = line;
+		if (!nl)
+			break;
+		*nl = 0;
+		line = nl + 1;
+	}
+	calldata_set_bool(cd, "ok", fdr_panel_set_faders(names, n, error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+static void proc_panel_set_split(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_set_split(calldata_string(cd, "fader"), calldata_bool(cd, "on"), error, sizeof(error)));
+	calldata_set_string(cd, "error", error);
+}
+// what: "key", "enabled", "only_live" ("true"/"false"), "youtube_track" (0-6).
+static void proc_panel_set(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	const char *what = calldata_string(cd, "what"), *value = calldata_string(cd, "value");
+	if (!what || !value)
+		return;
+	if (!strcmp(what, "key"))
+		fdr_panel_set_key(value);
+	else if (!strcmp(what, "enabled"))
+		fdr_panel_set_enabled(!strcmp(value, "true"));
+	else if (!strcmp(what, "only_live"))
+		fdr_panel_set_only_live(!strcmp(value, "true"));
+	else if (!strcmp(what, "youtube_track"))
+		fdr_panel_set_youtube_track(atoi(value));
+}
+static void proc_panel_changes(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	calldata_set_int(cd, "n", os_atomic_load_long(&panel_changes));
 }
 
 static void proc_status(void *unused, calldata_t *cd)
@@ -2588,6 +3042,12 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_dialog_opens(out int n)", proc_dialog_opens, NULL);
 	proc_handler_add(ph, "void faders_debug_report(in bool names, out bool ok, out string report, out string error)", proc_debug_report, NULL);
 	proc_handler_add(ph, "void faders_status(out string status)", proc_status, NULL);
+	proc_handler_add(ph, "void faders_panel(out string json)", proc_panel, NULL);
+	proc_handler_add(ph, "void faders_panel_move(in string uuid, in string value, out bool ok, out string error)", proc_panel_move, NULL);
+	proc_handler_add(ph, "void faders_panel_set_faders(in string names, out bool ok, out string error)", proc_panel_set_faders, NULL);
+	proc_handler_add(ph, "void faders_panel_set_split(in string fader, in bool on, out bool ok, out string error)", proc_panel_set_split, NULL);
+	proc_handler_add(ph, "void faders_panel_set(in string what, in string value)", proc_panel_set, NULL);
+	proc_handler_add(ph, "void faders_panel_changes(out int n)", proc_panel_changes, NULL);
 	proc_handler_add(ph, "void faders_dialog(out string rows)", proc_dialog, NULL);
 	proc_handler_add(ph, "void faders_dialog_set(in string key, in string choice, out bool ok, out int redraws_during_update)", proc_dialog_set, NULL);
 	proc_handler_add(ph, "void faders_dialog_redraws(out int n)", proc_dialog_redraws, NULL);

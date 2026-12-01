@@ -1,0 +1,119 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of
+ * the GNU General Public License as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+// One fader (or Everything else) in Tools → Faders: a header with its number, name, how many
+// sources it has and how many are NEW, then its sources as chips. Long lanes show their first
+// chips and "Show all N" (expanding in place); past 20 sources a lane gets its own filter. F2 on
+// the header renames it in place. The split fader shows two slots, Twitch and YouTube, instead.
+#pragma once
+#include "model.hpp"
+
+#include <QFrame>
+#include <QHash>
+#include <QPointer>
+#include <functional>
+
+class QAbstractButton;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QMenu;
+class QToolButton;
+class QVBoxLayout;
+
+namespace fdr {
+
+class Chip;
+class FlowLayout;
+class LaneHeader;
+
+class Lane : public QFrame {
+	Q_OBJECT
+
+public:
+	static constexpr int PREVIEW = 8;       // chips shown before "Show all N"
+	static constexpr int FILTER_ABOVE = 20; // more sources than this: a filter field
+
+	Lane(int index, QWidget *parent = nullptr); // index -1 = Everything else
+	int index() const { return index_; }
+
+	// What it is now. split: the split view when this is the split fader, else nullptr.
+	void setFader(const Fader &f, const SplitView *split);
+	void setEverythingElse();
+	// Its sources, in order (already reparented here by the window), and how many are NEW.
+	void setChips(const QVector<Chip *> &chips, int newCount);
+	// The split fader's chosen sources (nullptr = empty slot).
+	void setSlots(Chip *twitch, Chip *youtube);
+
+	int count() const { return count_; }
+	QString headerText() const;
+	int chipCount() const; // chips showing (when expanded)
+	bool expanded() const { return expanded_; }
+	void setExpanded(bool on);
+	QAbstractButton *showAllButton() const;
+	QLineEdit *filterField() const;
+	Chip *chip(const QString &uuid) const;
+	bool isLocked() const { return locked_; }
+	bool isSplit() const { return split_; }
+	QWidget *slotFor(const QString &platform) const;
+	QWidget *header() const;
+	QMenu *laneMenu();
+	void startRename();
+	QLineEdit *renameField() const { return renameEdit_; }
+
+	// Set by the window: try a rename, return "" when done or the rule it broke.
+	std::function<QString(const QString &)> commitRename;
+
+signals:
+	void removeRequested(int index);
+	void moveRequested(int index, int delta);
+	void splitRequested(int index, bool on);
+	void youtubeTrackPicked(int track);
+
+protected:
+	bool eventFilter(QObject *watched, QEvent *event) override;
+
+private:
+	friend class LaneHeader;
+	void applyVisibility();
+	void updateHeader();
+	void finishRename(bool commit);
+	void openMenu(const QPoint &globalPos);
+
+	int index_;
+	Fader fader_;
+	bool locked_ = false, split_ = false, expanded_ = true, showAll_ = false, renaming_ = false;
+	int count_ = 0, new_ = 0;
+	QVector<QPointer<Chip>> chips_;
+	QStringList firstNames_;
+
+	LaneHeader *header_;
+	QToolButton *chevron_;
+	QLabel *number_, *name_, *newTag_, *summary_, *lockTag_, *renameProblem_;
+	QLineEdit *renameEdit_;
+	QToolButton *menuButton_;
+	QWidget *body_;
+	QWidget *filterRow_;
+	QLineEdit *filter_;
+	QLabel *filterCount_;
+	QWidget *chipsBox_;
+	FlowLayout *flow_;
+	QAbstractButton *showAll_btn_;
+	QWidget *slots_;
+	QWidget *twitchSlot_, *youtubeSlot_;
+	QLabel *twitchEmpty_, *youtubeEmpty_;
+	QComboBox *track_;
+	QLabel *splitInfo_, *splitWarnings_;
+	QLabel *empty_;
+	QMenu *menu_ = nullptr;
+	bool settingTrack_ = false;
+};
+
+} // namespace fdr

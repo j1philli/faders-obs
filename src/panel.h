@@ -1,0 +1,53 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of
+ * the GNU General Public License as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+// What Tools → Faders' window reads and does (src/plugin-main.c). Everything here runs on OBS's
+// UI thread. The headless tests call the same functions through faders_panel* procedures.
+//
+// The window reads one snapshot, as JSON (src/ui/model.cpp parses it):
+//   version, status {tone, title, detail (HTML), meta (HTML), fine, live},
+//   callouts [{id, tone, title (HTML), body (HTML)}],
+//   settings {enabled, key, only_live}, plan ("free"/"pro"/"partner"/""), allowance (0 = not
+//   known), max_faders,
+//   faders [{name, locked, unlock_plan ("Pro"/"Partner"/""), split_gate ("" = may split, else
+//   why not)}],
+//   split {fader, index, on, why, track, twitch (uuid), youtube (uuid), info (HTML), warnings (HTML)},
+//   sources [{uuid, name, kind, kind_name, saved ("new"/"rest"/a fader), state, lane, platform,
+//   scenes [names]}], unmixed
+// A source's lane is the fader it's listed under (where it was put, also when that fader is
+// locked, the mixer dropped it, or it is the split fader's YouTube source while the split is
+// off), or -1 for Everything else. state: "new", "rest", "ok",
+// "locked", "deleted", "dropped", "parked", "extra" (placement.h, split.h), "unmixed" (past the
+// mixer's limit: always plays in Everything else).
+#pragma once
+#include <stdbool.h>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+char *fdr_panel_snapshot(void); // JSON; bfree() it
+// A move (placement.h values, plus "tw:<fader>" / "yt:<fader>" for the split fader). False: refused,
+// nothing changed, and error says why in words for the window.
+bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size);
+// The whole fader list, in order: renaming one in place keeps its sources. False: a name breaks a
+// rule (src/names.h), nothing changed.
+bool fdr_panel_set_faders(const char *const *names, int n, char *error, size_t error_size);
+// "Two sources: one per platform" on or off for a fader.
+bool fdr_panel_set_split(const char *fader, bool on, char *error, size_t error_size);
+void fdr_panel_set_youtube_track(int track); // 0-6
+void fdr_panel_set_key(const char *key);
+void fdr_panel_set_enabled(bool on);
+void fdr_panel_set_only_live(bool on);
+
+#ifdef __cplusplus
+}
+#endif

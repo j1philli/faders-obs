@@ -10,36 +10,71 @@
  */
 // Tools → Faders: a window of its own (not a dock), parented to OBS's main window and never
 // modal, so OBS stays usable and live while it's open. There is no OK or Cancel: every change
-// applies as it's made, and Close only closes. It's never smaller than the design (the Sources
-// palette beside a lane of chips); bigger is fine. Pure Qt: no OBS here (src/ui/frontend.cpp
-// connects it to the plugin), so test/qt drives it on Qt's offscreen platform.
+// applies as it's made, and Close only closes. It's never smaller than the design; bigger is fine.
+//
+// Top to bottom: the status card and any problem with the stream, the settings (key, on/off, only
+// while live), a banner while sources are NEW, then the faders as lanes of chips, Everything else,
+// and the faders past the plan in one locked group. "Place your sources" (src/ui/review.hpp)
+// replaces the lanes while open. Pure Qt: it talks to the plugin through a Backend.
 #pragma once
+#include "model.hpp"
+
 #include <QByteArray>
+#include <QHash>
+#include <QPointer>
 #include <QSize>
+#include <QVector>
 #include <QWidget>
 
+class QCheckBox;
+class QFrame;
+class QLabel;
+class QLineEdit;
+class QMenu;
 class QPushButton;
+class QStackedWidget;
+class QTimer;
+class QToolButton;
+class QVBoxLayout;
 
 namespace fdr {
+
+class Backend;
+class Chip;
+class Lane;
+class Review;
 
 class Window : public QWidget {
 	Q_OBJECT
 
 public:
-	explicit Window(QWidget *parent = nullptr);
+	explicit Window(Backend *backend, QWidget *parent = nullptr);
 
-	// The smallest size that shows the whole design; also the minimum size.
 	static QSize designSize();
 	// Where it is and how big, to keep between runs (opaque bytes; restoreState takes them back
 	// and puts the window on a screen that exists now). False: nothing usable, nothing changed.
 	QByteArray saveState() const;
 	bool restoreState(const QByteArray &state);
 
+	// Read the plugin again now (changes arrive coalesced on their own).
+	void refresh();
+	// The lane of fader `index` (0-based), -1 for Everything else; nullptr if there's none.
+	Lane *lane(int index) const;
+	Review *review() const { return review_; }
+	void showReview();
+	void showLanes();
+	// Move to… for these sources: faders by number with their counts, Everything else, and the
+	// locked faders (disabled, with the plan that opens them). Nothing is highlighted.
+	QMenu *moveMenu(const QStringList &uuids);
+	// Move sources (a placement value). False if any was refused; the window says why.
+	bool moveSources(const QStringList &uuids, const QString &value);
+	// Undo the last move (or set of moves): each source goes back where it was, NEW included.
+	bool undo();
+	const Snapshot &snapshot() const { return snap_; }
+
 signals:
 	// Moved, resized, shown or hidden: the host should remember saveState().
 	void stateChanged();
-	// The settings that aren't in this window yet (key, fader names, what's on each fader).
-	void classicSettingsRequested();
 
 protected:
 	void moveEvent(QMoveEvent *event) override;
@@ -48,8 +83,59 @@ protected:
 	void hideEvent(QHideEvent *event) override;
 
 private:
+	struct Move {
+		QVector<QPair<QString, QString>> items; // uuid, where it was (a placement value)
+		QString text;
+	};
+
 	void keepOnScreen();
-	QPushButton *close_ = nullptr;
+	void buildStatus(QVBoxLayout *into);
+	void buildSettings(QVBoxLayout *into);
+	void applyStatus();
+	void applySettings();
+	void applyLanes();
+	void showFeedback(const QString &text);
+	QString describe(const QStringList &uuids, const QString &value, const QStringList &previous) const;
+	void setFaders(const QStringList &names);
+	QStringList faderNames() const;
+	Chip *chipFor(const Source &s);
+
+	Backend *backend_;
+	Snapshot snap_;
+	QTimer *refreshTimer_;
+	QVector<Move> history_;
+	int pendingRename_ = -1;
+	bool settingsShown_ = false;
+
+	QStackedWidget *pages_;
+	Review *review_;
+	QFrame *statusCard_;
+	QLabel *statusDot_, *statusTitle_, *statusLive_, *statusDetail_, *statusMeta_, *statusFine_;
+	QWidget *callouts_;
+	QVBoxLayout *calloutsLayout_;
+	QToolButton *settingsToggle_;
+	QLabel *settingsSummary_;
+	QWidget *settingsBody_;
+	QCheckBox *enabled_, *onlyLive_;
+	QLineEdit *key_;
+	QFrame *banner_;
+	QLabel *bannerText_;
+	QPushButton *bannerReview_;
+	QFrame *feedbackBar_;
+	QLabel *feedback_;
+	QVBoxLayout *lanesLayout_;
+	QPushButton *addFader_;
+	QVector<Lane *> lanes_;
+	Lane *rest_;
+	QFrame *lockedGroup_;
+	QLabel *lockedTitle_, *lockedWhy_;
+	QToolButton *lockedToggle_;
+	QWidget *lockedBody_;
+	QVBoxLayout *lockedLayout_;
+	QLabel *footer_;
+	QPushButton *close_;
+	QHash<QString, QPointer<Chip>> chips_;
+	QPointer<QMenu> menu_;
 };
 
 } // namespace fdr

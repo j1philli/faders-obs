@@ -18,7 +18,6 @@ extern "C" {
 
 // What the window needs from the plugin.
 struct fdr_window_host {
-	void (*open_classic)(void);           // the settings that aren't in the window yet
 	const char *(*get_state)(void);       // the window's saved place and size ("" = none)
 	void (*set_state)(const char *state); // remember it (base64)
 };
@@ -28,6 +27,10 @@ struct fdr_window_host {
 bool fdr_window_init(const struct fdr_window_host *host);
 // Show it, or bring it to the front if it's open. Created the first time.
 void fdr_window_show(void);
+// Show it on Place your sources (the first start: every source is NEW).
+void fdr_window_show_review(void);
+// Something it shows changed (sources, placements, status): it reads the model again, coalesced.
+void fdr_window_changed(void);
 // Whether it's showing (for the tests and the debug report).
 bool fdr_window_visible(void);
 // OBS is quitting: remember where it is, then delete it.

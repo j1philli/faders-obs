@@ -17,7 +17,7 @@ find_package(Qt6 6.11 REQUIRED COMPONENTS Core Gui Widgets Test)
 set(SRC "${CMAKE_CURRENT_SOURCE_DIR}/../../src")
 # The window's own code: everything under src/ui that doesn't talk to OBS.
 file(GLOB FADERS_UI_SOURCES CONFIGURE_DEPENDS "${SRC}/ui/*.cpp" "${SRC}/ui/*.hpp")
-list(FILTER FADERS_UI_SOURCES EXCLUDE REGEX "/(frontend|obs-backend)\\.(cpp|h)$")
+list(FILTER FADERS_UI_SOURCES EXCLUDE REGEX "/(frontend|obs-backend)\\.(cpp|h|hpp)$")
 # The plugin's own rules, plain C: the stand-in backend checks moves with them.
 set(FADERS_RULES "${SRC}/placement.c" "${SRC}/split.c" "${SRC}/names.c")
 enable_language(C)
