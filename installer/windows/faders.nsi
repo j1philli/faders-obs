@@ -6,7 +6,7 @@
 ; uninstaller in Settings → Apps. Setup and uninstall both wait for OBS to close, since it holds
 ; faders.dll open. The DLL goes in two places, sharing one data folder:
 ;   faders\faders.dll          OBS 33+ (https://obsproject.com/kb/legacy-plugin-locations)
-;   faders\bin\64bit\faders.dll OBS 32 and older; OBS 33 skips it once the copy above has loaded
+;   faders\bin\64bit\faders.dll OBS 32.2 (the oldest it supports); OBS 33 skips it once the copy above has loaded
 ; Drop bin\64bit (and delete it on install) once OBS 33 is the minimum.
 Unicode true
 ManifestDPIAware true
@@ -60,7 +60,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !define MUI_ABORTWARNING
 
 !define MUI_WELCOMEPAGE_TITLE "Faders"
-!define MUI_WELCOMEPAGE_TEXT "Faders sends your voice, game and music as separate layers, so each viewer with the Faders browser extension can set their own levels. Your stream itself doesn't change.$\r$\n$\r$\nClose OBS before you continue."
+!define MUI_WELCOMEPAGE_TEXT "Faders sends your voice, game and music as separate layers, so each viewer with the Faders browser extension can set their own levels. Your stream itself doesn't change.$\r$\n$\r$\nNeeds OBS 32.2 or newer. Close OBS before you continue."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${ROOT}/LICENSE"
 !define MUI_DIRECTORYPAGE_TEXT_TOP "Faders goes in a folder named faders inside the folder OBS loads plugins from. Keep this folder unless you run portable OBS (use the plugins folder inside it) or keep your plugins somewhere else."
