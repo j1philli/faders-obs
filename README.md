@@ -11,32 +11,44 @@ transitions). Your Twitch stream is not touched.
 [latest release](https://github.com/j1philli/faders-obs/releases/latest), and get your key from the
 [Faders portal](https://faders.tv/portal/). Setup guide: [faders.tv/docs/streamer-setup](https://faders.tv/docs/streamer-setup/).
 
-- **Tools → Faders** opens the Faders window (Qt Widgets, `src/ui/`): a window of its own, not a
-  dock, parented to OBS's main window and never modal, with a Close button and no OK or Cancel.
-  It remembers where it was. For now it holds **Open settings…**, which opens the settings
-  (OBS's own properties window, described next); the lanes replace that next. Top to
-  bottom: a status card (connected as which channel, plan, how many viewers are mixing, or what's
-  wrong and how to fix it, in the theme's colours; it redraws itself when the state changes),
-  a callout for each problem with the stream and for an available update, **Send audio to
-  Faders** (a tickable group that turns the plugin on and off: **Plugin key** with a link to
-  the portal, and **Only connect while I'm live**), **Your faders** (names, in order, and how
-  many the plan includes), **What's on each fader** (a block per fader, its name on the left: one dropdown per
-  source on it, then "Add a source…", which offers only what isn't on a fader yet, NEW sources
-  marked; a row's "Remove from …" sends a source to Everything else, which is listed by name
-  underneath), then the version and links. The info rows are Qt rich text (`<table>` cards,
-  colours from `obs_frontend_is_theme_dark`); lines are broken in the plugin rather than
-  word-wrapped by Qt, which would leave tall gaps in OBS's form layout.
-  Sources start in Everything else, marked NEW, until placed. There are no rules and no track
-  mapping (`src/placement.h`). A move is checked against the faders as they are now: one to a
-  fader that is gone or past the plan is refused, and the window says why. A duplicated source
-  keeps the original's fader (OBS copies its private settings). The window redraws after each
-  change and when audio inputs are created, renamed or removed (`obs_source_update_properties`,
-  at most every 250 ms). On the first start after installing, with nothing placed, Tools →
-  Faders opens once.
-  Scripting: `faders_assign`, `faders_place`, `faders_placement`; tests drive the real properties with
-  `faders_dialog` / `faders_dialog_set`. The
-  server is `wss://hub.faders.tv/ingest` (the key identifies the channel); tests point it
-  elsewhere with the `faders_configure` procedure.
+- **Tools → Faders** opens the Faders window (Qt Widgets, `src/ui/`).
+  - **The window:**
+    - Its own window, not a dock. Parented to OBS's main window, never modal, with Close and no OK or Cancel: every change applies at once.
+    - At least 880 × 600. It remembers where it was.
+    - On the first start after installing, with nothing placed, it opens once on **Review**, a page that goes through the NEW sources one by one.
+  - **Top to bottom:**
+    - A one-line status bar: connected as which channel, LIVE, how many viewers are mixing, the plan, faders used. Or what's wrong and how to fix it.
+    - **Settings** opens **Send audio to Faders** (on/off), **Plugin key** (with a link to the portal) and **Only connect while I'm live**.
+    - A thin callout for each problem with the stream, and for an available update.
+    - A banner with **Review N…** while sources are NEW.
+  - **Sources and lanes:**
+    - On the left, **Sources**: every audio source, searchable and filterable by scene.
+    - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
+    - **Everything else** comes last, with NEW sources marked.
+    - Faders past the plan are grouped as locked, with the plan that opens them.
+  - **Moving sources:**
+    - Drag chips or Sources rows onto a lane.
+    - Or select (click, Ctrl/⌘ or Shift click, Space, Ctrl/⌘+A) and press 1–9 for a fader, or 0 or Delete for Everything else. **Move to…** does the same.
+    - Every move is said in words, with **Undo** (Ctrl/⌘+Z). A refused move says why.
+  - **The footer:** the version, links, **Debug info…** and **Close**.
+  - **Debug info…:**
+    - A preview of exactly what would be shared, with source and channel names (on by default) and the recent plugin log, each switchable.
+    - **Copy**, **Save to file…**, or **Email hello@faders.tv…** (copies, then opens a draft to paste into). The same bytes every way.
+    - Nothing is uploaded. If the plugin key or stream key would be in it, there is no report (fail closed).
+  - **Keyboard and assistive tech:**
+    - Everything works from the keyboard.
+    - Chips are selectable list items and lane headers buttons that open and close; every move is announced.
+    - The window follows OBS's theme (Yami, Grey, Light) and keeps its colours readable in each. It works on HiDPI screens.
+  - **Meters:** polled about 16 times a second, only while the window shows. A lane's meter is what its layer sends; a chip's is its source, for the chips on screen.
+- **Placement** (`src/placement.h`):
+  - Sources start in Everything else, marked NEW, until placed. There are no rules and no track mapping.
+  - A move is checked against the faders as they are now: one to a fader that is gone or past the plan is refused, and the window says why.
+  - A duplicated source keeps the original's fader (OBS copies its private settings).
+  - The window reads the plugin again after each change and when audio inputs are created, renamed or removed, at most once a frame.
+- **Scripting:**
+  - Placement: `faders_assign`, `faders_place`, `faders_placement`.
+  - The window's own model: `faders_panel` (a JSON snapshot), `faders_panel_move`, `faders_panel_set_faders`, `faders_panel_set_split`, `faders_panel_set`, `faders_panel_levels` / `_watch` / `_source_levels`, and `faders_debug_report`. The headless tests drive the plugin through these.
+- **The hub:** `wss://hub.faders.tv/ingest` (the key identifies the channel). Tests point the plugin elsewhere with the `faders_configure` procedure.
 - **The virtual mixer** (`src/mixer.c`): no OBS tracks are used. The plugin mixes each fader
   itself from the sources' own audio (what OBS already applied: volume, mute, push-to-talk,
   sync offset, scene visibility, transitions) and sends Everything else = the streamed track
@@ -54,7 +66,7 @@ transitions). Your Twitch stream is not touched.
   plugin keeps a 60 s backlog and replays it when the first listener arrives.
 - The key goes in an `Authorization: Bearer` header. Reconnects back off 1 s → 30 s; a key the
   hub refuses (HTTP 401/403) is retried every 5 minutes, and the window says the key wasn't
-  accepted. Pasting a new key reconnects straight away. Status shows in the settings window and
+  accepted. Pasting a new key reconnects straight away. Status shows in Tools → Faders and
   the OBS log (`[faders]`). The hub's `hello` names the channel and plan; the window remembers
   them for that key, so it can say "Connects as …" while offline.
 - Heartbeat: pings the hub every 20 s and reconnects after 60 s without a reply, so a connection

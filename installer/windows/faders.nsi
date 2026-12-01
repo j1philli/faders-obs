@@ -68,7 +68,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_TITLE "You're set"
-!define MUI_FINISHPAGE_TEXT "1. Open OBS, then Tools → Faders.$\r$\n2. Paste your plugin key from faders.tv/portal.$\r$\n3. Under What's on each fader, pick the sources for each fader."
+!define MUI_FINISHPAGE_TEXT "1. Open OBS, then Tools → Faders.$\r$\n2. Click Settings and paste your plugin key from faders.tv/portal.$\r$\n3. Drag each source onto its fader, or select it and press the fader's number."
 !define MUI_FINISHPAGE_LINK "Open the Faders portal"
 !define MUI_FINISHPAGE_LINK_LOCATION "https://faders.tv/portal/"
 !insertmacro MUI_PAGE_FINISH
