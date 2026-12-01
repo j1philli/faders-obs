@@ -208,25 +208,25 @@ static void proc_dialog_redraws(void *unused, calldata_t *cd)
 }
 
 // ── Tools → Faders' window, for scripts and the headless tests (panel.h) ──────────────────
-static void proc_panel(void *unused, calldata_t *cd)
+static void proc_panel_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	char *json = fdr_panel_snapshot();
 	calldata_set_string(cd, "json", json);
 	bfree(json);
 }
-static void proc_panel_move(void *unused, calldata_t *cd)
+static void proc_panel_move_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	char error[512];
 	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error)));
 	calldata_set_string(cd, "error", error);
 }
-static void proc_panel_set_faders(void *unused, calldata_t *cd)
+static void proc_panel_set_faders_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
-	char list[1024], error[512];
-	snprintf(list, sizeof(list), "%s", calldata_string(cd, "names") ? calldata_string(cd, "names") : "");
+	char error[512];
+	char *list = bstrdup(calldata_string(cd, "names") ? calldata_string(cd, "names") : "");
 	const char *names[FDR_MAX_FADERS + 1];
 	int n = 0;
 	// "\n"-joined; strsep isn't on Windows.
@@ -240,8 +240,9 @@ static void proc_panel_set_faders(void *unused, calldata_t *cd)
 	}
 	calldata_set_bool(cd, "ok", fdr_panel_set_faders(names, n, error, sizeof(error)));
 	calldata_set_string(cd, "error", error);
+	bfree(list);
 }
-static void proc_panel_set_split(void *unused, calldata_t *cd)
+static void proc_panel_set_split_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	char error[512];
@@ -249,7 +250,7 @@ static void proc_panel_set_split(void *unused, calldata_t *cd)
 	calldata_set_string(cd, "error", error);
 }
 // what: "key", "enabled", "only_live" ("true"/"false"), "youtube_track" (0-6).
-static void proc_panel_set(void *unused, calldata_t *cd)
+static void proc_panel_set_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	const char *what = calldata_string(cd, "what"), *value = calldata_string(cd, "value");
@@ -264,6 +265,34 @@ static void proc_panel_set(void *unused, calldata_t *cd)
 	else if (!strcmp(what, "youtube_track"))
 		fdr_panel_set_youtube_track(atoi(value));
 }
+// The window's model lives on OBS's UI thread; a script may call these from any thread, so they
+// run there (straight away when already on it, else queued and waited for).
+struct ui_call {
+	void (*fn)(void *, calldata_t *);
+	calldata_t *cd;
+};
+static void run_ui_call(void *param)
+{
+	struct ui_call *c = param;
+	c->fn(NULL, c->cd);
+}
+static void on_ui(void (*fn)(void *, calldata_t *), calldata_t *cd)
+{
+	struct ui_call c = {fn, cd};
+	obs_queue_task(OBS_TASK_UI, run_ui_call, &c, true);
+}
+#define UI_PROC(name)                                    \
+	static void name(void *unused, calldata_t *cd)   \
+	{                                                \
+		UNUSED_PARAMETER(unused);                \
+		on_ui(name##_ui, cd);                    \
+	}
+UI_PROC(proc_panel)
+UI_PROC(proc_panel_move)
+UI_PROC(proc_panel_set_faders)
+UI_PROC(proc_panel_set_split)
+UI_PROC(proc_panel_set)
+
 static void proc_panel_changes(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);

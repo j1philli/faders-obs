@@ -52,8 +52,6 @@ void Chip::set(const QString &text, bool isNew, bool removable, const QString &w
 	new_ = isNew;
 	removable_ = removable;
 	where_ = where;
-	setToolTip(removable_ ? QStringLiteral("%1\nRight-click or M: Move to…  ·  ✕: Everything else").arg(text_)
-			      : QStringLiteral("%1\nRight-click or M: Move to…").arg(text_));
 	updateAccessibleName();
 	updateGeometry();
 	update();
@@ -103,7 +101,7 @@ void Chip::paintEvent(QPaintEvent *)
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 	QColor fill = pal.color(QPalette::Button);
 	if (hover_)
-		fill = fill.lighter(115);
+		fill = fill.lightness() > 128 ? fill.darker(108) : fill.lighter(115);
 	p.setPen(QPen(pal.color(QPalette::Mid), 1));
 	p.setBrush(fill);
 	p.drawRoundedRect(r, 4, 4);

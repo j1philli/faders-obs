@@ -21,6 +21,9 @@ extern "C" {
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
+#include <QDesktopServices>
+#include <QPainter>
+#include <QUrl>
 #include <QFrame>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -68,6 +71,28 @@ QLabel *mutedLabel(const QString &text, QWidget *parent)
 	l->setPalette(p);
 	return l;
 }
+} // namespace
+
+// A small padlock in the text colour: locks show a glyph and words, never colour alone.
+QPixmap lockPixmap(const QColor &color, qreal dpr)
+{
+	const int s = 14;
+	QPixmap pm(QSize(s, s) * dpr);
+	pm.setDevicePixelRatio(dpr);
+	pm.fill(Qt::transparent);
+	QPainter p(&pm);
+	p.setRenderHint(QPainter::Antialiasing);
+	p.setPen(QPen(color, 1.6));
+	p.setBrush(Qt::NoBrush);
+	p.drawArc(QRectF(3.5, 1.5, 7, 8), 0, 180 * 16);
+	p.drawLine(QPointF(3.5, 5.5), QPointF(3.5, 7));
+	p.drawLine(QPointF(10.5, 5.5), QPointF(10.5, 7));
+	p.setBrush(color);
+	p.drawRoundedRect(QRectF(2, 6.5, 10, 7), 1.5, 1.5);
+	return pm;
+}
+
+namespace {
 QFont scaled(QFont f, double by, bool bold)
 {
 	if (f.pointSizeF() > 0)
@@ -100,23 +125,28 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	auto *root = new QVBoxLayout(this);
 	root->setContentsMargins(0, 0, 0, 0);
 	root->setSpacing(0);
-	pages_ = new QStackedWidget(this);
-	root->addWidget(pages_, 1);
-
-	// ── The lanes page ──
-	auto *page = new QWidget(pages_);
-	auto *pv = new QVBoxLayout(page);
-	pv->setContentsMargins(16, 12, 16, 8);
+	// ── Above both pages: the status, the stream's problems, the settings, a refused move ──
+	auto *top = new QWidget(this);
+	auto *pv = new QVBoxLayout(top);
+	pv->setContentsMargins(16, 12, 16, 0);
 	pv->setSpacing(8);
+	root->addWidget(top);
 	buildStatus(pv);
-	callouts_ = new QWidget(page);
+	callouts_ = new QWidget(top);
 	calloutsLayout_ = new QVBoxLayout(callouts_);
 	calloutsLayout_->setContentsMargins(0, 0, 0, 0);
 	calloutsLayout_->setSpacing(6);
 	pv->addWidget(callouts_);
 	buildSettings(pv);
+	QWidget *page = top; // the refused-move line goes here too, above both pages
 
-	banner_ = new QFrame(page);
+	pages_ = new QStackedWidget(this);
+	auto *lanesPage = new QWidget(pages_);
+	auto *lp = new QVBoxLayout(lanesPage);
+	lp->setContentsMargins(16, 8, 16, 8);
+	lp->setSpacing(8);
+
+	banner_ = new QFrame(lanesPage);
 	banner_->setObjectName(QStringLiteral("banner"));
 	banner_->setFrameShape(QFrame::StyledPanel);
 	auto *bh = new QHBoxLayout(banner_);
@@ -134,7 +164,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	bannerReview_->setAutoDefault(false);
 	connect(bannerReview_, &QPushButton::clicked, this, &Window::showReview);
 	bh->addWidget(bannerReview_);
-	pv->addWidget(banner_);
+	lp->addWidget(banner_);
 
 	feedbackBar_ = new QFrame(page);
 	feedbackBar_->setObjectName(QStringLiteral("feedbackBar"));
@@ -154,15 +184,18 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	fh->addWidget(dismiss);
 	feedbackBar_->hide();
 	pv->addWidget(feedbackBar_);
+	root->addWidget(pages_, 1);
 
 	auto *heading = new QHBoxLayout;
-	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), page);
+	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), lanesPage);
 	fadersTitle->setFont(scaled(fadersTitle->font(), 1.1, true));
 	heading->addWidget(fadersTitle);
-	heading->addWidget(mutedLabel(QStringLiteral("Right-click a source, or select it and press M, to move it."), page), 1);
-	pv->addLayout(heading);
+	heading->addWidget(mutedLabel(QStringLiteral("Right-click a source, or select it and press M, to move it."), lanesPage), 1);
+	lp->addLayout(heading);
 
-	auto *scroll = new QScrollArea(page);
+	auto *scroll = new QScrollArea(lanesPage);
+	scroll->setObjectName(QStringLiteral("lanesScroll"));
+	lanesScroll_ = scroll;
 	scroll->setWidgetResizable(true);
 	scroll->setFrameShape(QFrame::NoFrame);
 	auto *lanesBox = new QWidget(scroll);
@@ -193,6 +226,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	rest_ = new Lane(-1, lanesBox);
 	rest_->setEverythingElse();
 	rest_->setExpanded(false);
+	connect(rest_, &Lane::newTagClicked, this, &Window::showReview);
 	lv->addWidget(rest_);
 
 	lockedGroup_ = new QFrame(lanesBox);
@@ -203,10 +237,15 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	lg->setContentsMargins(10, 6, 10, 6);
 	auto *lgh = new QHBoxLayout;
 	lockedToggle_ = new QToolButton(lockedGroup_);
+	lockedToggle_->setObjectName(QStringLiteral("lockedToggle"));
 	lockedToggle_->setAutoRaise(true);
 	lockedToggle_->setArrowType(Qt::RightArrow);
 	lockedToggle_->setAccessibleName(QStringLiteral("Show the locked faders"));
 	lgh->addWidget(lockedToggle_);
+	auto *glyph = new QLabel(lockedGroup_);
+	glyph->setPixmap(lockPixmap(lockedGroup_->palette().color(QPalette::WindowText), lockedGroup_->devicePixelRatioF()));
+	glyph->setAccessibleName(QStringLiteral("Locked"));
+	lgh->addWidget(glyph);
 	lockedTitle_ = new QLabel(lockedGroup_);
 	lockedTitle_->setObjectName(QStringLiteral("lockedTitle"));
 	lockedTitle_->setFont(scaled(lockedTitle_->font(), 1.0, true));
@@ -215,6 +254,12 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	lockedWhy_->setObjectName(QStringLiteral("lockedWhy"));
 	lockedWhy_->setWordWrap(true);
 	lgh->addWidget(lockedWhy_, 1);
+	auto *upgrade = new QPushButton(QStringLiteral("Upgrade…"), lockedGroup_);
+	upgrade->setObjectName(QStringLiteral("upgrade"));
+	upgrade->setAutoDefault(false);
+	upgrade->setToolTip(QStringLiteral("Opens the Faders portal, where you can change your plan."));
+	connect(upgrade, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl(QStringLiteral("https://faders.tv/portal/"))); });
+	lgh->addWidget(upgrade);
 	lg->addLayout(lgh);
 	lockedBody_ = new QWidget(lockedGroup_);
 	lockedLayout_ = new QVBoxLayout(lockedBody_);
@@ -225,11 +270,14 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 		lockedBody_->setVisible(!lockedBody_->isVisible());
 		lockedToggle_->setArrowType(lockedBody_->isVisible() ? Qt::DownArrow : Qt::RightArrow);
 	});
+	// The whole title row opens it, not just the arrow.
+	lockedTitle_->installEventFilter(this);
+	lockedWhy_->installEventFilter(this);
 	lv->addWidget(lockedGroup_);
 	lv->addStretch(1);
 	scroll->setWidget(lanesBox);
-	pv->addWidget(scroll, 1);
-	pages_->addWidget(page);
+	lp->addWidget(scroll, 1);
+	pages_->addWidget(lanesPage);
 
 	// ── Place your sources ──
 	review_ = new Review(pages_);
@@ -374,11 +422,18 @@ void Window::buildSettings(QVBoxLayout *into)
 void Window::refresh()
 {
 	refreshTimer_->stop();
+	// Keep keyboard focus on the same source, wherever it moved to.
+	QString focusedChip;
+	if (auto *c = qobject_cast<Chip *>(QApplication::focusWidget()); c && isAncestorOf(c))
+		focusedChip = c->uuid();
 	snap_ = backend_->snapshot();
 	applyStatus();
 	applySettings();
 	applyLanes();
 	review_->setSources(snap_);
+	if (!focusedChip.isEmpty())
+		focusChip(focusedChip);
+	fixTabOrder();
 	const int n = snap_.newCount();
 	banner_->setVisible(n > 0);
 	bannerText_->setText(n == 1 ? QStringLiteral("<b>1 new source</b> is waiting in Everything else. Faders never places a source for you.")
@@ -388,8 +443,14 @@ void Window::refresh()
 					"<a href=\"https://faders.tv/portal/\">Portal</a> · <a href=\"https://faders.tv/support/\">Help</a>")
 				 .arg(snap_.version.toHtmlEscaped()));
 	if (pendingRename_ >= 0) {
-		if (Lane *l = lane(pendingRename_))
+		if (Lane *l = lane(pendingRename_)) {
+			if (l->isLocked()) { // past the plan: it's in the locked group, so open that first
+				lockedBody_->show();
+				lockedToggle_->setArrowType(Qt::DownArrow);
+				showFeedback(QStringLiteral("Fader %1 is past your plan, so it's locked: its sources play in Everything else.").arg(pendingRename_ + 1));
+			}
 			l->startRename();
+		}
 		pendingRename_ = -1;
 	}
 }
@@ -413,7 +474,10 @@ void Window::applyStatus()
 	statusFine_->setVisible(!st.fine.isEmpty());
 
 	while (QLayoutItem *item = calloutsLayout_->takeAt(0)) {
-		delete item->widget();
+		if (QWidget *w = item->widget()) {
+			w->hide();
+			w->deleteLater(); // a link in it may be what was just clicked
+		}
 		delete item;
 	}
 	for (const auto &c : snap_.callouts) {
@@ -454,12 +518,14 @@ void Window::applySettings()
 	else
 		summary = QStringLiteral("Sending audio · key …%1 · %2").arg(snap_.key.right(4), snap_.onlyLive ? QStringLiteral("only while live") : QStringLiteral("whenever OBS is open"));
 	settingsSummary_->setText(summary);
-	// Open while something needs doing there.
-	if (!settingsShown_ || snap_.key.isEmpty()) {
-		const bool open = snap_.key.isEmpty() || !snap_.enabled;
-		settingsBody_->setVisible(open);
-		settingsToggle_->setArrowType(open ? Qt::DownArrow : Qt::RightArrow);
+	// Opened when something needs doing there: on the first read, or when the key goes missing.
+	// After that it's the streamer's to open or close.
+	const bool needs = snap_.key.isEmpty() || !snap_.enabled;
+	if (!settingsShown_ || (needs && !settingsNeeded_)) {
+		settingsBody_->setVisible(needs);
+		settingsToggle_->setArrowType(needs ? Qt::DownArrow : Qt::RightArrow);
 	}
+	settingsNeeded_ = needs;
 	settingsShown_ = true;
 }
 
@@ -486,12 +552,12 @@ Chip *Window::chipFor(const Source &s)
 	else if (s.state == QLatin1String("dropped"))
 		tip += QStringLiteral("\nPlays in Everything else for this stream: it isn't in your stream the same way.");
 	else if (s.state == QLatin1String("parked"))
-		tip += QStringLiteral("\n%1's YouTube source, until it's on.").arg(snap_.split.fader);
+		tip += QStringLiteral("\n%1's YouTube source. It plays in Everything else until the split is on.").arg(snap_.split.fader);
 	else if (s.state == QLatin1String("extra"))
 		tip += QStringLiteral("\n%1 takes one source per platform.").arg(snap_.split.fader);
 	else if (s.state == QLatin1String("unmixed"))
 		tip += QStringLiteral("\nPast the mixer's limit of 256 sources: always plays in Everything else.");
-	c->setToolTip(tip + QStringLiteral("\nRight-click or M: Move to…"));
+	c->setToolTip(tip + (s.lane >= 0 ? QStringLiteral("\nRight-click or M: Move to…  ·  ✕ or Delete: Everything else") : QStringLiteral("\nRight-click or M: Move to…")));
 	return c;
 }
 
@@ -545,7 +611,7 @@ void Window::applyLanes()
 			QString error;
 			if (index < snap_.faders.size() && !backend_->setSplit(snap_.faders[index].name, on, &error))
 				showFeedback(error);
-			refresh();
+			refreshTimer_->start();
 		});
 		connect(l, &Lane::youtubeTrackPicked, this, [this](int track) { backend_->setYoutubeTrack(track); });
 		lanes_.push_back(l);
@@ -571,7 +637,7 @@ void Window::applyLanes()
 			else if (s->lane == snap_.split.lane && s->uuid == snap_.split.youtube)
 				yt = c;
 			else
-				byLane[s->lane] << c;
+				byLane[s->lane] << c; // on the split fader: anything else saved there (a locked split)
 			newIn[s->lane] += s->isNew() ? 1 : 0;
 		} else {
 			rest << c;
@@ -580,7 +646,11 @@ void Window::applyLanes()
 	}
 	for (auto it = chips_.begin(); it != chips_.end();) {
 		if (!seen.contains(it.key())) {
-			delete it.value().data();
+			// Later, not now: this can run inside the chip's own click (✕ on a stale chip).
+			if (it.value()) {
+				it.value()->hide();
+				it.value()->deleteLater();
+			}
 			it = chips_.erase(it);
 		} else {
 			++it;
@@ -598,10 +668,9 @@ void Window::applyLanes()
 		Lane *l = lanes_[i];
 		const Fader &f = snap_.faders[i];
 		const bool isSplit = snap_.split.lane == i && !snap_.split.fader.isEmpty();
-		l->setFader(f, isSplit ? &snap_.split : nullptr);
+		l->setFader(f, isSplit ? &snap_.split : nullptr, i == n - 1);
 		if (isSplit) {
-			// Anything not chosen stays visible in Everything else (the model puts it there).
-			l->setSlots(tw, yt);
+			l->setSlots(tw, yt, byLane[i]);
 		} else {
 			l->setChips(byLane[i], newIn[i]);
 		}
@@ -618,6 +687,7 @@ void Window::applyLanes()
 		l->show();
 	}
 	rest_->setChips(rest, restNew);
+	rest_->setNote(firstLocked >= 0 ? QStringLiteral("plus alerts, transitions and the locked faders' sources") : QStringLiteral("plus alerts and transitions"));
 	lockedGroup_->setVisible(firstLocked >= 0);
 	if (firstLocked >= 0) {
 		lockedTitle_->setText(firstLocked == lastLocked ? QStringLiteral("Fader %1").arg(firstLocked + 1)
@@ -651,12 +721,14 @@ void Window::setFaders(const QStringList &names)
 	QString error;
 	if (!backend_->setFaders(names, &error))
 		showFeedback(error);
-	refresh();
+	// Not now: this runs inside a lane's own menu action, and the lane may be the one removed.
+	refreshTimer_->start();
 }
 
 void Window::showReview()
 {
 	review_->setSources(snap_);
+	review_->setConfirmation(QString(), false); // a confirmation from the lanes would be stale here
 	pages_->setCurrentWidget(review_);
 }
 
@@ -674,7 +746,9 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 	for (const auto &u : uuids)
 		if (const Source *s = snap_.find(u))
 			picked << s;
-	const QString who = picked.size() == 1 ? picked[0]->name : QStringLiteral("%1 sources").arg(picked.size());
+	// Names go into menu texts, where & would underline the next letter instead of showing.
+	auto esc = [](QString t) { return t.replace(QLatin1Char('&'), QStringLiteral("&&")); };
+	const QString who = picked.size() == 1 ? esc(picked[0]->name) : QStringLiteral("%1 sources").arg(picked.size());
 	auto *title = menu_->addAction(QStringLiteral("Move %1 to").arg(who));
 	title->setEnabled(false);
 	auto allIn = [&](int lane) {
@@ -702,13 +776,13 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 		if (snap_.split.lane == i && !snap_.split.fader.isEmpty()) {
 			bool onlyTw = picked.size() == 1 && picked[0]->uuid == snap_.split.twitch;
 			bool onlyYt = picked.size() == 1 && picked[0]->uuid == snap_.split.youtube;
-			add(QStringLiteral("%1  %2 · Twitch%3").arg(num, f.name, onlyTw ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("tw:") + f.name, !onlyTw);
-			add(QStringLiteral("%1  %2 · YouTube%3").arg(num, f.name, onlyYt ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("yt:") + f.name, !onlyYt);
+			add(QStringLiteral("%1  %2 · Twitch%3").arg(num, esc(f.name), onlyTw ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("tw:") + f.name, !onlyTw);
+			add(QStringLiteral("%1  %2 · YouTube%3").arg(num, esc(f.name), onlyYt ? QStringLiteral(" (it's here)") : QString()), QStringLiteral("yt:") + f.name, !onlyYt);
 			continue;
 		}
 		const bool here = allIn(i);
 		const QString suffix = here ? (picked.size() == 1 ? QStringLiteral(" (it's here)") : QStringLiteral(" (they're here)")) : QString();
-		add(QStringLiteral("%1  %2%3\t%4").arg(num, f.name, suffix).arg(count), QStringLiteral("f:") + f.name, !here);
+		add(QStringLiteral("%1  %2%3\t%4").arg(num, esc(f.name), suffix).arg(count), QStringLiteral("f:") + f.name, !here);
 	}
 	menu_->addSeparator();
 	bool allNew = !picked.isEmpty();
@@ -717,17 +791,19 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 	bool allRest = !picked.isEmpty();
 	for (const Source *s : picked)
 		allRest = allRest && s->lane < 0 && !s->isNew();
-	add(allNew ? QStringLiteral("0  Keep in Everything else") : QStringLiteral("0  Everything else%1\t%2").arg(allRest ? QStringLiteral(" (it's here)") : QString()).arg(snap_.countIn(-1)),
+	const QString restHere = picked.size() == 1 ? QStringLiteral(" (it's here)") : QStringLiteral(" (they're here)");
+	add(allNew ? QStringLiteral("0  Keep in Everything else") : QStringLiteral("0  Everything else%1\t%2").arg(allRest ? restHere : QString()).arg(snap_.countIn(-1)),
 	    QStringLiteral("x:rest"), !allRest);
 	if (!locked.isEmpty()) {
 		menu_->addSeparator();
 		for (int i : locked) {
 			const Fader &f = snap_.faders[i];
-			QAction *a = add(QStringLiteral("%1  %2 · locked: needs %3").arg(QString::number(i + 1), f.name, f.unlockPlan.isEmpty() ? QStringLiteral("a bigger plan") : f.unlockPlan),
+			QAction *a = add(QStringLiteral("%1  %2 · locked: needs %3").arg(QString::number(i + 1), esc(f.name), f.unlockPlan.isEmpty() ? QStringLiteral("a bigger plan") : f.unlockPlan),
 					 QStringLiteral("f:") + f.name, false);
 			a->setToolTip(QStringLiteral("Not in your plan, so it would play in Everything else."));
 		}
 	}
+	menu_->setToolTipsVisible(true);
 	menu_->setActiveAction(nullptr);
 	return menu_;
 }
@@ -842,6 +918,59 @@ void Window::keepOnScreen()
 	g.moveTop(std::clamp(g.top(), top, std::max(top, avail.bottom() - g.height() - (frame.bottom() - geometry().bottom()) + 1)));
 	if (g != geometry())
 		setGeometry(g);
+}
+
+// Focus a source's chip (after a move, wherever it is now), opening its lane if it's folded.
+void Window::focusChip(const QString &uuid)
+{
+	for (int i = -1; i < int(lanes_.size()); i++) {
+		Lane *l = lane(i);
+		Chip *c = l ? l->chip(uuid) : nullptr;
+		if (!c)
+			continue;
+		if (!l->expanded())
+			l->setExpanded(true);
+		l->reveal(c);
+		if (l->isLocked()) {
+			lockedBody_->show();
+			lockedToggle_->setArrowType(Qt::DownArrow);
+		}
+		c->setFocus(Qt::OtherFocusReason);
+		return;
+	}
+}
+
+// Tab goes through the window in reading order: the settings, the banner, then each lane's header
+// followed by its chips, Everything else, the locked faders, and Close.
+void Window::fixTabOrder()
+{
+	QVector<QWidget *> order{settingsToggle_, enabled_, key_, onlyLive_, bannerReview_};
+	auto addLane = [&](Lane *l) {
+		order << l->header();
+		for (Chip *c : l->tabChips())
+			order << c;
+	};
+	for (Lane *l : lanes_)
+		if (!l->isLocked())
+			addLane(l);
+	order << addFader_;
+	addLane(rest_);
+	order << lockedToggle_;
+	for (Lane *l : lanes_)
+		if (l->isLocked())
+			addLane(l);
+	order << close_;
+	for (int i = 1; i < order.size(); i++)
+		QWidget::setTabOrder(order[i - 1], order[i]);
+}
+
+bool Window::eventFilter(QObject *watched, QEvent *event)
+{
+	if ((watched == lockedTitle_ || watched == lockedWhy_) && event->type() == QEvent::MouseButtonRelease) {
+		lockedToggle_->click();
+		return true;
+	}
+	return QWidget::eventFilter(watched, event);
 }
 
 void Window::moveEvent(QMoveEvent *event)

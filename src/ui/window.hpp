@@ -20,6 +20,7 @@
 #include "model.hpp"
 
 #include <QByteArray>
+#include <QPixmap>
 #include <QHash>
 #include <QPointer>
 #include <QSize>
@@ -32,12 +33,16 @@ class QLabel;
 class QLineEdit;
 class QMenu;
 class QPushButton;
+class QScrollArea;
 class QStackedWidget;
 class QTimer;
 class QToolButton;
 class QVBoxLayout;
 
 namespace fdr {
+
+// A padlock glyph in a colour (also used by lanes).
+QPixmap lockPixmap(const QColor &color, qreal dpr);
 
 class Backend;
 class Chip;
@@ -77,6 +82,7 @@ signals:
 	void stateChanged();
 
 protected:
+	bool eventFilter(QObject *watched, QEvent *event) override;
 	void moveEvent(QMoveEvent *event) override;
 	void resizeEvent(QResizeEvent *event) override;
 	void showEvent(QShowEvent *event) override;
@@ -89,6 +95,8 @@ private:
 	};
 
 	void keepOnScreen();
+	void focusChip(const QString &uuid);
+	void fixTabOrder();
 	void buildStatus(QVBoxLayout *into);
 	void buildSettings(QVBoxLayout *into);
 	void applyStatus();
@@ -105,7 +113,8 @@ private:
 	QTimer *refreshTimer_;
 	QVector<Move> history_;
 	int pendingRename_ = -1;
-	bool settingsShown_ = false;
+	bool settingsShown_ = false, settingsNeeded_ = false;
+	QScrollArea *lanesScroll_ = nullptr;
 
 	QStackedWidget *pages_;
 	Review *review_;

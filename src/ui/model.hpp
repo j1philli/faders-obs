@@ -41,7 +41,8 @@ struct Fader {
 
 struct Source {
 	QString uuid, name, kind, kindName;
-	QString saved;    // "new", "rest", or the fader it was put on
+	QString saved;     // "new", "rest", or the fader it was put on
+	QString savedKind; // "new", "rest" or "fader" (a fader may be called "new")
 	QString state;    // new, rest, ok, locked, deleted, dropped, parked, extra, unmixed
 	QString platform; // on the split fader: "twitch" / "youtube"
 	int lane = -1;    // the fader it's listed under, -1 = Everything else

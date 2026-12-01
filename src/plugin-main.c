@@ -1618,6 +1618,22 @@ static void store_placement(obs_source_t *s, const char *to, enum fdr_platform p
 	pthread_mutex_unlock(&uplink_mu);
 }
 
+struct split_evict {
+	const char *fader;
+	enum fdr_platform platform;
+	obs_source_t *keep;
+};
+static bool evict_split_platform(void *param, obs_source_t *s)
+{
+	const struct split_evict *ev = param;
+	char name[FDR_STEM_NAME_MAX];
+	if (s == ev->keep || !is_audio_input(s) || saved_placement(s, name) != FDR_SAVED_FADER || astrcmpi(name, ev->fader) != 0 || platform_of(s) != ev->platform)
+		return true;
+	store_placement(s, "", FDR_PLATFORM_ALL);
+	fdr_log(LOG_INFO, "\"%s\" → Everything else (replaced as %s's %s source)", obs_source_get_name(s), ev->fader, ev->platform == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
+	return true;
+}
+
 // A platform pick for the split fader ("tw:<fader>" / "yt:<fader>", split.h): the source becomes
 // its Twitch (or YouTube) source; the one it had goes to Everything else.
 static bool place_split_source(obs_data_t *settings, obs_source_t *s, const char *value, struct dstr *error)
@@ -1640,15 +1656,10 @@ static bool place_split_source(obs_data_t *settings, obs_source_t *s, const char
 		fdr_log(LOG_INFO, "move of \"%s\" to %s refused: %s", s ? obs_source_get_name(s) : "?", value ? value : "(null)", fdr_split_reject_name(r));
 		return false;
 	}
-	struct split_sources had;
-	find_split_sources(fader, &had);
-	obs_source_t *before = p == FDR_PLATFORM_TWITCH ? had.tw : had.yt;
-	if (before && before != s) {
-		store_placement(before, "", FDR_PLATFORM_ALL);
-		fdr_log(LOG_INFO, "\"%s\" → Everything else (replaced as %s's %s source)", obs_source_get_name(before), fader, p == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
-	}
-	obs_source_release(had.tw);
-	obs_source_release(had.yt);
+	// Every other source of that platform saved on it goes to Everything else, not just the one the
+	// mixer picked (a duplicated source makes two), so the pick is the one the split uses.
+	struct split_evict ev = {fader, p, s};
+	obs_enum_sources(evict_split_platform, &ev);
 	store_placement(s, fader, p);
 	fdr_log(LOG_INFO, "\"%s\" → %s (%s)", obs_source_get_name(s), fader, p == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
 	return true;
@@ -1764,6 +1775,8 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struc
 		fdr_log(LOG_INFO, "fader \"%s\": one source list again", fader);
 	}
 	split_view_free(&v);
+	if (ok)
+		dstr_free(&move_feedback);
 	if (error_out)
 		dstr_move(error_out, &error);
 	else if (ok)
@@ -1988,6 +2001,8 @@ static bool panel_add_source(void *param, obs_source_t *s)
 		lane = -1;
 	}
 	obs_data_set_string(ps->data, "saved", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : name);
+	// A fader may be called "new" or "rest": this says which saved is.
+	obs_data_set_string(ps->data, "saved_kind", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : "fader");
 	obs_data_set_string(ps->data, "state", state_name);
 	obs_data_set_int(ps->data, "lane", lane);
 	obs_data_set_string(ps->data, "platform", fdr_platform_name(platform_of(s)));
@@ -2233,11 +2248,13 @@ bool fdr_panel_set_split(const char *fader, bool on, char *error, size_t error_s
 	obs_data_release(settings);
 	copy_error(error, error_size, &e);
 	dstr_free(&e);
+	if (!ok)
+		return false; // refused: nothing changed, nothing to save
 	// Saved and applied like any edit (the split fader's key is in the settings).
 	obs_data_t *none = obs_data_create();
 	panel_update(none);
 	obs_data_release(none);
-	return ok;
+	return true;
 }
 
 void fdr_panel_set_youtube_track(int track)
@@ -2298,7 +2315,10 @@ static void open_settings(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	os_atomic_inc_long(&dialog_opens);
-	fdr_window_show();
+	if (have_window)
+		fdr_window_show();
+	else if (frontend_loaded) // no Qt window to show (shouldn't happen inside OBS): the old one
+		obs_frontend_open_source_properties(settings_source);
 }
 
 // At startup: the first start opens Place your sources (every source is NEW), a release to

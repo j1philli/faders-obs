@@ -10,12 +10,15 @@
  */
 // Fader names as Tools → Faders checks one the streamer typed, without OBS (so the window and its
 // tests use the same rules): at most 24 UTF-16 units, the way the hub counts them (an emoji is
-// two); unique, ignoring case; never "Everything else"; not blank. Outer spaces don't count.
+// two), and at most 31 bytes of UTF-8, what the plugin stores (FDR_STEM_NAME_MAX), so accented
+// letters and emoji fit fewer; unique, ignoring ASCII case (as the plugin matches names); never
+// "Everything else"; not blank; no control characters or broken UTF-8. Outer spaces don't count.
 // A name that breaks a rule is refused with the rule, never cut to fit.
 #pragma once
 #include <stdbool.h>
 
 #define FDR_NAME_UNITS 24
+#define FDR_NAME_BYTES 31 // = FDR_STEM_NAME_MAX - 1 (uplink.h)
 
 enum fdr_name_problem {
 	FDR_NAME_OK,
@@ -23,6 +26,7 @@ enum fdr_name_problem {
 	FDR_NAME_TOO_LONG,
 	FDR_NAME_TAKEN,
 	FDR_NAME_RESERVED,
+	FDR_NAME_INVALID, // control characters or broken UTF-8
 };
 
 // `others`: the other faders' names (n_others of them; NULL when 0).
