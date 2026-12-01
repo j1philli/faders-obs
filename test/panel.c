@@ -211,6 +211,19 @@ static void scenario_moves(void)
 	result(ok && !strcmp(row("Spotify"), "new|new|-1"), "moves 4 Undo of a keep: NEW again", "%s", row("Spotify"));
 	ok = move(NULL, "f:Voice");
 	result(!ok && *error, "moves 5 a source that's gone: refused", "\"%s\"", error);
+	// Removed in OBS while something still holds it (a drag that started before): refused too.
+	obs_source_t *gone = make("ffmpeg_source", "Gone");
+	char gone_uuid[64];
+	snprintf(gone_uuid, sizeof(gone_uuid), "%s", uuid(gone));
+	obs_source_remove(gone);
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "uuid", gone_uuid);
+	calldata_set_string(&cd, "value", "f:Voice");
+	call("faders_panel_move", &cd);
+	ok = calldata_bool(&cd, "ok");
+	calldata_free(&cd);
+	result(!ok, "moves 5b a source removed in OBS (still referenced): refused", "ok %d", ok);
+	obs_source_release(gone);
 	ok = move(mic, "bogus");
 	result(!ok && !strcmp(row("Mic"), "Voice|ok|0"), "moves 6 not a placement value: refused", "\"%s\"", error);
 	drop(mic);

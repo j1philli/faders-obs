@@ -2179,7 +2179,9 @@ static void copy_error(char *out, size_t size, const struct dstr *e)
 bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size)
 {
 	obs_source_t *s = uuid && *uuid ? obs_get_source_by_uuid(uuid) : NULL;
-	if (s && !is_audio_input(s)) {
+	// Removed in OBS but still alive (something holds a reference): as good as gone. A drag that
+	// started before it was removed mustn't move it, or evict a split slot's live source for it.
+	if (s && (!is_audio_input(s) || obs_source_removed(s))) {
 		obs_source_release(s);
 		s = NULL;
 	}
