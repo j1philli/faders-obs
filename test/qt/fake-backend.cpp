@@ -60,7 +60,7 @@ Snapshot FakeBackend::snapshot()
 	s.onlyLive = onlyLive;
 	s.plan = plan;
 	s.allowance = allowance;
-	s.status.tone = Tone::Ok;
+	s.status.tone = statusTone;
 	s.status.title = QStringLiteral("Connected as testchannel");
 	s.status.detailHtml = QStringLiteral("No one is mixing yet.");
 	List l(faders, allowance);

@@ -63,17 +63,25 @@ static bool call(const char *proc, calldata_t *cd)
 
 static bool report_ok;
 static char *report, *report_error;
-static void build(bool names)
+static int report_sources, report_log_lines;
+static void build_with(bool names, bool no_log)
 {
 	calldata_t cd = {0};
 	calldata_set_bool(&cd, "names", names);
+	calldata_set_bool(&cd, "no_log", no_log);
 	bool have = call("faders_debug_report", &cd);
 	report_ok = have && calldata_bool(&cd, "ok");
 	bfree(report);
 	bfree(report_error);
 	report = bstrdup(have && calldata_string(&cd, "report") ? calldata_string(&cd, "report") : "");
 	report_error = bstrdup(have && calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
+	report_sources = (int)calldata_int(&cd, "sources");
+	report_log_lines = (int)calldata_int(&cd, "log_lines");
 	calldata_free(&cd);
+}
+static void build(bool names)
+{
+	build_with(names, false);
 }
 static bool has(const char *needle)
 {
@@ -152,6 +160,15 @@ int main(void)
 	result(report_ok && !has("Podcast Mic") && !has("Spotify") && !has("Voice") && has("Source 1") && has("Fader 1") && json, "names off: no source or fader name anywhere", "ok %d, Podcast Mic %d, Spotify %d, Voice %d",
 	       report_ok, has("Podcast Mic"), has("Spotify"), has("Voice"));
 	obs_data_release(json);
+
+	// Tools → Faders' dialog: the plugin log can be left out, and it says how many sources and
+	// log lines there are.
+	build_with(true, false);
+	int lines_on = report_log_lines;
+	result(report_ok && report_sources == 2 && lines_on > 0 && has("**Recent plugin log**"), "the dialog's counts: sources and log lines", "%d sources, %d log lines", report_sources, lines_on);
+	build_with(true, true);
+	result(report_ok && !has("**Recent plugin log**") && !has("loaded (version ") && report_log_lines == 0 && has("**Voice**: Podcast Mic"), "log off: no log lines, the rest as before",
+	       "ok %d, log section %d, %d log lines", report_ok, has("**Recent plugin log**"), report_log_lines);
 
 	// Fail closed.
 	obs_source_t *leaky = make("leaky_" FAKE_KEY, "Leaky");
