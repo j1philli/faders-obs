@@ -77,8 +77,8 @@ public:
 	QLineEdit *renameField() const { return renameEdit_; }
 
 	// Drops, for the header and the split fader's slots as well as the lane (src/ui/lane.cpp).
-	void dragEntered(QDragEnterEvent *e, const QString &platform, bool header);
-	void dragMoved(QDragMoveEvent *e, const QString &platform);
+	void dragEntered(QDragEnterEvent *e, const QString &platform, bool header, QWidget *over = nullptr);
+	void dragMoved(QDragMoveEvent *e, const QString &platform, QWidget *over = nullptr);
 	void dragLeft();
 	void dropped(QDropEvent *e, const QString &platform);
 
@@ -95,6 +95,7 @@ signals:
 	void dropRequested(int index, const QStringList &uuids, const QString &platform);
 	// Where a drag is over the lanes now (global), for auto-scroll.
 	void dragHover(const QPoint &globalPos);
+	void dragLeftLane();
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;

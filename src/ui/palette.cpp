@@ -16,6 +16,7 @@
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QItemSelectionModel>
+#include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
@@ -173,7 +174,7 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	v->addWidget(title_);
 	search_ = new QLineEdit(this);
 	search_->setObjectName(QStringLiteral("search"));
-	search_->setPlaceholderText(QStringLiteral("Search sources or scenes…  (Ctrl+F)"));
+	search_->setPlaceholderText(QStringLiteral("Search sources or scenes…  (%1)").arg(QKeySequence(QKeySequence::Find).toString(QKeySequence::NativeText)));
 	search_->setClearButtonEnabled(true);
 	search_->setAccessibleName(QStringLiteral("Search sources or scenes"));
 	connect(search_, &QLineEdit::textChanged, this, &SourcesPalette::applyFilter);

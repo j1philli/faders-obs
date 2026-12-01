@@ -220,7 +220,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	cb->addWidget(lastMove_, 1);
 	lanesUndo_ = new QPushButton(QStringLiteral("Undo"), confirmBar_);
 	lanesUndo_->setObjectName(QStringLiteral("lanesUndo"));
-	lanesUndo_->setToolTip(QStringLiteral("Ctrl+Z"));
+	lanesUndo_->setToolTip(QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText));
 	lanesUndo_->setAutoDefault(false);
 	connect(lanesUndo_, &QPushButton::clicked, this, &Window::undo);
 	cb->addWidget(lanesUndo_);
@@ -276,6 +276,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	connect(rest_, &Lane::newTagClicked, this, &Window::showReview);
 	connect(rest_, &Lane::dropRequested, this, &Window::dropOnLane);
 	connect(rest_, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
+	connect(rest_, &Lane::dragLeftLane, this, &Window::stopAutoScroll);
 	lv->addWidget(rest_);
 
 	// Faders past the plan: one dashed, locked row (c-refined-1, 6).
@@ -331,6 +332,8 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 		lockedBody_->setVisible(!lockedBody_->isVisible());
 		lockedToggle_->setText(lockedBody_->isVisible() ? QStringLiteral("▾") : QStringLiteral("▸"));
 	});
+	lockedGroup_->setAcceptDrops(true);
+	lockedGroup_->installEventFilter(this);
 	// The whole row opens it, not just the arrow.
 	lockedTitle_->installEventFilter(this);
 	lockedWhy_->installEventFilter(this);
@@ -641,7 +644,7 @@ Chip *Window::chipFor(const Source &s)
 	QPointer<Chip> &c = chips_[s.uuid];
 	if (!c) {
 		c = new Chip(s.uuid, this);
-		connect(c, &Chip::menuRequested, this, [this](const QString &uuid, const QPoint &at) { moveMenu({uuid})->popup(at); });
+		connect(c, &Chip::menuRequested, this, [this](const QString &uuid, const QPoint &at) { moveMenu(selected_.contains(uuid) ? selected_ : QStringList{uuid})->popup(at); });
 		connect(c, &Chip::removeRequested, this, [this](const QString &uuid) { moveSources({uuid}, QStringLiteral("x:rest")); });
 		connect(c, &Chip::clicked, this, &Window::selectChip);
 		connect(c, &Chip::toggleRequested, this, [this](const QString &uuid) { selectChip(uuid, Qt::ControlModifier); });
@@ -655,7 +658,11 @@ Chip *Window::chipFor(const Source &s)
 				setSelection(all);
 			}
 		});
-		connect(c, &Chip::dragRequested, this, [this](const QString &uuid) { startDrag(selected_.contains(uuid) ? selected_ : QStringList{uuid}); });
+		connect(c, &Chip::dragRequested, this, [this](const QString &uuid) {
+			// Out of the chip's own mouse event: a refresh during the drag may delete that chip.
+			const QStringList what = selected_.contains(uuid) ? selected_ : QStringList{uuid};
+			QTimer::singleShot(0, this, [this, what] { startDrag(what); });
+		});
 	}
 	QString where;
 	if (s.lane >= 0 && s.lane < snap_.faders.size())
@@ -738,6 +745,7 @@ void Window::applyLanes()
 		connect(l, &Lane::youtubeTrackPicked, this, [this](int track) { backend_->setYoutubeTrack(track); });
 		connect(l, &Lane::dropRequested, this, &Window::dropOnLane);
 		connect(l, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
+		connect(l, &Lane::dragLeftLane, this, &Window::stopAutoScroll);
 		lanes_.push_back(l);
 	}
 
@@ -1016,8 +1024,13 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 		const Source *s = snap_.find(u);
 		if (value == QLatin1String("x:rest") && s && s->lane < 0 && !s->isNew())
 			continue;
+		// Already there (a number key on its own fader, a drop on its own lane): not a move, no Undo.
+		if (s && value != QLatin1String("x:rest") && value != QLatin1String("x:new") && snap_.placementValue(u) == value)
+			continue;
 		uuids << u;
 	}
+	if (uuids.isEmpty())
+		return true;
 	// The source a split slot holds now goes to Everything else when another takes the slot:
 	// remember it, so Undo puts it back.
 	QString occupant;
@@ -1230,6 +1243,7 @@ void Window::selectChip(const QString &uuid, Qt::KeyboardModifiers mods)
 		QStringList s = selected_;
 		if (!s.removeOne(uuid))
 			s << uuid;
+		anchor_ = uuid;
 		setSelection(s);
 		return;
 	}
@@ -1275,10 +1289,12 @@ void Window::navigateFrom(const QString &uuid, int dx, int dy, bool extend)
 		target = best;
 		if (!target && dy < 0)
 			target = l->header();
-		if (!target && dy > 0) {
-			const int next = l->index() + 1;
-			if (Lane *n = next < lanes_.size() ? lanes_[next] : rest_; n && n != l)
-				target = n->header();
+		if (!target && dy > 0 && l != rest_) {
+			for (int next = l->index() + 1; next <= int(lanes_.size()) && !target; next++) {
+				Lane *n = next < lanes_.size() ? lanes_[next] : rest_;
+				if (n->isVisibleTo(this) && n->header()->isVisibleTo(this))
+					target = n->header();
+			}
 		}
 	}
 	if (!target)
@@ -1354,6 +1370,11 @@ bool Window::handleKey(QKeyEvent *e, bool fromPalette)
 	QWidget *focus = QApplication::focusWidget();
 	if (qobject_cast<QLineEdit *>(focus) || (qobject_cast<QComboBox *>(focus) && static_cast<QComboBox *>(focus)->isEditable()))
 		return false;
+	// The move keys are for the lanes and the Sources list: not a checkbox in the settings, not
+	// Place your sources' buttons (they act on what's selected, which isn't on screen there).
+	const bool inLanes = pages_->currentIndex() == 0 && lanesScroll_->isAncestorOf(focus);
+	if (!fromPalette && !inLanes && !e->matches(QKeySequence::Find) && e->key() != Qt::Key_Escape)
+		return false;
 	const auto mods = e->modifiers() & ~Qt::KeypadModifier;
 	const int key = e->key();
 	if (mods == Qt::NoModifier || mods == Qt::ShiftModifier) {
@@ -1361,7 +1382,8 @@ bool Window::handleKey(QKeyEvent *e, bool fromPalette)
 			moveToNumber(keyTargets(fromPalette), key - Qt::Key_0);
 			return true;
 		}
-		if ((key == Qt::Key_0 || key == Qt::Key_Delete) && mods == Qt::NoModifier) {
+		// Delete, and Backspace: the key labelled "delete" on a Mac.
+		if ((key == Qt::Key_0 || key == Qt::Key_Delete || key == Qt::Key_Backspace) && mods == Qt::NoModifier) {
 			moveToNumber(keyTargets(fromPalette), 0);
 			return true;
 		}
@@ -1399,6 +1421,7 @@ bool Window::handleKey(QKeyEvent *e, bool fromPalette)
 		// In a lane with a filter, its filter; otherwise the Sources search.
 		for (int i = -1; i < int(lanes_.size()); i++)
 			if (Lane *l = lane(i); l->isAncestorOf(focus) && l->filterField()) {
+				l->setExpanded(true); // its filter is in its body
 				l->filterField()->setFocus(Qt::ShortcutFocusReason);
 				return true;
 			}
@@ -1475,6 +1498,27 @@ void Window::stopAutoScroll()
 
 bool Window::eventFilter(QObject *watched, QEvent *event)
 {
+	// The collapsed locked row: a drop there is refused, and it says why.
+	if (watched == lockedGroup_ && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)) {
+		auto *e = static_cast<QDragMoveEvent *>(event);
+		if (sourcesFromMime(e->mimeData()).isEmpty())
+			return false;
+		if (event->type() == QEvent::DragEnter) {
+			e->accept();
+			lockedWhy_->setText(QStringLiteral("Can't drop here: %1").arg(lockedWhy_->text()));
+		} else {
+			e->ignore();
+		}
+		autoScrollAt(lanesScroll_->viewport()->mapFrom(lockedGroup_, e->position().toPoint()));
+		return true;
+	}
+	if (watched == lockedGroup_ && (event->type() == QEvent::DragLeave || event->type() == QEvent::Drop)) {
+		lockedWhy_->setText(lockedWhy_->text().remove(QStringLiteral("Can't drop here: ")));
+		if (event->type() == QEvent::Drop)
+			static_cast<QDropEvent *>(event)->ignore();
+		stopAutoScroll();
+		return true;
+	}
 	if (watched == palette_->view() && event->type() == QEvent::KeyPress) {
 		if (handleKey(static_cast<QKeyEvent *>(event), true))
 			return true;
@@ -1486,7 +1530,11 @@ bool Window::eventFilter(QObject *watched, QEvent *event)
 			auto *e = static_cast<QDragMoveEvent *>(event);
 			if (sourcesFromMime(e->mimeData()).isEmpty())
 				break;
-			e->accept();
+			// Taken (so it keeps arriving, for auto-scroll), but between lanes nothing is dropped.
+			if (event->type() == QEvent::DragEnter)
+				e->accept();
+			else
+				e->ignore();
 			autoScrollAt(e->position().toPoint());
 			return true;
 		}
