@@ -194,6 +194,8 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	palette_->setContentsMargins(10, 9, 9, 9);
 	connect(palette_, &SourcesPalette::moveMenuRequested, this, [this](const QStringList &uuids, const QPoint &at) { moveMenu(uuids)->popup(at); });
 	palette_->view()->installEventFilter(this); // its keys: numbers, 0, M, N, Ctrl+Z… before its type-ahead
+	connect(palette_, &SourcesPalette::dragStarted, this, &Window::beginDrag);
+	connect(palette_, &SourcesPalette::dragFinished, this, &Window::endDrag);
 	split->addWidget(palette_);
 
 	auto *lanesColumn = new QWidget(lanesPage);
@@ -373,7 +375,10 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 			return;
 		}
 		QScrollBar *bar = lanesScroll_->verticalScrollBar();
+		const int was = bar->value();
 		bar->setValue(bar->value() + speed);
+		if (bar->value() != was)
+			movedUnderDrag_ = true; // what's under the pointer changed without a drag move
 	});
 	split->addWidget(lanesColumn, 1);
 	lp->addLayout(split, 1);
@@ -530,6 +535,12 @@ void Window::buildSettings(QVBoxLayout *into)
 void Window::refresh()
 {
 	refreshTimer_->stop();
+	// Not during a drag: QDrag::exec runs its own event loop, and rebuilding now would delete or
+	// move the chip (or reset the list) the drag started from. Once it's over.
+	if (dragging_) {
+		refreshPending_ = true;
+		return;
+	}
 	// Keep keyboard focus on the same source, wherever it moved to.
 	QString focusedChip;
 	if (auto *c = qobject_cast<Chip *>(QApplication::focusWidget()); c && isAncestorOf(c))
@@ -744,6 +755,10 @@ void Window::applyLanes()
 		});
 		connect(l, &Lane::youtubeTrackPicked, this, [this](int track) { backend_->setYoutubeTrack(track); });
 		connect(l, &Lane::dropRequested, this, &Window::dropOnLane);
+		connect(l, &Lane::expandedChanged, this, [this] {
+			if (dragging_ || autoScrollY_ >= 0)
+				movedUnderDrag_ = true;
+		});
 		connect(l, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
 		connect(l, &Lane::dragLeftLane, this, &Window::stopAutoScroll);
 		lanes_.push_back(l);
@@ -1377,6 +1392,10 @@ bool Window::handleKey(QKeyEvent *e, bool fromPalette)
 		return false;
 	const auto mods = e->modifiers() & ~Qt::KeypadModifier;
 	const int key = e->key();
+	// A held key repeats: one move per press, not one per repeat (each would be an Undo step).
+	const bool moveKey = (key >= Qt::Key_0 && key <= Qt::Key_9) || key == Qt::Key_Delete || key == Qt::Key_Backspace;
+	if (e->isAutoRepeat() && (moveKey || e->matches(QKeySequence::Undo)))
+		return true;
 	if (mods == Qt::NoModifier || mods == Qt::ShiftModifier) {
 		if (key >= Qt::Key_1 && key <= Qt::Key_9 && mods == Qt::NoModifier) {
 			moveToNumber(keyTargets(fromPalette), key - Qt::Key_0);
@@ -1461,12 +1480,51 @@ void Window::startDrag(const QStringList &uuids)
 		p.drawText(QRect(0, 0, int(ghost.width() / dpr), int(ghost.height() / dpr)), Qt::AlignCenter, label);
 	}
 	drag->setPixmap(ghost);
-	drag->exec(Qt::MoveAction); // Esc cancels
-	stopAutoScroll();
+	beginDrag();
+	drag->exec(Qt::MoveAction | Qt::CopyAction, Qt::MoveAction); // Esc cancels
+	endDrag();
 }
 
-void Window::dropOnLane(int index, const QStringList &uuids, const QString &platform)
+void Window::beginDrag()
 {
+	dragging_ = true;
+	movedUnderDrag_ = false;
+}
+
+void Window::endDrag()
+{
+	dragging_ = false;
+	movedUnderDrag_ = false;
+	stopAutoScroll();
+	if (refreshPending_) {
+		refreshPending_ = false;
+		refresh();
+	}
+}
+
+void Window::dropOnLane(int reportedIndex, const QStringList &uuids, const QString &reportedPlatform)
+{
+	int index = reportedIndex;
+	QString platform = reportedPlatform;
+	// The lanes moved under a still pointer (auto-scroll, a lane springing open): Qt hands the drop
+	// to the widget under it at the last move, which may no longer be. Go by what's under it now.
+	if (movedUnderDrag_) {
+		for (QWidget *w = QApplication::widgetAt(QCursor::pos()); w; w = w->parentWidget()) {
+			if (w->property("platform").isValid() && platform.isEmpty())
+				platform = w->property("platform").toString();
+			if (auto *l = qobject_cast<Lane *>(w)) {
+				index = l->index();
+				if (index != reportedIndex && !w->property("platform").isValid())
+					platform = reportedIndex == index ? reportedPlatform : platform;
+				break;
+			}
+			if (w == lockedGroup_) // the folded locked row: refused
+				return;
+		}
+		if (Lane *l = lane(index); !l || (l->isLocked()))
+			return;
+	}
+	movedUnderDrag_ = false;
 	stopAutoScroll();
 	if (index < 0) {
 		moveSources(uuids, QStringLiteral("x:rest"));

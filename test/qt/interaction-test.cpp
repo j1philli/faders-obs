@@ -17,6 +17,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMimeData>
+#include <QPointer>
 #include <QScrollArea>
 #include <QScrollBar>
 
@@ -403,6 +404,44 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Spotify"))->platform, QStringLiteral("twitch"));
 		// Two at once can't fill one slot.
 		QVERIFY(!dropOn(w.lane(2)->slotFor(QStringLiteral("youtube")), QPoint(5, 5), {uuid(b, "Raid alert"), uuid(b, "Alert Box")}));
+	}
+
+	// ── Review fixes (Grok) ────────────────────────────────────────────────────────────
+	void nothingIsRebuiltUnderADrag()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QPointer<fdr::Chip> mic = w.lane(0)->chip(uuid(b, "Mic"));
+		emit w.sourcesPalette()->dragStarted(); // a drag from the list is under way
+		b.add(QStringLiteral("New mic"), QStringLiteral("coreaudio_input_capture"));
+		b.byName(QStringLiteral("Mic"))->fader = QStringLiteral("Game"); // and something moved meanwhile
+		b.notify();
+		QTest::qWait(120);
+		QCOMPARE(w.lane(-1)->count(), 3); // not yet: the window isn't rebuilt mid-drag
+		QCOMPARE(w.lane(0)->chip(uuid(b, "Mic")), mic.data());
+		emit w.sourcesPalette()->dragFinished();
+		QTRY_COMPARE(w.lane(-1)->count(), 4); // then it catches up at once
+		QVERIFY(w.lane(1)->chip(uuid(b, "Mic")));
+	}
+
+	void aHeldKeyMovesOnce()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *spotify = nullptr;
+		w.lane(-1)->setExpanded(true);
+		spotify = w.lane(-1)->chip(uuid(b, "Spotify"));
+		spotify->setFocus();
+		QTest::keyClick(spotify, Qt::Key_2);
+		QCOMPARE(b.moves, 1);
+		QKeyEvent repeat(QEvent::KeyPress, Qt::Key_3, Qt::NoModifier, QStringLiteral("3"), true);
+		QApplication::sendEvent(QApplication::focusWidget(), &repeat);
+		QCOMPARE(b.moves, 1); // the repeat moved nothing (and added no Undo step)
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Game"));
 	}
 
 	// ── Review fixes (Fable) ───────────────────────────────────────────────────────────

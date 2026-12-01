@@ -503,9 +503,12 @@ int Lane::chipCount() const
 
 void Lane::setExpanded(bool on)
 {
+	const bool changed = expanded_ != on;
 	expanded_ = on;
 	body_->setVisible(on);
 	updateHeader();
+	if (changed)
+		emit expandedChanged(); // what's below it moves (a drag over it may now be over another lane)
 }
 
 void Lane::applyVisibility()

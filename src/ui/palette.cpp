@@ -28,6 +28,15 @@
 
 namespace fdr {
 
+// Says when a drag from the list starts and ends: while it's on, the window doesn't rebuild the
+// list under it (QDrag::exec runs its own event loop).
+void SourcesView::startDrag(Qt::DropActions supported)
+{
+	emit dragStarted();
+	QTreeView::startDrag(supported);
+	emit dragFinished();
+}
+
 enum Role { UuidRole = Qt::UserRole + 1, NewRole, LaneRole, ScenesRole };
 enum Show { ShowAll, ShowNew, ShowOnFaders, ShowRest };
 
@@ -113,7 +122,8 @@ public:
 				uuids << i.data(UuidRole).toString();
 		return sourcesMimeData(uuids);
 	}
-	Qt::DropActions supportedDragActions() const override { return Qt::MoveAction; }
+	// Copy, as far as Qt is concerned: after a "move" a list view removes the dragged rows itself.
+	Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
 
 private:
 	QVector<Source> rows_;
@@ -192,7 +202,9 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	auto *proxy = new SourcesFilter(this);
 	proxy->setSourceModel(model_);
 	proxy_ = proxy;
-	view_ = new QTreeView(this);
+	view_ = new SourcesView(this);
+	connect(static_cast<SourcesView *>(view_), &SourcesView::dragStarted, this, &SourcesPalette::dragStarted);
+	connect(static_cast<SourcesView *>(view_), &SourcesView::dragFinished, this, &SourcesPalette::dragFinished);
 	view_->setObjectName(QStringLiteral("sourcesList"));
 	view_->setModel(proxy_);
 	view_->setRootIsDecorated(false);
@@ -202,7 +214,7 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	view_->setDragEnabled(true);
 	view_->setItemDelegateForColumn(0, new CheckDelegate(view_));
 	view_->setDragDropMode(QAbstractItemView::DragOnly);
-	view_->setDefaultDropAction(Qt::MoveAction);
+	view_->setDefaultDropAction(Qt::CopyAction);
 	view_->setContextMenuPolicy(Qt::CustomContextMenu);
 	view_->setAccessibleName(QStringLiteral("Sources"));
 	view_->header()->setStretchLastSection(true);
