@@ -74,7 +74,7 @@ protected:
 	{
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing);
-		const Theme t = Theme::from(palette());
+		const Theme &t = Theme::cached(palette());
 		p.setPen(Qt::NoPen);
 		p.setBrush(t.border);
 		p.drawRoundedRect(QRectF(rect()), 2, 2);
@@ -136,15 +136,11 @@ protected:
 		QWidget::paintEvent(e);
 		if (hasFocus()) { // the theme's ring (readable on every theme, theme.cpp)
 			QPainter p(this);
-			p.setPen(QPen(Theme::from(palette()).focus, 2));
+			p.setPen(QPen(Theme::cached(palette()).focus, 2));
 			p.drawRect(rect().adjusted(1, 1, -1, -1));
 		}
 	}
 
-public:
-	bool expanded() const { return lane_->expanded(); }
-	void toggle() { lane_->setExpanded(!lane_->expanded()); }
-	void menu() { lane_->openMenu(mapToGlobal(QPoint(0, height()))); }
 	void focusInEvent(QFocusEvent *e) override
 	{
 		update();
@@ -155,6 +151,11 @@ public:
 		update();
 		QWidget::focusOutEvent(e);
 	}
+
+public:
+	bool expanded() const { return lane_->expanded(); }
+	void toggle() { lane_->setExpanded(!lane_->expanded()); }
+	void menu() { lane_->openMenu(mapToGlobal(QPoint(0, height()))); }
 
 private:
 	Lane *lane_;
@@ -182,7 +183,11 @@ public:
 		if (name == pressAction())
 			header()->toggle();
 		else if (name == showMenuAction())
+#ifdef Q_OS_WIN
+			header()->toggle(); // UIA's Expand/Collapse is showMenu in Qt: it opens and closes the lane (the ⋯ button is the menu)
+#else
 			header()->menu();
+#endif
 	}
 	QStringList keyBindingsForAction(const QString &name) const override
 	{
@@ -307,6 +312,7 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	renameHint_->hide();
 	h->addWidget(renameHint_);
 	lockGlyph_ = new QLabel(header_);
+	lockGlyph_->setObjectName(QStringLiteral("laneLock"));
 	lockGlyph_->setAccessibleName(QStringLiteral("Locked"));
 	lockGlyph_->hide();
 	h->addWidget(lockGlyph_);
@@ -442,7 +448,7 @@ void Lane::setFader(const Fader &f, const SplitView *split, bool last)
 	lockTag_->setVisible(locked_);
 	lockGlyph_->setVisible(locked_);
 	if (locked_ && lockGlyph_->pixmap().isNull())
-		lockGlyph_->setPixmap(lockPixmap(palette().color(QPalette::WindowText), devicePixelRatioF()));
+		updateLockGlyph();
 	lockTag_->setText(f.unlockPlan.isEmpty() ? QStringLiteral("Locked") : QStringLiteral("Locked: needs %1").arg(f.unlockPlan));
 	slots_->setVisible(split_);
 	chipsBox_->setVisible(!split_);
@@ -597,8 +603,17 @@ void Lane::updateHeader()
 				     : split_     ? QStringLiteral("%1 level, Twitch side").arg(fader_.name)
 						  : QStringLiteral("%1 level").arg(fader_.name));
 	meterBar_->setNote(split_ ? QStringLiteral(" (Twitch side; the YouTube source's level is on its chip)") : QString());
-	header_->setAccessibleName(QStringLiteral("%1, %2%3%4, %5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
-								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
+	// Open or closed is a state (HeaderAccessible); VoiceOver doesn't always say it for a button,
+	// so on macOS the name says it too (NVDA would say it twice).
+	auto stateWords = [this] {
+#ifdef Q_OS_MACOS
+		return expanded_ ? QStringLiteral(", expanded") : QStringLiteral(", collapsed");
+#else
+		return QString();
+#endif
+	};
+	header_->setAccessibleName(QStringLiteral("%1, %2%3%4%5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
+								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), stateWords()));
 }
 
 int Lane::chipCount() const
@@ -607,6 +622,19 @@ int Lane::chipCount() const
 	for (const auto &c : chips_)
 		n += c && !c->isHidden() ? 1 : 0;
 	return n;
+}
+
+void Lane::updateLockGlyph()
+{
+	lockGlyph_->setPixmap(lockPixmap(Theme::cached(palette()).lock, devicePixelRatioF()));
+}
+
+void Lane::changeEvent(QEvent *e)
+{
+	QFrame::changeEvent(e);
+	// A theme switch or a move to a screen of another scale: the lock in the new colour, sharp.
+	if ((e->type() == QEvent::PaletteChange || e->type() == QEvent::DevicePixelRatioChange) && locked_)
+		updateLockGlyph();
 }
 
 void Lane::setExpanded(bool on)

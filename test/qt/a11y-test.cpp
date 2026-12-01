@@ -22,10 +22,24 @@ using fdr::test::FakeBackend;
 
 namespace {
 QStringList heard;
+QList<QAccessible::AnnouncementPoliteness> politeness;
+QList<QPair<QObject *, QAccessible::State>> stateChanges;
 void listen(QAccessibleEvent *e)
 {
-	if (e->type() == QAccessible::Announcement)
-		heard << static_cast<QAccessibleAnnouncementEvent *>(e)->message();
+	if (e->type() == QAccessible::Announcement) {
+		auto *a = static_cast<QAccessibleAnnouncementEvent *>(e);
+		heard << a->message();
+		politeness << a->politeness();
+	}
+	if (e->type() == QAccessible::StateChanged)
+		stateChanges << qMakePair(e->object(), static_cast<QAccessibleStateChangeEvent *>(e)->changedStates());
+}
+bool stateChanged(QObject *o, std::nullptr_t)
+{
+	for (const auto &c : stateChanges)
+		if (c.first == o)
+			return true;
+	return false;
 }
 // Pixels that differ between two grabs of the same widget.
 int differing(const QImage &a, const QImage &b)
@@ -78,15 +92,21 @@ private slots:
 		QVERIFY(a->state().selectable);
 		QVERIFY(a->state().focusable);
 		QVERIFY(!a->state().selected);
+		stateChanges.clear();
 		mic->setSelected(true);
 		QVERIFY(a->state().selected); // a state, not only words in the name
+		QVERIFY(!stateChanges.isEmpty() && stateChanges.last().first == mic && stateChanges.last().second.selected); // and screen readers are told
 		// Its actions: press selects it, the menu moves it.
 		QAccessibleActionInterface *act = a->actionInterface();
 		QVERIFY(act);
 		QVERIFY(act->actionNames().contains(QAccessibleActionInterface::toggleAction()));
 		QVERIFY(act->actionNames().contains(QAccessibleActionInterface::showMenuAction()));
+		QVERIFY(act->actionNames().contains(QAccessibleActionInterface::pressAction())); // Windows' Invoke
 		w.clearSelection();
 		act->doAction(QAccessibleActionInterface::toggleAction());
+		QCOMPARE(w.selectedChips(), QStringList{uuid(b, "Mic")});
+		w.clearSelection();
+		act->doAction(QAccessibleActionInterface::pressAction());
 		QCOMPARE(w.selectedChips(), QStringList{uuid(b, "Mic")});
 	}
 
@@ -106,9 +126,11 @@ private slots:
 		QCOMPARE(bool(a->state().collapsed), !voice->expanded());
 		const bool was = voice->expanded();
 		QVERIFY(a->actionInterface());
+		stateChanges.clear();
 		a->actionInterface()->doAction(QAccessibleActionInterface::pressAction());
 		QCOMPARE(voice->expanded(), !was);
 		QCOMPARE(bool(a->state().expanded), !was);
+		QVERIFY(stateChanged(voice->header(), nullptr)); // screen readers are told it opened or closed
 	}
 
 	void aMoveIsSaidOutLoud()
@@ -121,6 +143,8 @@ private slots:
 		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("f:Music")));
 		QVERIFY2(!heard.isEmpty() && heard.last().contains(QStringLiteral("Spotify")) && heard.last().contains(QStringLiteral("Music")), qPrintable(heard.join(QStringLiteral(" | "))));
 		QCOMPARE(heard.last(), w.findChild<QLabel *>(QStringLiteral("lastMove"))->text()); // what the bar says
+		QCOMPARE(heard.size(), 1); // once
+		QCOMPARE(politeness.last(), QAccessible::AnnouncementPoliteness::Polite);
 		heard.clear();
 		QVERIFY(w.undo());
 		QVERIFY2(!heard.isEmpty() && heard.last().startsWith(QStringLiteral("Undone")), qPrintable(heard.join(QStringLiteral(" | "))));
@@ -128,6 +152,11 @@ private slots:
 		heard.clear();
 		QVERIFY(!w.moveSources({uuid(b, "Spotify")}, QStringLiteral("f:No such fader")));
 		QVERIFY2(!heard.isEmpty() && heard.last() == w.findChild<QLabel *>(QStringLiteral("feedback"))->text(), qPrintable(heard.join(QStringLiteral(" | "))));
+		QCOMPARE(politeness.last(), QAccessible::AnnouncementPoliteness::Assertive);
+		// Part moved, part refused: one announcement with both, so the refusal doesn't cut off the move.
+		heard.clear();
+		QVERIFY(!w.moveSources({uuid(b, "Spotify"), QStringLiteral("no-such-uuid")}, QStringLiteral("f:Music")));
+		QVERIFY2(heard.size() == 1 && heard[0].contains(QStringLiteral("Spotify")) && heard[0].contains(QStringLiteral("Not moved")), qPrintable(heard.join(QStringLiteral(" | "))));
 	}
 
 	void focusHasARingYouCanSee()

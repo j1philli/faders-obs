@@ -22,8 +22,13 @@ namespace fdr {
 struct Theme {
 	bool dark = true;
 	QColor win, base, alt, btn, text, text2, muted, border, border2, hi, hiSoft, hiText, focus, fresh, lock, chip, chipBorder, live, ok, warn, err;
+	// The status and callout tones (Tone: neutral, ok, warn, error, info): an edge (the status
+	// dot, a callout's left bar) readable on the window and on its fill.
+	QColor toneEdge[5], toneFill[5];
 
 	static Theme from(const QPalette &p);
+	// The same, worked out once per palette (painting at meter rate shouldn't redo the maths).
+	static const Theme &cached(const QPalette &p);
 	// The window's style sheet: frames, bars, lanes and tags, by object name.
 	QString styleSheet() const;
 };

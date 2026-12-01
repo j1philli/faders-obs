@@ -10,6 +10,7 @@
 // meters 3:1), and switching theme while it's open restyles it and its Debug info dialog.
 #include <QtTest/QtTest>
 #include <QApplication>
+#include <QLabel>
 #include <QPushButton>
 
 #include "fake-backend.hpp"
@@ -85,17 +86,28 @@ private slots:
 			{"muted text on a lane", t.muted, t.alt, 4.5},
 			{"NEW on a lane", t.fresh, t.alt, 4.5},
 			{"NEW on a chip", t.fresh, t.chip, 4.5},
+			{"NEW (Upgrade…) on the window", t.fresh, t.win, 4.5},
+			{"NEW on the banner", t.fresh, t.hiSoft, 4.5},
 			{"a selected chip's text", t.hiText, t.hi, 4.5},
 			{"the focus ring on the window", t.focus, t.win, 3},
 			{"the focus ring on a chip", t.focus, t.chip, 3},
 			{"the focus ring on a lane", t.focus, t.alt, 3},
 			{"LIVE", QColor(Qt::white), t.live, 4.5},
 			{"an error", t.err, t.win, 4.5},
+			{"a meter (ok) on its track", t.ok, t.border, 3},
+			{"a meter (loud) on its track", t.warn, t.border, 3},
 			{"a meter (ok) on a lane", t.ok, t.alt, 3},
-			{"a meter (loud) on a lane", t.warn, t.alt, 3},
 			{"the lock on a lane", t.lock, t.alt, 3},
 		};
 		QStringList low;
+		static const char *const tones[] = {"neutral", "ok", "warning", "error", "info"};
+		for (int i = 0; i < 5; i++) {
+			for (const QColor &bg : {t.win, t.toneFill[i]}) {
+				const double c = contrast(t.toneEdge[i], bg);
+				if (c < 3)
+					low << QStringLiteral("the %1 status dot or callout edge %2:1 on %3").arg(QString::fromLatin1(tones[i])).arg(c, 0, 'f', 2).arg(bg.name());
+			}
+		}
 		for (const auto &p : pairs) {
 			const double c = contrast(p.fg, p.bg);
 			if (c < p.need)
@@ -104,10 +116,23 @@ private slots:
 		QVERIFY2(low.isEmpty(), qPrintable(low.join(QStringLiteral("; "))));
 	}
 
+	// A third-party theme between light and dark (a #787878 window): pushing lighter can't get
+	// there, so the colours go the other way and still read, rather than washing out.
+	void aMidGreyThemeStillReads()
+	{
+		const fdr::Theme t = fdr::Theme::from(paletteOf({"Mid grey", QColor("#787878"), QColor("#808080"), QColor("#000000"), QColor("#8a8a8a"), QColor("#2a5ad8"), QColor("#ffffff")}));
+		QVERIFY2(contrast(t.muted, t.win) >= 4.5, qPrintable(t.muted.name()));
+		QVERIFY2(contrast(t.err, t.win) >= 4.5, qPrintable(t.err.name()));
+		QVERIFY2(contrast(t.focus, t.win) >= 3, qPrintable(t.focus.name()));
+		QVERIFY2(contrast(t.ok, t.border) >= 3, qPrintable(t.ok.name()));
+	}
+
 	void switchingThemeRestylesTheOpenWindow()
 	{
 		FakeBackend b;
 		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
+		b.plan = QStringLiteral("free"); // a locked fader: its lock glyph has to follow the theme
+		b.allowance = 2;
 		qApp->setPalette(paletteOf(THEMES[0]));
 		fdr::Window w(&b);
 		w.show();
@@ -124,6 +149,22 @@ private slots:
 		QVERIFY(!w.styleSheet().contains(dark, Qt::CaseInsensitive));
 		// The Debug info dialog follows (it's styled by the window).
 		QCOMPARE(d->palette().color(QPalette::Window), THEMES[2].window);
+		QVERIFY(d->styleSheet().isEmpty() && d->parentWidget() == &w); // styled by the window's sheet, not one of its own
+		// A locked lane's lock glyph is redrawn in the new theme's colour.
+		QLabel *lock = nullptr;
+		for (QLabel *l : w.findChildren<QLabel *>(QStringLiteral("laneLock")))
+			if (!l->pixmap().isNull())
+				lock = l;
+		QVERIFY(lock); // Music, past the Free plan's two
+		{
+			const QImage img = lock->pixmap().toImage();
+			QColor seen;
+			for (int y = 0; y < img.height() && !seen.isValid(); y++)
+				for (int x = 0; x < img.width() && !seen.isValid(); x++)
+					if (qAlpha(img.pixel(x, y)) == 255)
+						seen = img.pixelColor(x, y);
+			QVERIFY2(seen.isValid() && contrast(seen, THEMES[2].window) >= 3, qPrintable(seen.name()));
+		}
 		// And OBS's own "theme changed" (some themes change the style sheet, not the palette).
 		w.setStyleSheet(QString());
 		w.themeChanged();

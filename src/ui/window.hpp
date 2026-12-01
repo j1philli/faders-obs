@@ -60,6 +60,10 @@ public:
 	~Window() override;
 
 	static QSize designSize();
+	// Chips' and lane headers' accessible interfaces (QAccessible factories): installed by the
+	// first window, removed when the plugin shuts its window down.
+	static void installAccessibility();
+	static void uninstallAccessibility();
 	// Where it is and how big, to keep between runs (opaque bytes; restoreState takes them back
 	// and puts the window on a screen that exists now). False: nothing usable, nothing changed.
 	QByteArray saveState() const;

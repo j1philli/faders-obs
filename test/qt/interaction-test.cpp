@@ -9,6 +9,7 @@
 // collapsed lanes that open. Every move works without dragging. Against the stand-in plugin.
 #include <QtTest/QtTest>
 #include <QAbstractButton>
+#include <QAccessible>
 #include <QAbstractItemView>
 #include <QCheckBox>
 #include <QToolButton>
@@ -190,7 +191,7 @@ private slots:
 		QTest::mouseClick(capture, Qt::LeftButton, Qt::ControlModifier);
 		QCOMPARE(w.selectedChips().size(), 2);
 		QVERIFY(arena->isSelected() && capture->isSelected() && !card->isSelected());
-		QVERIFY(arena->accessibleName().contains(QStringLiteral("selected")));
+		QVERIFY(QAccessible::queryAccessibleInterface(arena)->state().selected); // a state screen readers get
 		QTest::mouseClick(capture, Qt::LeftButton, Qt::ControlModifier); // toggles off
 		QCOMPARE(w.selectedChips().size(), 1);
 		QTest::mouseClick(arena, Qt::LeftButton);                        // the range starts here

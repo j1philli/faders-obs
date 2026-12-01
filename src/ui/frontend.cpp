@@ -122,5 +122,6 @@ extern "C" void fdr_window_shutdown(void)
 		delete window.data();
 	}
 	delete backend.data();
+	fdr::Window::uninstallAccessibility();
 	host = nullptr;
 }
