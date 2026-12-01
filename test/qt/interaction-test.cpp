@@ -1,0 +1,463 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+// Moving sources in Tools → Faders without a mouse and with one (src/ui/): the Sources palette,
+// selecting several, number keys, Undo (NEW comes back), and drag and drop with auto-scroll and
+// collapsed lanes that open. Every move works without dragging. Against the stand-in plugin.
+#include <QtTest/QtTest>
+#include <QAbstractButton>
+#include <QAbstractItemView>
+#include <QComboBox>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QScrollArea>
+#include <QScrollBar>
+
+#include "fake-backend.hpp"
+#include "ui/chip.hpp"
+#include "ui/lane.hpp"
+#include "ui/palette.hpp"
+#include "ui/window.hpp"
+
+using fdr::test::FakeBackend;
+
+class InteractionTest : public QObject {
+	Q_OBJECT
+
+	static void basic(FakeBackend &b)
+	{
+		b.faders << QStringLiteral("Effects");
+		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
+		b.add(QStringLiteral("Game Capture"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
+		b.add(QStringLiteral("Capture card"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
+		b.add(QStringLiteral("Arena crowd"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
+		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"), QString(), true);
+		b.add(QStringLiteral("Spotify"), QStringLiteral("ffmpeg_source"));
+		b.add(QStringLiteral("Raid alert"), QStringLiteral("browser_source"));
+		b.byName(QStringLiteral("Raid alert"))->scenes = {QStringLiteral("Alerts"), QStringLiteral("BRB")};
+	}
+	static QString uuid(FakeBackend &b, const char *name) { return b.byName(QString::fromUtf8(name))->uuid; }
+	static QString fader(FakeBackend &b, const char *name)
+	{
+		auto *s = b.byName(QString::fromUtf8(name));
+		return !s->placed ? QStringLiteral("(new)") : s->fader.isEmpty() ? QStringLiteral("(rest)") : s->fader;
+	}
+	static void show(fdr::Window &w)
+	{
+		w.show();
+		QVERIFY(QTest::qWaitForWindowExposed(&w));
+	}
+	static QMimeData *sourcesMime(const QStringList &uuids)
+	{
+		auto *m = new QMimeData;
+		m->setData(QStringLiteral("application/x-faders-sources"), uuids.join(QLatin1Char('\n')).toUtf8());
+		return m;
+	}
+	// A drag that enters `target`, moves to `at` and drops there, as Qt delivers one.
+	static bool dropOn(QWidget *target, const QPoint &at, const QStringList &uuids)
+	{
+		std::unique_ptr<QMimeData> mime(sourcesMime(uuids));
+		QDragEnterEvent enter(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(target, &enter);
+		QDragMoveEvent move(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(target, &move);
+		if (!move.isAccepted())
+			return false;
+		QDropEvent drop(QPointF(at), Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(target, &drop);
+		return drop.isAccepted();
+	}
+
+private slots:
+	// ── The Sources palette ─────────────────────────────────────────────────────────────
+	void paletteListsEverySourceWithItsFader()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		QVERIFY(p && p->isVisibleTo(&w));
+		QCOMPARE(p->visibleRows(), 7);
+		QCOMPARE(p->faderText(uuid(b, "Mic")), QStringLiteral("1 Voice"));
+		QCOMPARE(p->faderText(uuid(b, "Alert Box")), QStringLiteral("Everything else"));
+		QVERIFY(p->faderText(uuid(b, "Spotify")).contains(QStringLiteral("NEW")));
+		// Show: every filter has a count; NEW is counted inside Everything else; they add up.
+		QComboBox *showBox = p->findChild<QComboBox *>(QStringLiteral("show"));
+		QVERIFY(showBox);
+		QStringList items;
+		for (int i = 0; i < showBox->count(); i++)
+			items << showBox->itemText(i);
+		QCOMPARE(items, (QStringList{QStringLiteral("All sources (7)"), QStringLiteral("New (2)"), QStringLiteral("On faders (4)"), QStringLiteral("Everything else (3)")}));
+		showBox->setCurrentIndex(1);
+		QCOMPARE(p->visibleRows(), 2);
+		showBox->setCurrentIndex(2);
+		QCOMPARE(p->visibleRows(), 4);
+	}
+
+	void searchMatchesNamesAndScenes()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		QLineEdit *search = w.sourcesPalette()->findChild<QLineEdit *>(QStringLiteral("search"));
+		QVERIFY(search);
+		QTest::keyClicks(search, QStringLiteral("capt"));
+		QCOMPARE(w.sourcesPalette()->visibleRows(), 2);
+		search->clear();
+		QTest::keyClicks(search, QStringLiteral("brb"));
+		QCOMPARE(w.sourcesPalette()->visibleRows(), 1); // Raid alert is in BRB
+	}
+
+	void paletteBulkMove()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->select({uuid(b, "Spotify"), uuid(b, "Raid alert"), uuid(b, "Alert Box")});
+		QLabel *count = p->findChild<QLabel *>(QStringLiteral("selectedCount"));
+		QVERIFY(count && count->isVisibleTo(p));
+		QCOMPARE(count->text(), QStringLiteral("3 selected"));
+		QMenu *m = w.moveMenu(p->selectedUuids());
+		QVERIFY(m->actions().first()->text().contains(QStringLiteral("3 sources")));
+		QVERIFY(w.moveSources(p->selectedUuids(), QStringLiteral("f:Effects")));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Effects"));
+		QCOMPARE(fader(b, "Raid alert"), QStringLiteral("Effects"));
+		QCOMPARE(fader(b, "Alert Box"), QStringLiteral("Effects"));
+		QCOMPARE(w.lane(3)->count(), 3);
+	}
+
+	// ── Number keys ────────────────────────────────────────────────────────────────────
+	void numberKeysMoveThePaletteSelection()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->select({uuid(b, "Spotify"), uuid(b, "Raid alert")});
+		p->view()->setFocus();
+		QTest::keyClick(p->view(), Qt::Key_3);
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
+		QCOMPARE(fader(b, "Raid alert"), QStringLiteral("Music"));
+		p->select({uuid(b, "Mic")});
+		QTest::keyClick(p->view(), Qt::Key_0);
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("(rest)"));
+	}
+
+	void numberKeysMoveTheFocusedChip()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *mic = w.lane(0)->chip(uuid(b, "Mic"));
+		mic->setFocus();
+		QTest::keyClick(mic, Qt::Key_2);
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Game"));
+		// The focus follows the chip to its new lane.
+		QTRY_VERIFY(w.lane(1)->chip(uuid(b, "Mic")) && w.lane(1)->chip(uuid(b, "Mic"))->hasFocus());
+		QTest::keyClick(QApplication::focusWidget(), Qt::Key_Delete);
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("(rest)"));
+	}
+
+	void numberKeysNeverActWhileTyping()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->select({uuid(b, "Spotify")});
+		QLineEdit *search = p->findChild<QLineEdit *>(QStringLiteral("search"));
+		search->setFocus();
+		QTest::keyClicks(search, QStringLiteral("2"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(search->text(), QStringLiteral("2"));
+		// Nor in a lane's rename field.
+		w.lane(0)->startRename();
+		QTest::keyClicks(w.lane(0)->renameField(), QStringLiteral("1"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+	}
+
+	void numberKeysToALockedFaderAreRefused()
+	{
+		FakeBackend b;
+		basic(b);
+		b.allowance = 3;
+		b.plan = QStringLiteral("free");
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *mic = w.lane(0)->chip(uuid(b, "Mic"));
+		mic->setFocus();
+		QTest::keyClick(mic, Qt::Key_4);
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Voice"));
+		QLabel *feedback = w.findChild<QLabel *>(QStringLiteral("feedback"));
+		QVERIFY(feedback->isVisibleTo(&w));
+		QVERIFY(feedback->text().contains(QStringLiteral("Pro")));
+	}
+
+	// ── Selecting several chips ─────────────────────────────────────────────────────────
+	void chipSelection()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Lane *game = w.lane(1);
+		fdr::Chip *arena = game->chip(uuid(b, "Arena crowd"));
+		fdr::Chip *card = game->chip(uuid(b, "Capture card"));
+		fdr::Chip *capture = game->chip(uuid(b, "Game Capture"));
+		QTest::mouseClick(arena, Qt::LeftButton);
+		QCOMPARE(w.selectedChips(), (QStringList{uuid(b, "Arena crowd")}));
+		QTest::mouseClick(capture, Qt::LeftButton, Qt::ControlModifier);
+		QCOMPARE(w.selectedChips().size(), 2);
+		QVERIFY(arena->isSelected() && capture->isSelected() && !card->isSelected());
+		QVERIFY(arena->accessibleName().contains(QStringLiteral("selected")));
+		QTest::mouseClick(capture, Qt::LeftButton, Qt::ControlModifier); // toggles off
+		QCOMPARE(w.selectedChips().size(), 1);
+		QTest::mouseClick(capture, Qt::LeftButton, Qt::ShiftModifier); // a range in the lane
+		QCOMPARE(w.selectedChips().size(), 3);
+		QLabel *bar = w.findChild<QLabel *>(QStringLiteral("selectionText"));
+		QVERIFY(bar && bar->isVisibleTo(&w));
+		QCOMPARE(bar->text(), QStringLiteral("3 selected in Game"));
+		QTest::keyClick(capture, Qt::Key_4); // all of them
+		QCOMPARE(fader(b, "Arena crowd"), QStringLiteral("Effects"));
+		QCOMPARE(fader(b, "Capture card"), QStringLiteral("Effects"));
+		QCOMPARE(fader(b, "Game Capture"), QStringLiteral("Effects"));
+		QTRY_VERIFY(w.selectedChips().isEmpty()); // a move clears the selection
+	}
+
+	void spaceCtrlAAndEsc()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *arena = w.lane(1)->chip(uuid(b, "Arena crowd"));
+		arena->setFocus();
+		QTest::keyClick(arena, Qt::Key_Space);
+		QCOMPARE(w.selectedChips().size(), 1);
+		QTest::keyClick(arena, Qt::Key_A, Qt::ControlModifier); // everything in this lane
+		QCOMPARE(w.selectedChips().size(), 3);
+		QTest::keyClick(arena, Qt::Key_Escape);
+		QVERIFY(w.selectedChips().isEmpty());
+	}
+
+	void arrowKeysMoveFocusInALane()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Lane *game = w.lane(1);
+		// Chips are sorted by name: Arena crowd, Capture card, Game Capture.
+		game->chip(uuid(b, "Arena crowd"))->setFocus();
+		QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right);
+		QCOMPARE(QApplication::focusWidget(), game->chip(uuid(b, "Capture card")));
+		QTest::keyClick(QApplication::focusWidget(), Qt::Key_Right, Qt::ShiftModifier);
+		QCOMPARE(QApplication::focusWidget(), game->chip(uuid(b, "Game Capture")));
+		QCOMPARE(w.selectedChips().size(), 2);
+		QTest::keyClick(QApplication::focusWidget(), Qt::Key_Up);
+		QCOMPARE(QApplication::focusWidget(), game->header());
+	}
+
+	// ── Undo ───────────────────────────────────────────────────────────────────────────
+	void undoRestoresNew()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Spotify"), uuid(b, "Raid alert")}, QStringLiteral("f:Voice")));
+		QVERIFY(w.moveSources({uuid(b, "Mic")}, QStringLiteral("f:Music")));
+		QLabel *last = w.findChild<QLabel *>(QStringLiteral("lastMove"));
+		QVERIFY(last && last->isVisibleTo(&w));
+		QVERIFY(last->text().contains(QStringLiteral("Mic")));
+		w.lane(0)->header()->setFocus();
+		QTest::keyClick(w.lane(0)->header(), Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Voice"));
+		QAbstractButton *undo = w.findChild<QAbstractButton *>(QStringLiteral("lanesUndo"));
+		QVERIFY(undo && undo->isVisibleTo(&w));
+		undo->click();
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)")); // NEW again, not "placed in Everything else"
+		QCOMPARE(fader(b, "Raid alert"), QStringLiteral("(new)"));
+		QTRY_VERIFY(w.lane(-1)->headerText().contains(QStringLiteral("2 NEW")));
+		QVERIFY(!w.undo()); // nothing left
+	}
+
+	void undoIsntTypingUndo()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("f:Voice")));
+		QLineEdit *search = w.sourcesPalette()->findChild<QLineEdit *>(QStringLiteral("search"));
+		search->setFocus();
+		QTest::keyClicks(search, QStringLiteral("ab"));
+		QTest::keyClick(search, Qt::Key_Z, Qt::ControlModifier); // the field's own undo
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
+	}
+
+	// ── Next NEW, expand and collapse all ───────────────────────────────────────────────
+	void nGoesToTheNextNew()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		w.lane(0)->chip(uuid(b, "Mic"))->setFocus();
+		QTest::keyClick(QApplication::focusWidget(), Qt::Key_N);
+		auto *chip = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
+		QVERIFY(chip && chip->isNew());
+		QVERIFY(w.lane(-1)->expanded()); // its lane opened to show it
+		const QString first = chip->uuid();
+		QTest::keyClick(chip, Qt::Key_N);
+		chip = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
+		QVERIFY(chip && chip->isNew() && chip->uuid() != first);
+	}
+
+	void plusMinusExpandCollapseAll()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		w.lane(0)->header()->setFocus();
+		QTest::keyClick(w.lane(0)->header(), Qt::Key_Minus);
+		for (int i = -1; i < 4; i++)
+			QVERIFY(!w.lane(i)->expanded());
+		QTest::keyClick(w.lane(0)->header(), Qt::Key_Plus);
+		for (int i = -1; i < 4; i++)
+			QVERIFY(w.lane(i)->expanded());
+	}
+
+	// ── Drag and drop ──────────────────────────────────────────────────────────────────
+	void dropMovesAndSaysWhatItWillDo()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Lane *music = w.lane(2);
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Spotify"), uuid(b, "Raid alert"), uuid(b, "Mic")}));
+		const QPoint at = music->rect().center();
+		QDragEnterEvent enter(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(music, &enter);
+		QVERIFY(enter.isAccepted());
+		QLabel *hint = music->findChild<QLabel *>(QStringLiteral("dropHint"));
+		QVERIFY(hint && hint->isVisibleTo(music));
+		QCOMPARE(hint->text(), QStringLiteral("Drop: move 3 here"));
+		QDragLeaveEvent leave;
+		QApplication::sendEvent(music, &leave);
+		QVERIFY(!hint->isVisibleTo(music));
+		QVERIFY(dropOn(music, at, {uuid(b, "Spotify"), uuid(b, "Raid alert"), uuid(b, "Mic")}));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
+		QCOMPARE(fader(b, "Mic"), QStringLiteral("Music"));
+		QTRY_COMPARE(w.lane(2)->count(), 3);
+		QVERIFY(w.undo()); // a drop is undone like any move
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+	}
+
+	void lockedLaneRefusesADropAndSaysWhy()
+	{
+		FakeBackend b;
+		basic(b);
+		b.allowance = 3;
+		b.plan = QStringLiteral("free");
+		fdr::Window w(&b);
+		show(w);
+		fdr::Lane *effects = w.lane(3);
+		QVERIFY(effects->isLocked());
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Spotify")}));
+		QDragEnterEvent enter(QPoint(5, 5), Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(effects, &enter);
+		QLabel *hint = effects->findChild<QLabel *>(QStringLiteral("dropHint"));
+		QVERIFY(hint && hint->text().contains(QStringLiteral("Locked")));
+		QVERIFY(hint->text().contains(QStringLiteral("Pro")));
+		QVERIFY(!dropOn(effects, QPoint(5, 5), {uuid(b, "Spotify")}));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+	}
+
+	void collapsedLaneOpensAfterAHoverAndTakesTheDrop()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::Lane *voice = w.lane(0);
+		voice->setExpanded(false);
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Spotify")}));
+		QWidget *header = voice->header();
+		const QPoint at = header->rect().center();
+		QDragEnterEvent enter(at, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(header, &enter);
+		QVERIFY(enter.isAccepted());
+		QTest::qWait(200);
+		QVERIFY(!voice->expanded());
+		QTRY_VERIFY_WITH_TIMEOUT(voice->expanded(), 1500); // springs open after 600 ms
+		QVERIFY(dropOn(header, at, {uuid(b, "Spotify")}));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
+	}
+
+	void dropOnTheSplitFadersSlots()
+	{
+		FakeBackend b;
+		basic(b);
+		b.splitFader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		QWidget *tw = w.lane(2)->slotFor(QStringLiteral("twitch"));
+		QVERIFY(dropOn(tw, tw->rect().center(), {uuid(b, "Spotify")}));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
+		QCOMPARE(b.byName(QStringLiteral("Spotify"))->platform, QStringLiteral("twitch"));
+		// Two at once can't fill one slot.
+		QVERIFY(!dropOn(w.lane(2)->slotFor(QStringLiteral("youtube")), QPoint(5, 5), {uuid(b, "Raid alert"), uuid(b, "Alert Box")}));
+	}
+
+	void autoScrollNearTheEdges()
+	{
+		FakeBackend b;
+		for (int i = 0; i < 8; i++)
+			b.faders << QStringLiteral("Lane %1").arg(i);
+		for (int i = 0; i < 120; i++)
+			b.add(QStringLiteral("Source %1").arg(i), QStringLiteral("ffmpeg_source"), b.faders[i % b.faders.size()]);
+		b.allowance = 0;
+		fdr::Window w(&b);
+		show(w);
+		QScrollArea *lanes = w.findChild<QScrollArea *>(QStringLiteral("lanesScroll"));
+		QVERIFY(lanes);
+		QScrollBar *bar = lanes->verticalScrollBar();
+		QVERIFY(bar->maximum() > 0);
+		const int before = bar->value();
+		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Source 1")}));
+		QWidget *vp = lanes->viewport();
+		const QPoint nearBottom(vp->width() / 2, vp->height() - 4); // within 32 px of the edge
+		QDragEnterEvent enter(nearBottom, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(vp, &enter);
+		QDragMoveEvent move(nearBottom, Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
+		QApplication::sendEvent(vp, &move);
+		QTRY_VERIFY_WITH_TIMEOUT(bar->value() > before + 40, 1500);
+		// Within 32 px of an edge, faster nearer it (down near the bottom, up near the top); none between.
+		const int h = vp->height();
+		QVERIFY(fdr::autoScrollSpeed(h - 4, h) > fdr::autoScrollSpeed(h - 28, h));
+		QVERIFY(fdr::autoScrollSpeed(h - 28, h) > 0);
+		QVERIFY(fdr::autoScrollSpeed(4, h) < fdr::autoScrollSpeed(28, h));
+		QVERIFY(fdr::autoScrollSpeed(28, h) < 0);
+		QCOMPARE(fdr::autoScrollSpeed(h - 40, h), 0);
+		QCOMPARE(fdr::autoScrollSpeed(h / 2, h), 0);
+		QDragLeaveEvent leave;
+		QApplication::sendEvent(vp, &leave);
+		const int stopped = bar->value();
+		QTest::qWait(150);
+		QCOMPARE(bar->value(), stopped); // stops when the drag leaves
+	}
+};
+
+QTEST_MAIN(InteractionTest)
+#include "interaction-test.moc"
