@@ -123,7 +123,11 @@ public:
 	using QSortFilterProxyModel::QSortFilterProxyModel;
 	QString text;
 	int show = ShowAll;
-	void refilter() { invalidateFilter(); }
+	void refilter()
+	{
+		beginFilterChange(); // Qt 6.10+: replaces invalidateFilter()
+		endFilterChange(QSortFilterProxyModel::Direction::Rows);
+	}
 
 protected:
 	bool filterAcceptsRow(int row, const QModelIndex &parent) const override

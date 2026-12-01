@@ -47,10 +47,6 @@ static constexpr int DESIGN_WIDTH = 880;
 static constexpr int DESIGN_HEIGHT = 600;
 
 namespace {
-bool darkPalette(const QPalette &p)
-{
-	return p.color(QPalette::Window).lightness() < 128;
-}
 // The tone colours the status card and callouts use (the same as the plugin's status, per theme).
 QColor edgeColor(Tone t, bool dark)
 {
