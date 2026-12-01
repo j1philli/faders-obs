@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "meters.h"
+#include "atomic-peak.h"
 
 #include <obs.h>
 #include <util/bmem.h>
@@ -32,19 +33,11 @@ static void on_levels(void *param, const float magnitude[MAX_AUDIO_CHANNELS], co
 	UNUSED_PARAMETER(magnitude);
 	UNUSED_PARAMETER(input_peak);
 	struct meter *m = param;
-	float db = peak[0] > peak[1] ? peak[0] : peak[1];
-	float pk = obs_db_to_mul(db); // -inf dB (silence) → 0
-	uint32_t b32;
-	memcpy(&b32, &pk, sizeof(b32));
-	long bits = (long)b32, was;
-	do {
-		was = os_atomic_load_long(&m->peak_bits);
-		uint32_t w32 = (uint32_t)was;
-		float old;
-		memcpy(&old, &w32, sizeof(old));
-		if (was != 0 && old >= pk)
-			return;
-	} while (!os_atomic_compare_swap_long(&m->peak_bits, was, bits));
+	float db = peak[0];
+	for (int c = 1; c < MAX_AUDIO_CHANNELS; c++) // surround sources too (unused channels are -inf)
+		if (peak[c] > db)
+			db = peak[c];
+	fdr_peak_raise(&m->peak_bits, obs_db_to_mul(db)); // -inf dB (silence) → 0
 }
 
 static void release(struct meter *m)
@@ -103,8 +96,7 @@ int fdr_meters_take(const char **uuids, float *peaks, int max)
 {
 	int n = n_meters < max ? n_meters : max;
 	for (int i = 0; i < n; i++) {
-		uint32_t b32 = (uint32_t)os_atomic_exchange_long(&meters[i]->peak_bits, 0);
-		memcpy(&peaks[i], &b32, sizeof(float));
+		peaks[i] = fdr_peak_take(&meters[i]->peak_bits);
 		uuids[i] = meters[i]->uuid;
 	}
 	return n;

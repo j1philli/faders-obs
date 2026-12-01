@@ -3208,7 +3208,9 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_panel_levels(out string json)", proc_panel_levels, NULL);
 	proc_handler_add(ph, "void faders_panel_watch(in string uuids)", proc_panel_watch, NULL);
 	proc_handler_add(ph, "void faders_panel_source_levels(out string json)", proc_panel_source_levels, NULL);
-	proc_handler_add(ph, "void faders_test_hold_lock(in int ms)", proc_test_hold_lock, NULL);
+	// Holds the plugin's lock: only for the tests (a script could freeze OBS with it otherwise).
+	if (getenv("FADERS_TEST_HOOKS"))
+		proc_handler_add(ph, "void faders_test_hold_lock(in int ms)", proc_test_hold_lock, NULL);
 	proc_handler_add(ph, "void faders_dialog(out string rows)", proc_dialog, NULL);
 	proc_handler_add(ph, "void faders_dialog_set(in string key, in string choice, out bool ok, out int redraws_during_update)", proc_dialog_set, NULL);
 	proc_handler_add(ph, "void faders_dialog_redraws(out int n)", proc_dialog_redraws, NULL);

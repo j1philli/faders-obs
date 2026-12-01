@@ -56,6 +56,7 @@ class Window : public QWidget {
 
 public:
 	explicit Window(Backend *backend, QWidget *parent = nullptr);
+	~Window() override;
 
 	static QSize designSize();
 	// Where it is and how big, to keep between runs (opaque bytes; restoreState takes them back
@@ -122,6 +123,7 @@ private:
 	// Meters: poll the plugin (only while shown), and meter only the chips on screen.
 	void pollMeters();
 	void updateWatched();
+	void stopMeters();
 	Lane *laneOf(const QString &uuid) const;
 	void focusChip(const QString &uuid);
 	void fixTabOrder();
@@ -183,7 +185,7 @@ private:
 	QLabel *lastMove_;
 	QPushButton *lanesUndo_;
 	QTimer *autoScroll_;
-	QTimer *meterTimer_, *watchTimer_;
+	QTimer *meterTimer_ = nullptr, *watchTimer_ = nullptr;
 	QStringList watched_;
 	int autoScrollY_ = -1;
 	bool dragging_ = false, refreshPending_ = false, movedUnderDrag_ = false;

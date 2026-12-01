@@ -226,6 +226,7 @@ static void scenario_busy(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
+	setenv("FADERS_TEST_HOOKS", "1", 1); // faders_test_hold_lock
 	if (!start(which, NULL))
 		return 1;
 	if (!strcmp(which, "lanes"))

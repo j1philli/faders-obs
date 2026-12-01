@@ -70,6 +70,7 @@ public:
 	// The level of what this lane sends (0…1 on the meter scale): its fader's layer, or the rest.
 	double meterLevel() const { return meter_; }
 	void setMeterLevel(double level);
+	void setMeterShown(bool on);
 	QWidget *slotFor(const QString &platform) const;
 	QWidget *header() const;
 	// Show a chip that Show all / the filter hides (keyboard focus is going to it).
@@ -101,6 +102,7 @@ signals:
 	void dragHover(const QPoint &globalPos);
 	void dragLeftLane();
 	void expandedChanged();
+	void visibilityChanged(); // chips shown or hidden (Show all, the filter)
 
 protected:
 	bool eventFilter(QObject *watched, QEvent *event) override;

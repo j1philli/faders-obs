@@ -70,6 +70,7 @@ private:
 	QPoint pressPos_;
 	bool pressed_ = false;
 	double meter_ = 0;
+	QString meterWords_;
 };
 
 } // namespace fdr
