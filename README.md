@@ -189,4 +189,4 @@ programs that talk to this plugin over the network protocol in `PROTOCOL.md`.
 
 Update notice regression test (after building): `node test/update-notice.mjs`. It checks that the hub's "newer release" notice is saved locally, so Tools → Faders shows it after the stream ends, and that a malformed version is ignored.
 
-Resume regression test (after building): `node test/resume-backlog.mjs`. It pauses the uplink (no listeners), has the mock hub forget its ring as a hibernated hub object does, and checks that the next listener gets the plugin's backlog from before the pause, which auto-sync needs to find a YouTube stream's delay.
+Resume regression test (after building): `node test/resume-backlog.mjs`. It pauses the uplink (no listeners) twice. With the hub's ring kept, the plugin must send only the chunks after the newest one the hub holds (`lastSeq` in its listeners message), with none re-sent and no gap. With the ring forgotten, as a hibernated hub object loses it, the next listener must get the plugin's whole backlog from before the pause, which auto-sync needs to find a YouTube stream's delay.

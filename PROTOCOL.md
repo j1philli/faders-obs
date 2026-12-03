@@ -22,7 +22,7 @@ Text (JSON) control messages:
 
 | Direction        | Message                                                      | Meaning                                   |
 |------------------|--------------------------------------------------------------|-------------------------------------------|
-| hub → plugin     | `{"type":"listeners","n":3}`                                 | listener count; plugin pauses uplink at 0 |
+| hub → plugin     | `{"type":"listeners","n":3,"lastSeq":7185123456}` | listener count; plugin pauses uplink at 0. `lastSeq`: the newest chunk the hub holds (-1: none, e.g. its object hibernated while nobody listened). Resuming after a pause, the plugin sends the chunks after it (all it holds when -1, absent, or not one of its own) |
 | hub → plugin     | `{"type":"quality","kbps":192,"maxStems":4}`                 | kbps per stem (plan-capped); default 128. `maxStems`: faders the plan allows, not counting Everything else (faders past it are folded into Everything else) |
 | hub → plugin     | `{"type":"update","latest":"0.4.0"}`                         | a newer plugin release is published       |
 | plugin → hub     | `{"type":"stems","stems":[{"id":0,"name":"Voice"},…,{"id":3,"name":"Everything else","rest":true}]}` | the stem list, on every connect and whenever it changes, before any chunk with that layout. `rest` marks the residual (the streamed track minus the other stems); it is always last |

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Minimal stand-in for the Faders hub, for testing the plugin (CI or local). Speaks PROTOCOL.md:
 //   /ingest/<channel>  plugin uplink (Bearer or ?token= must equal --token), receives
-//                      {"type":"listeners","n":N} whenever the listener count changes, and
+//                      {"type":"listeners","n":N,"lastSeq":S} whenever the listener count changes
+//                      (S: the newest chunk in the ring, -1 when it's empty), and
 //                      {"type":"quality","kbps":N,"maxStems":M} on connect when --kbps is given,
 //                      {"type":"update","latest":V} on connect when --update is given, and
 //                      {"type":"hello",…} on connect (channel = the path, --plan, --limit,
@@ -9,6 +10,7 @@
 //   /listen/<channel>  viewers: the plugin's {"type":"stems"} (if any), {"type":"backlog"} + up to
 //                      60 s of chunks, {"type":"live"}, then live
 //   POST /forget       {"channel":…}: drop that channel's ring, like a hub object that hibernated
+//   GET /stats?channel=…  {"dupes":N}: chunks the plugin sent that the ring already held
 //   POST /hello        {"channel":…,"plan":…,"twitch":bool,"youtube":bool}: send that channel's
 //                      plugin a new hello (a plan change or a platform linked mid-stream)
 // Every text message from the plugin is logged ("plugin <channel>: ..."), for tests to grep.
@@ -21,14 +23,19 @@ import { WebSocketServer } from "ws";
 const { values: args } = parseArgs({ options: { port: { type: "string", default: "8787" }, token: { type: "string", default: "dev-token" }, kbps: { type: "string" }, "max-stems": { type: "string" }, update: { type: "string" }, plan: { type: "string", default: "free" }, limit: { type: "string", default: "25" }, youtube: { type: "boolean", default: false }, "split-max-faders": { type: "string" } } });
 const RING_MS = 60_000;
 const t0 = Date.now();
-const channels = new Map(); // name -> { ingest, listeners:Set, ring:[], lastSeq }
+const channels = new Map(); // name -> { ingest, listeners:Set, ring:[], lastSeq, dupes }
 const chan = (name) => {
-  if (!channels.has(name)) channels.set(name, { ingest: null, listeners: new Set(), ring: [], lastSeq: -1, stems: null });
+  if (!channels.has(name)) channels.set(name, { ingest: null, listeners: new Set(), ring: [], lastSeq: -1, stems: null, dupes: 0 });
   return channels.get(name);
 };
-const notify = (c) => c.ingest?.send(JSON.stringify({ type: "listeners", n: c.listeners.size }));
+const notify = (c) => c.ingest?.send(JSON.stringify({ type: "listeners", n: c.listeners.size, lastSeq: c.ring.length ? c.lastSeq : -1 }));
 
 const server = createServer(async (req, res) => {
+  // Test-only: how many chunks the plugin re-sent that the ring already held.
+  if (req.url.startsWith("/stats?") && req.method === "GET") {
+    const c = chan(new URL(req.url, "http://hub").searchParams.get("channel"));
+    return res.end(JSON.stringify({ dupes: c.dupes }));
+  }
   // Test-only: forget a channel's ring, as a hibernated hub object does while nobody listens.
   if (req.url === "/forget" && req.method === "POST") {
     let body = "";
@@ -94,7 +101,10 @@ server.on("upgrade", (req, socket, head) => {
         if (data.length < 16) return;
         const seq = data.readUInt32LE(2);
         const ts = data.readDoubleLE(6);
-        if (seq <= c.lastSeq) return; // backlog replays after a pause
+        if (seq <= c.lastSeq) {
+          c.dupes++; // already held: the plugin re-sent it
+          return;
+        }
         c.lastSeq = seq;
         c.ring.push(data);
         while (c.ring.length && ts - c.ring[0].readDoubleLE(6) > RING_MS) c.ring.shift();
