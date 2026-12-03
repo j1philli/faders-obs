@@ -3,6 +3,7 @@
 # Fetches everything the macOS build links against into .deps/ (not committed):
 #   OBS.app (libobs + frontend API, official release) · obs-studio headers (same tag)
 #   SIMDe (header-only, needed by libobs headers on arm64) · libopus (static, macOS 13 target)
+#   OBS's Qt (obs-deps, for the window) · the official Qt base of the same version (its tests)
 # Apple Silicon deps go in OBS.app / opus; with FADERS_INTEL=1 (default) also the Intel release
 # in OBS-x86_64.app / opus-x86_64, for the universal plugin (scripts/build-macos.sh).
 set -euo pipefail
@@ -51,4 +52,24 @@ build_opus() { # <arch> <prefix>
 }
 build_opus arm64 opus
 [ "${FADERS_INTEL:-1}" = 1 ] && build_opus x86_64 opus-x86_64
+
+# OBS's own Qt, for Tools → Faders' window: obs-deps 2026-07-15 = Qt 6.11.1, the Qt OBS 32.2.2's
+# CMakePresets pins and OBS 32.2+ ships. Universal; the plugin links it but never ships it.
+QT_DEPS="2026-07-15"
+QT_MAC_SHA256="d4b8058612a7067e44b2205fe7925ee24e9ec6b15ac8c29d3e6230c70030b102"
+if [ ! -f qt6-mac/lib/cmake/Qt6Widgets/Qt6WidgetsConfig.cmake ]; then
+  curl -fSL -o qt6-mac.tar.xz "https://github.com/obsproject/obs-deps/releases/download/$QT_DEPS/macos-deps-qt6-$QT_DEPS-universal.tar.xz"
+  echo "$QT_MAC_SHA256  qt6-mac.tar.xz" | shasum -a 256 -c -
+  rm -rf qt6-mac && mkdir qt6-mac && tar xf qt6-mac.tar.xz -C qt6-mac && rm qt6-mac.tar.xz
+fi
+
+# Qt for the window's tests (test/qt): the official Qt 6.11.1 base (OBS's Qt has no QtTest), same
+# version as OBS's. Qt's .7z archives unpack with macOS's own tar (libarchive).
+QT_TEST_ARCHIVE="6.11.1-0-202605090526qtbase-MacOS-MacOS_15-Clang-MacOS-MacOS_15-X86_64-ARM64.7z"
+QT_TEST_SHA256="a116552ad5b6660562308e8341ce25f3c81b857ca293fb67727a9f1fcfb1fded"
+if [ ! -f qt6-test/lib/cmake/Qt6Test/Qt6TestConfig.cmake ]; then
+  curl -fSL -o qt6-test.7z "https://download.qt.io/online/qtsdkrepository/mac_x64/desktop/qt6_6111/qt6_6111/qt.qt6.6111.clang_64/$QT_TEST_ARCHIVE"
+  echo "$QT_TEST_SHA256  qt6-test.7z" | shasum -a 256 -c -
+  rm -rf qt6-test && mkdir qt6-test && tar xf qt6-test.7z -C qt6-test && rm qt6-test.7z
+fi
 echo "deps ready in $(pwd)"

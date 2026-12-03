@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 # Windows (MSVC) dependencies into .deps\ — run from a "Developer PowerShell for VS":
-#   OBS 32.2.2 release (DLLs) → import libs via dumpbin/lib · obs-studio headers · static opus.
+#   OBS 32.2.2 release (DLLs) → import libs via dumpbin/lib · obs-studio headers · static opus ·
+#   OBS's Qt (obs-deps, MSVC-built), for Tools → Faders' window.
 $ErrorActionPreference = "Stop"
 $ObsVersion = if ($env:OBS_VERSION) { $env:OBS_VERSION } else { "32.2.2" }
 # Every download is pinned: release files by SHA-256 (GitHub's published asset digests), source
@@ -43,5 +44,15 @@ if (-not (Test-Path win\opus\lib\opus.lib)) {
     -DOPUS_BUILD_PROGRAMS=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreadedDLL -DCMAKE_INSTALL_PREFIX="$PWD\win\opus"
   cmake --build win\opus-build --config Release
   cmake --install win\opus-build --config Release
+}
+# OBS's own Qt: obs-deps 2026-07-15 = Qt 6.11.1 (MSVC 2022), what OBS 32.2.2 ships. Never shipped
+# with the plugin; it resolves to OBS's Qt6*.dll.
+$QtDeps = "2026-07-15"
+$QtWinSha256 = "7c7f985711d80467bdc1795b6592275a27d5b0e5a2c7a61db1f2c1d08d6a5579"
+if (-not (Test-Path win\qt6\lib\cmake\Qt6Widgets\Qt6WidgetsConfig.cmake)) {
+  Invoke-WebRequest "https://github.com/obsproject/obs-deps/releases/download/$QtDeps/windows-deps-qt6-$QtDeps-x64.zip" -OutFile qt6-win.zip
+  if ((Get-FileHash qt6-win.zip -Algorithm SHA256).Hash.ToLower() -ne $QtWinSha256) { throw "Qt checksum mismatch" }
+  Expand-Archive qt6-win.zip -DestinationPath win\qt6 -Force
+  Remove-Item qt6-win.zip
 }
 Write-Host "deps ready"
