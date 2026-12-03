@@ -125,6 +125,8 @@ struct fdr_uplink {
 	struct chunk backlog[BACKLOG_CHUNKS];
 	int64_t last_sent_seq;
 	uint32_t conn_gen; // bumped on every (re)connect and resume; stale flushes don't overwrite progress
+	bool resume_pending; // listeners came back: the worker picks where to resume (resume_point)
+	int64_t hub_last_seq; // the newest chunk the hub said it holds then (-1: none)
 	bool stems_dirty;  // the hub must hear the stem list (connect, or the list changed)
 
 	fdr_ws_t *ws;
@@ -363,6 +365,7 @@ static void on_open(void *param)
 	u->last_rx_ns = os_gettime_ns();
 	u->last_ping_ns = u->last_rx_ns;
 	u->last_sent_seq = -1; // the hub may have restarted: offer everything we still hold
+	u->resume_pending = false;
 	u->conn_gen++;
 	u->status.last_error[0] = 0;
 	u->status.failure[0] = 0;
@@ -426,17 +429,21 @@ static void on_text(void *param, const char *text)
 		pthread_mutex_unlock(&u->mu);
 	} else if (!strcmp(type, "listeners")) {
 		long long n = obs_data_get_int(message, "n");
+		// The newest chunk the hub holds (-1 or absent: none).
+		long long held = obs_data_has_user_value(message, "lastSeq") ? obs_data_get_int(message, "lastSeq") : -1;
 		if (n >= 0 && n <= INT_MAX) {
 			int listeners = (int)n;
 			pthread_mutex_lock(&u->mu);
 			if ((u->listeners == 0) != (listeners == 0))
 				fdr_log(LOG_INFO, "%d listener(s): %s uplink", listeners, listeners ? "resuming" : "pausing");
 			if (u->listeners == 0 && listeners > 0) {
-				// While we were paused the hub may have hibernated and lost its 60 s ring. Offer
-				// the whole backlog again, as on connect (the hub drops chunks it still holds), or
-				// a viewer arriving 10–30 s after the last one left gets only the pause's worth of
-				// history, too little for auto-sync to find a YouTube stream's delay.
-				u->last_sent_seq = -1;
+				// Send what the hub doesn't hold. While we were paused the hub object may have
+				// hibernated and lost its 60 s ring: then it gets our whole backlog again, as on
+				// connect, or a viewer arriving 10–30 s after the last one left gets too little
+				// history for auto-sync to find a YouTube stream's delay. Otherwise only the
+				// pause's chunks: re-sending the rest would hold up the live audio behind them.
+				u->hub_last_seq = held < 0 || held > UINT32_MAX ? -1 : held;
+				u->resume_pending = true;
 				u->conn_gen++;
 			}
 			u->listeners = listeners;
@@ -459,10 +466,25 @@ static void on_close(void *param, int http_status, const char *reason)
 	fdr_log(LOG_WARNING, "disconnected: %s", reason);
 }
 
+// Worker thread. Where to resume sending after a pause: after the newest chunk the hub holds, if
+// that is one we made; otherwise (it holds none, or one from another stream clock) from the
+// oldest we hold, as on connect.
+static int64_t resume_point(const struct fdr_uplink *u, int64_t hub_last)
+{
+	if (hub_last < 0 || u->chunk_n == 0)
+		return -1;
+	int64_t newest = u->backlog[(u->chunk_n - 1) % BACKLOG_CHUNKS].seq;
+	return hub_last <= newest ? hub_last : -1;
+}
+
 // Worker thread only. Sends backlog chunks the hub hasn't seen, if anyone is listening.
 static void flush(struct fdr_uplink *u)
 {
 	pthread_mutex_lock(&u->mu);
+	if (u->resume_pending) {
+		u->resume_pending = false;
+		u->last_sent_seq = resume_point(u, u->hub_last_seq);
+	}
 	bool can_send = u->ws && u->connected && u->listeners > 0 && !u->stems_dirty;
 	int64_t last_sent = u->last_sent_seq; // on_open resets it from the network thread
 	uint32_t gen = u->conn_gen;
@@ -470,6 +492,7 @@ static void flush(struct fdr_uplink *u)
 	pthread_mutex_unlock(&u->mu);
 	if (!can_send)
 		return;
+	unsigned long long sent = 0;
 	// Oldest → newest.
 	for (uint32_t i = 0; i < BACKLOG_CHUNKS; i++) {
 		struct chunk *c = &u->backlog[(u->chunk_n + i) % BACKLOG_CHUNKS];
@@ -483,9 +506,10 @@ static void flush(struct fdr_uplink *u)
 			break; // not open / backed up: retry next tick
 		last_sent = c->seq;
 		u->window_bytes += c->len;
-		u->status.chunks_sent++;
+		sent++;
 	}
 	pthread_mutex_lock(&u->mu);
+	u->status.chunks_sent += sent; // read by fdr_uplink_get_status on another thread
 	if (u->conn_gen == gen)
 		u->last_sent_seq = last_sent;
 	pthread_mutex_unlock(&u->mu);
