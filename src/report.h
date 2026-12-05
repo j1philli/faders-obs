@@ -81,7 +81,7 @@ struct fdr_report_input {
 	bool enabled, only_live, plugin_key_set;
 
 	const char *channel;   // free text, "" if not known
-	const char *plan;      // "free", "pro", "partner" or ""
+	const char *plan;      // "free", "pro", "studio" or ""
 	const char *platforms; // "twitch", "youtube", "twitch,youtube" or ""
 	int listener_limit, max_stems;
 

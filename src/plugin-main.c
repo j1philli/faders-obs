@@ -523,8 +523,8 @@ static const char *plan_label(const char *plan)
 		return "Free";
 	if (!strcmp(plan, "pro"))
 		return "Pro";
-	if (!strcmp(plan, "partner"))
-		return "Partner";
+	if (!strcmp(plan, "studio"))
+		return "Studio";
 	return NULL;
 }
 
@@ -1277,7 +1277,7 @@ static struct dialog_row *new_row(enum row_kind kind, const char *prefix, int fa
 }
 
 // "Two sources: one per platform" under a fader: ticked on the split fader; on the others, only
-// while no fader has it, the plan is Pro or Partner and YouTube is connected (split.h).
+// while no fader has it, the plan is Pro or Studio and YouTube is connected (split.h).
 static void add_split_checkbox(obs_properties_t *group, struct dialog_model *m, int fader)
 {
 	const struct split_view *v = m->split;
@@ -1356,7 +1356,7 @@ static void add_split_block(obs_properties_t *group, struct dialog_model *m, int
 	case FDR_SPLIT_ON:
 		break;
 	case FDR_SPLIT_PLAN:
-		dstr_cat(&text, "<br><b>Off for now:</b> it needs Pro or Partner. Your picks are kept, and the YouTube source plays in Everything else until then.");
+		dstr_cat(&text, "<br><b>Off for now:</b> it needs Pro or Studio. Your picks are kept, and the YouTube source plays in Everything else until then.");
 		break;
 	case FDR_SPLIT_NO_YOUTUBE:
 		dstr_cat(&text, "<br><b>Off for now:</b> connect YouTube to your Faders account to use this. Your picks are kept.");
@@ -1456,7 +1456,7 @@ static void add_assignment_rows(obs_properties_t *group, obs_data_t *settings, i
 			add_split_checkbox(group, &m, f);
 	}
 	if (split.index < 0 && m.n > 0 && fdr_split_gate(&split.acc.a, &split.faders.list, split.fader, m.names[0]) == FDR_SPLIT_GATE_PLAN)
-		add_hint(group, "split_plan", "Two sources per platform (one fader): Needs Pro or Partner");
+		add_hint(group, "split_plan", "Two sources per platform (one fader): Needs Pro or Studio");
 	// What's left over, by name, so nothing is a mystery: NEW sources marked, and a source whose
 	// fader is gone says which one it was on (renaming a fader back brings it back).
 	struct dstr rest = {0};
@@ -1744,7 +1744,7 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on)
 			ok = false;
 			dstr_printf(&error, "Couldn't give \"%s\" two sources: ", fader);
 			if (r == FDR_SPLIT_REJECT_PLAN)
-				dstr_cat(&error, "that needs Pro or Partner.");
+				dstr_cat(&error, "that needs Pro or Studio.");
 			else if (r == FDR_SPLIT_REJECT_YOUTUBE)
 				dstr_cat(&error, "connect YouTube to your Faders account first.");
 			else if (r == FDR_SPLIT_REJECT_OTHER)
