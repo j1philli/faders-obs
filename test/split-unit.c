@@ -51,7 +51,7 @@ static char *golden(const char *file)
 
 static const char *const NAMES[] = {"Voice", "Game", "Music", "Discord"};
 static const struct fdr_fader_list FADERS = {NAMES, 4, 4};
-static const struct fdr_account FREE = {"free", true, true}, PRO = {"pro", true, true}, PARTNER = {"partner", true, true}, PRO_NO_YT = {"pro", true, false},
+static const struct fdr_account FREE = {"free", true, true}, PRO = {"pro", true, true}, STUDIO = {"studio", true, true}, PARTNER = {"partner", true, true}, PRO_NO_YT = {"pro", true, false},
 				   PRO_NO_TW = {"pro", false, true}, UNKNOWN = {"", false, false};
 
 static void gate(void)
@@ -62,10 +62,11 @@ static void gate(void)
 		enum fdr_split_gate want;
 		const char *why;
 	} cases[] = {
-		{&FREE, "", "Music", FDR_SPLIT_GATE_PLAN, "Free: needs Pro or Partner"},
-		{&UNKNOWN, "", "Music", FDR_SPLIT_GATE_PLAN, "plan not known yet: needs Pro or Partner"},
+		{&FREE, "", "Music", FDR_SPLIT_GATE_PLAN, "Free: needs Pro or Studio"},
+		{&UNKNOWN, "", "Music", FDR_SPLIT_GATE_PLAN, "plan not known yet: needs Pro or Studio"},
 		{&PRO, "", "Music", FDR_SPLIT_GATE_OK, "Pro with both platforms"},
-		{&PARTNER, "", "Voice", FDR_SPLIT_GATE_OK, "Partner with both platforms"},
+		{&STUDIO, "", "Voice", FDR_SPLIT_GATE_OK, "Studio with both platforms"},
+		{&PARTNER, "", "Voice", FDR_SPLIT_GATE_PLAN, "Partner is no plan any more (Studio replaced it)"},
 		{&PRO_NO_YT, "", "Music", FDR_SPLIT_GATE_YOUTUBE, "Pro without YouTube"},
 		{&PRO_NO_TW, "", "Music", FDR_SPLIT_GATE_YOUTUBE, "Pro without Twitch"},
 		{&PRO, "Music", "Voice", FDR_SPLIT_GATE_OTHER, "another fader has it: only one"},
@@ -79,7 +80,7 @@ static void gate(void)
 		snprintf(name, sizeof(name), "gate: %s", cases[i].why);
 		result(g == cases[i].want, name, "\"%s\" (want \"%s\")", fdr_split_gate_text(g), fdr_split_gate_text(cases[i].want));
 	}
-	result(!strcmp(fdr_split_gate_text(FDR_SPLIT_GATE_PLAN), "Needs Pro or Partner") && !strcmp(fdr_split_gate_text(FDR_SPLIT_GATE_YOUTUBE), "Connect YouTube to use this") &&
+	result(!strcmp(fdr_split_gate_text(FDR_SPLIT_GATE_PLAN), "Needs Pro or Studio") && !strcmp(fdr_split_gate_text(FDR_SPLIT_GATE_YOUTUBE), "Connect YouTube to use this") &&
 		       !strcmp(fdr_split_gate_text(FDR_SPLIT_GATE_OTHER), "Only one fader can do this."),
 	       "gate: the window's words", "\"%s\" / \"%s\" / \"%s\"", fdr_split_gate_text(FDR_SPLIT_GATE_PLAN), fdr_split_gate_text(FDR_SPLIT_GATE_YOUTUBE), fdr_split_gate_text(FDR_SPLIT_GATE_OTHER));
 }
@@ -95,8 +96,8 @@ static void tick_and_moves(void)
 	r = fdr_split_check_tick(&FREE, &FADERS, "", "Music", 0);
 	enum fdr_split_reject r2 = fdr_split_check_tick(&PRO_NO_YT, &FADERS, "", "Music", 0);
 	result(r == FDR_SPLIT_REJECT_PLAN && r2 == FDR_SPLIT_REJECT_YOUTUBE, "tick: Free refused; no YouTube refused", "%s / %s", fdr_split_reject_name(r), fdr_split_reject_name(r2));
-	enum fdr_split_reject rp = fdr_split_check_tick(&PARTNER, &FADERS, "", "Discord", 0);
-	result(rp == FDR_SPLIT_OK, "tick: Partner allowed", "%s", fdr_split_reject_name(rp));
+	enum fdr_split_reject rp = fdr_split_check_tick(&STUDIO, &FADERS, "", "Discord", 0);
+	result(rp == FDR_SPLIT_OK, "tick: Studio allowed", "%s", fdr_split_reject_name(rp));
 	const char *const locked_names[] = {"Voice", "Music"};
 	struct fdr_fader_list locked = {locked_names, 2, 1};
 	r = fdr_split_check_tick(&PRO, &locked, "", "Music", 0);
@@ -141,7 +142,7 @@ static void effective(void)
 		const char *name;
 	} cases[] = {
 		{&PRO, "Music", 3, true, true, true, FDR_SPLIT_ON, "Pro, both sources, Track 3: on"},
-		{&PARTNER, "music", 2, true, true, true, FDR_SPLIT_ON, "Partner: on"},
+		{&STUDIO, "music", 2, true, true, true, FDR_SPLIT_ON, "Studio: on"},
 		{&FREE, "Music", 3, true, true, false, FDR_SPLIT_PLAN, "Free: off"},
 		{&UNKNOWN, "Music", 3, true, true, false, FDR_SPLIT_PLAN, "plan not known: off"},
 		{&PRO_NO_YT, "Music", 3, true, true, false, FDR_SPLIT_NO_YOUTUBE, "YouTube not connected: off"},

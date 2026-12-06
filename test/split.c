@@ -15,7 +15,7 @@
 //   window     the checkbox on every fader; once ticked: the two source lists, the YouTube track,
 //              "Counts as 1 fader.", the per-platform status lines; one fader only
 //   free       Free: no checkbox, one line "Two sources per platform (one fader): Needs Pro or
-//              Partner"; a tick changes nothing
+//              Studio"; a tick changes nothing
 //   noyoutube  no YouTube on the account: "Connect YouTube to use this"
 //   onlytwo    the split fader holds its Twitch and YouTube sources and nothing else
 //   roundtrip  save/load and duplicate keep it; the settings keep the fader and the track
@@ -199,7 +199,7 @@ static void scenario_window(void)
 	bool tracks = strstr(track, "Which OBS track goes to YouTube?") && strstr(track, "Track 1") && strstr(track, "Track 6") && !strstr(track, "Track 7") && !strncmp(shown_in("split_youtube_track"), "Pick", 4);
 	result(tracks, "window 6 \"Which OBS track goes to YouTube?\": Track 1-6, none picked", "[%s]", track);
 	result(strstr(info("split_info"), "Counts as 1 fader.") != NULL, "window 7 \"Counts as 1 fader.\"", "\"%s\"", info("split_info"));
-	// Only Pro and Partner, both platforms, both sources and the track: says what's missing.
+	// Only Pro and Studio, both platforms, both sources and the track: says what's missing.
 	result(strstr(info("split_info"), "pick") != NULL || strstr(info("split_info"), "Pick") != NULL, "window 8 says what's still missing", "\"%s\"", info("split_info"));
 
 	bool p1 = pick_split("twitch:2", "Spotify");
@@ -243,15 +243,15 @@ static void scenario_free(void)
 	if (!start_as("split-free", "free", "twitch,youtube", 3, NULL))
 		return;
 	dialog();
-	result(!*checkbox(0) && !*checkbox(1) && !*checkbox(2) && !strcmp(info("split_plan"), "Two sources per platform (one fader): Needs Pro or Partner"),
-	       "free 1 no checkbox per fader; one \"Needs Pro or Partner\" line", "Voice \"%s\" | Game \"%s\" | Music \"%s\"; line \"%s\"", checkbox(0), checkbox(1), checkbox(2), info("split_plan"));
+	result(!*checkbox(0) && !*checkbox(1) && !*checkbox(2) && !strcmp(info("split_plan"), "Two sources per platform (one fader): Needs Pro or Studio"),
+	       "free 1 no checkbox per fader; one \"Needs Pro or Studio\" line", "Voice \"%s\" | Game \"%s\" | Music \"%s\"; line \"%s\"", checkbox(0), checkbox(1), checkbox(2), info("split_plan"));
 	tick(2, true);
 	result(!*settings_string("split_fader") && !checkbox_on(2), "free 2 a tick on Free changes nothing", "saved \"%s\", feedback \"%s\"", settings_string("split_fader"), info("move_feedback"));
-	set_account("partner", "twitch,youtube");
+	set_account("studio", "twitch,youtube");
 	dialog();
 	bool boxes = *checkbox(0) && *checkbox(2) && !checkbox_disabled(2, NULL) && !*info("split_plan");
 	bool ok = boxes && tick(2, true) && !strcmp(settings_string("split_fader"), "Music");
-	result(ok, "free 3 Partner: a checkbox per fader again, and it ticks", "Music \"%s\", line \"%s\", saved \"%s\"", checkbox(2), info("split_plan"), settings_string("split_fader"));
+	result(ok, "free 3 Studio: a checkbox per fader again, and it ticks", "Music \"%s\", line \"%s\", saved \"%s\"", checkbox(2), info("split_plan"), settings_string("split_fader"));
 }
 
 static void scenario_noyoutube(void)
@@ -398,7 +398,7 @@ static void scenario_downgrade(void)
 		       settings_int("split_youtube_track") == 3,
 	       "downgrade 2 Free: off, Twitch source on the fader, YouTube source in Everything else, picks kept", "Spotify %s, YT Music %s, saved \"%s\" track %lld", where(spotify), where(ytm),
 	       settings_string("split_fader"), settings_int("split_youtube_track"));
-	result(checkbox_on(2) && strstr(info("split_info"), "Pro or Partner") != NULL && rest_has("YT Music") && !*checkbox(0) && !*checkbox(1) && !*info("split_plan"),
+	result(checkbox_on(2) && strstr(info("split_info"), "Pro or Studio") != NULL && rest_has("YT Music") && !*checkbox(0) && !*checkbox(1) && !*info("split_plan"),
 	       "downgrade 3 the window says why and keeps the picks shown", "Music \"%s\"; Voice \"%s\"; line \"%s\"; \"%s\"; Everything else: %s", checkbox(2), checkbox(0), info("split_plan"),
 	       info("split_info"), info("rest_info"));
 	set_account("pro", "twitch");
@@ -501,7 +501,7 @@ static void scenario_report(void)
 	dialog();
 	debug_report(true);
 	line = split_line();
-	result(report_json_ok && strstr(line, "off (needs Pro or Partner)") && in_report("\"on\": false, \"why\": \"plan\"") && in_report("YT Music (Music's YouTube source, until it's on)") &&
+	result(report_json_ok && strstr(line, "off (needs Pro or Studio)") && in_report("\"on\": false, \"why\": \"plan\"") && in_report("YT Music (Music's YouTube source, until it's on)") &&
 		       in_report("\"state\": \"parked\""),
 	       "report 4 downgraded: off, why, and the YouTube source parked", "line \"%s\"", line);
 	set_account("pro", "twitch");

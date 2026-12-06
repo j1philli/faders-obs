@@ -215,7 +215,7 @@ int main(int argc, char **argv)
 	down.split = (struct fdr_report_split){"Music", false, "plan", "Spotify", "YT Music", 3, ""};
 	char *down_report = NULL;
 	fdr_report_build(&down, &down_report);
-	result(has(down_report, "- **Per-platform fader**: Music, off (needs Pro or Partner) · Twitch: Spotify · YouTube: YT Music on Track 3\n") &&
+	result(has(down_report, "- **Per-platform fader**: Music, off (needs Pro or Studio) · Twitch: Spotify · YouTube: YT Music on Track 3\n") &&
 		       has(down_report, "YT Music (Music's YouTube source, until it's on)") && has(down_report, "\"on\": false, \"why\": \"plan\"") && !has(down_report, "**Music**: Spotify, YT Music"),
 	       "split off: why, and the YouTube source in Everything else", "%s", "");
 	free(down_report);

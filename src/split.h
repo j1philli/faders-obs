@@ -13,13 +13,13 @@
 // One fader per channel, whatever its name, can take two sources: one for Twitch and one for
 // YouTube. Viewers then get two sliders for it, and each platform gets its own Everything else
 // (see the wire contract, per-platform/PROTOCOL-SPLIT.md). It counts as one fader for the plan,
-// and only Pro and Partner have it.
+// and only Pro and Studio have it.
 //
 // Saved: the plugin settings hold the split fader's name and the YouTube track (1-6, 0 = not
 // picked yet); each of its two sources holds the fader's name in "faders_fader" (as any placed
 // source does) plus its platform in "faders_platform". Every other placement has no platform.
 //
-// Effective: the split is on only while the plan is Pro or Partner, the account has Twitch and
+// Effective: the split is on only while the plan is Pro or Studio, the account has Twitch and
 // YouTube, both sources are picked and the YouTube track is picked. Otherwise the fader is a
 // normal fader holding the Twitch source, and the YouTube source plays in Everything else
 // ("parked"). Nothing saved changes, so an upgrade brings the split back as it was.
@@ -52,13 +52,13 @@ struct fdr_account {
 	const char *plan;
 	bool twitch, youtube;
 };
-bool fdr_plan_has_split(const char *plan); // "pro", "partner"
+bool fdr_plan_has_split(const char *plan); // "pro", "studio"
 
 // Whether fader `fader` may be ticked "Two sources: one per platform", given the saved split fader
 // (`split`, "" = none; a name not in `faders` doesn't count).
 enum fdr_split_gate {
 	FDR_SPLIT_GATE_OK,
-	FDR_SPLIT_GATE_PLAN,    // "Needs Pro or Partner"
+	FDR_SPLIT_GATE_PLAN,    // "Needs Pro or Studio"
 	FDR_SPLIT_GATE_YOUTUBE, // "Connect YouTube to use this"
 	FDR_SPLIT_GATE_OTHER,   // "Only one fader can do this."
 };
@@ -92,7 +92,7 @@ enum fdr_split_why {
 	FDR_SPLIT_ON,
 	FDR_SPLIT_NONE,           // no split fader saved (or it no longer exists)
 	FDR_SPLIT_LOCKED,         // it is past the plan's allowance
-	FDR_SPLIT_PLAN,           // the plan isn't Pro or Partner (or isn't known yet)
+	FDR_SPLIT_PLAN,           // the plan isn't Pro or Studio (or isn't known yet)
 	FDR_SPLIT_NO_YOUTUBE,     // the account has no YouTube (or no Twitch)
 	FDR_SPLIT_NO_TWITCH_SOURCE,
 	FDR_SPLIT_NO_YOUTUBE_SOURCE,
