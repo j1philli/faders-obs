@@ -170,6 +170,24 @@ static const char *FREE_SETTINGS = "{\"enabled\":true,\"server\":\"ws://127.0.0.
 				   "\"faders\":[{\"value\":\"Voice\"},{\"value\":\"Game\"},{\"value\":\"Music\"},{\"value\":\"Discord\"},{\"value\":\"Effects\"}],"
 				   "\"account\":\"testchannel\",\"account_key\":\"LKEY12\",\"account_plan\":\"free\",\"account_faders\":3,\"account_platforms\":\"twitch\"}";
 
+// A Studio channel whose agreed allowance is under 8 (staff can set it): a fader past it isn't
+// "needs Studio" (it's on Studio already), just not in the plan.
+static void scenario_lockedstudio(void)
+{
+	if (!start("panel-lockedstudio", "{\"enabled\":true,\"server\":\"ws://127.0.0.1:9/ingest/panel\",\"key\":\"fdr_test_panelSKEY12\",\"only_live\":true,"
+					 "\"faders\":[{\"value\":\"A\"},{\"value\":\"B\"},{\"value\":\"C\"},{\"value\":\"D\"},{\"value\":\"E\"},{\"value\":\"F\"}],"
+					 "\"account\":\"testchannel\",\"account_key\":\"SKEY12\",\"account_plan\":\"studio\",\"account_faders\":5,\"account_platforms\":\"twitch\"}"))
+		return;
+	obs_data_t *p = panel();
+	obs_data_array_t *faders = obs_data_get_array(p, "faders");
+	obs_data_t *sixth = obs_data_array_item(faders, 5);
+	result(obs_data_get_bool(sixth, "locked") && !*obs_data_get_string(sixth, "unlock_plan"), "lockedstudio 1 on Studio, the sixth isn't \"needs Studio\"", "locked %d, \"%s\"",
+	       obs_data_get_bool(sixth, "locked"), obs_data_get_string(sixth, "unlock_plan"));
+	obs_data_release(sixth);
+	obs_data_array_release(faders);
+	obs_data_release(p);
+}
+
 static void scenario_locked(void)
 {
 	if (!start("panel-locked", FREE_SETTINGS))
@@ -394,13 +412,15 @@ static void scenario_changes(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
-	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split");
+	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio");
 	if (!own_start && !start(which, NULL))
 		return 1;
 	if (!strcmp(which, "model"))
 		scenario_model();
 	else if (!strcmp(which, "locked"))
 		scenario_locked();
+	else if (!strcmp(which, "lockedstudio"))
+		scenario_lockedstudio();
 	else if (!strcmp(which, "moves"))
 		scenario_moves();
 	else if (!strcmp(which, "faders"))
