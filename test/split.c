@@ -257,7 +257,7 @@ static void scenario_window(void)
 	result(none_picked && took == 6 && no_seven && no_minus, "window 6 the YouTube track: Track 1-6, none picked", "picked %lld at first; Track 1-6 taken %d/6; after 7: %lld, after -1: %lld (want 0)", none_picked ? 0LL : split_int("track"), took,
 	       no_seven ? 0LL : 7LL, split_int("track"));
 	result(strstr(split_string("info"), "Counts as 1 fader.") != NULL, "window 7 \"Counts as 1 fader.\"", "\"%s\"", split_string("info"));
-	// Only Pro and Partner, both platforms, both sources and the track: says what's missing.
+	// Only Pro and Studio, both platforms, both sources and the track: says what's missing.
 	result(strstr(split_string("info"), "pick") != NULL || strstr(split_string("info"), "Pick") != NULL, "window 8 says what's still missing", "\"%s\"", split_string("info"));
 
 	bool p1 = pick_slot(spotify, "tw:Music");
