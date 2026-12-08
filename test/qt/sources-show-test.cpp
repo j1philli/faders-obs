@@ -223,7 +223,8 @@ private slots:
 		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "Mic")});
 	}
 
-	void allListsTracksThenSources()
+	// Josh, Dec 8: in All, sources first, then the six tracks.
+	void allListsSourcesThenTracks()
 	{
 		FakeBackend b;
 		basic(b);
@@ -232,8 +233,13 @@ private slots:
 		QVERIFY(choose(w, QStringLiteral("All")));
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 11);
 		const QStringList names = column(w, 0);
-		QVERIFY(names[5].startsWith(QStringLiteral("Track 6")) && names[6].startsWith(QStringLiteral("Alert Box")));
-		QCOMPARE(w.sourcesPalette()->view()->model()->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track or source"));
+		QVERIFY2(names[0].startsWith(QStringLiteral("Alert Box")) && names[4].startsWith(QStringLiteral("Spotify")) && names[5].startsWith(QStringLiteral("Track 1")) &&
+				 names[10].startsWith(QStringLiteral("Track 6")),
+			 qPrintable(names.join(QLatin1Char('|'))));
+		QCOMPARE(w.sourcesPalette()->view()->model()->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Source or track"));
+		// A track still opens to its sources there.
+		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
+		QCOMPARE(m->rowCount(m->index(6, 0)), 2); // Track 2: BRB music, Spotify
 	}
 
 	void theStatusFiltersListSources()
