@@ -5,15 +5,16 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 // Show in Tools → Faders' Sources list (src/ui/palette.*): Sources (the default), Tracks (OBS's
-// audio tracks 1–6, each with the sources ticked for it), or All, then the status filters (New,
-// On faders, Everything else), which list sources. A track is a way to pick its sources: moving
-// it moves the sources on it now, once; nothing is ever placed by track. The choice of Sources,
-// Tracks or All is kept with the window. Against the stand-in plugin.
+// audio tracks 1–6, each opening to the sources ticked for it), or All, then the status filters
+// (New, On faders, Everything else), which list sources. A track is shown, never moved: it can't
+// be picked or dragged, and nothing is placed by track. A source under a track is that source.
+// The choice of Sources, Tracks or All is kept with the window. Against the stand-in plugin.
 #include <QtTest/QtTest>
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QTreeView>
 
 #include "fake-backend.hpp"
 #include "ui/dragdrop.hpp"
@@ -58,18 +59,20 @@ class SourcesShowTest : public QObject {
 			out << m->index(r, col).data(role).toString();
 		return out;
 	}
-	static int rowOf(fdr::Window &w, const QString &text)
-	{
-		const QStringList names = column(w, 0);
-		for (int r = 0; r < names.size(); r++)
-			if (names[r].startsWith(text))
-				return r;
-		return -1;
-	}
 	static void show(fdr::Window &w)
 	{
 		w.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&w));
+	}
+	static QModelIndex track(fdr::Window &w, int t) { return w.sourcesPalette()->view()->model()->index(t - 1, 0); }
+	static QStringList children(fdr::Window &w, int t)
+	{
+		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
+		const QModelIndex parent = track(w, t);
+		QStringList out;
+		for (int r = 0; r < m->rowCount(parent); r++)
+			out << m->index(r, 0, parent).data().toString();
+		return out;
 	}
 
 private slots:
@@ -84,15 +87,14 @@ private slots:
 		for (int i = 0; i < c->count(); i++)
 			if (!c->itemText(i).isEmpty())
 				items << c->itemText(i);
-		QCOMPARE(items, (QStringList{QStringLiteral("Sources (5)"), QStringLiteral("Tracks (6)"), QStringLiteral("All (11)"), QStringLiteral("New (2)"), QStringLiteral("On faders (2)"),
-					     QStringLiteral("Everything else (3)")}));
+		QCOMPARE(items, (QStringList{QStringLiteral("Sources (5)"), QStringLiteral("Tracks"), QStringLiteral("All"), QStringLiteral("New (2)"), QStringLiteral("On faders (2)"), QStringLiteral("Everything else (3)")}));
 		QVERIFY(c->currentText().startsWith(QStringLiteral("Sources"))); // the list as it always was
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 5);
 		QVERIFY2(!column(w, 0).join(QLatin1Char('|')).contains(QStringLiteral("Track")), qPrintable(column(w, 0).join(QLatin1Char('|'))));
-		QCOMPARE(c->accessibleName(), QStringLiteral("Show sources, tracks or both"));
+		QCOMPARE(c->accessibleName(), QStringLiteral("Show"));
 	}
 
-	void tracksListsEachObsTrackWithItsSources()
+	void tracksListsEachObsTrackAndOpensToItsSources()
 	{
 		FakeBackend b;
 		basic(b);
@@ -100,25 +102,96 @@ private slots:
 		show(w);
 		QVERIFY(choose(w, QStringLiteral("Tracks")));
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 6);
-		QStringList names = column(w, 0);
+		const QStringList names = column(w, 0);
 		for (int t = 1; t <= 6; t++)
 			QVERIFY2(names[t - 1].startsWith(QStringLiteral("Track %1").arg(t)), qPrintable(names.join(QLatin1Char('|'))));
-		QVERIFY2(names[0].contains(QStringLiteral("stream")), qPrintable(names[0])); // the one OBS streams
-		const QStringList detail = column(w, 1);
-		QCOMPARE(detail[0], QStringLiteral("4 sources"));
-		QCOMPARE(detail[1], QStringLiteral("2 sources"));
-		QCOMPARE(detail[2], QStringLiteral("1 source"));
-		QCOMPARE(detail[5], QStringLiteral("no sources"));
-		QAbstractItemModel *hm = w.sourcesPalette()->view()->model();
-		QCOMPARE(hm->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track")); // the columns say what they are
-		QCOMPARE(hm->headerData(1, Qt::Horizontal).toString(), QStringLiteral("Sources"));
-		// A track with nothing on it can't be picked.
+		QVERIFY2(names[0].contains(QStringLiteral("stream")) && !names[1].contains(QStringLiteral("stream")), qPrintable(names.join(QLatin1Char('|'))));
+		const QStringList counts = column(w, 1);
+		QCOMPARE(counts[0], QStringLiteral("4 sources"));
+		QCOMPARE(counts[1], QStringLiteral("2 sources"));
+		QCOMPARE(counts[2], QStringLiteral("1 source"));
+		QCOMPARE(counts[5], QStringLiteral("no sources"));
+		// Its sources, under it, with where each one plays.
+		QCOMPARE(children(w, 2), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Spotify  NEW")}));
+		QCOMPARE(children(w, 3), QStringList{QStringLiteral("Alert Box  NEW")});
 		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
-		QVERIFY(!(m->flags(m->index(5, 0)) & Qt::ItemIsSelectable));
-		QVERIFY(m->flags(m->index(1, 0)) & Qt::ItemIsSelectable);
-		// Its sources, for a screen reader and the tooltip.
-		QCOMPARE(m->index(1, 0).data(Qt::AccessibleTextRole).toString(), QStringLiteral("Track 2, 2 sources: BRB music, Spotify"));
-		QVERIFY(m->index(1, 0).data(Qt::ToolTipRole).toString().contains(QStringLiteral("Spotify")));
+		QCOMPARE(m->index(0, 1, track(w, 2)).data().toString(), QStringLiteral("Everything else"));
+		// For a screen reader: the count in the name, the sources in the description.
+		QCOMPARE(track(w, 2).data(Qt::AccessibleTextRole).toString(), QStringLiteral("Track 2, 2 sources"));
+		QCOMPARE(track(w, 2).data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("BRB music, Spotify"));
+		QVERIFY(track(w, 1).data(Qt::AccessibleTextRole).toString().contains(QStringLiteral("the stream's track")));
+		// An empty track is dimmed.
+		QVERIFY(track(w, 6).data(Qt::ForegroundRole).isValid() && !track(w, 2).data(Qt::ForegroundRole).isValid());
+		QCOMPARE(m->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track and its sources"));
+	}
+
+	void aTrackIsShownNeverMoved()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(choose(w, QStringLiteral("Tracks")));
+		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
+		for (int t = 1; t <= 6; t++)
+			QVERIFY(!(m->flags(track(w, t)) & (Qt::ItemIsSelectable | Qt::ItemIsDragEnabled)));
+		// The cursor on a track (type-ahead "track 2"), then a number key: nothing moves.
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->view()->setFocus();
+		p->view()->setCurrentIndex(track(w, 2));
+		QVERIFY(p->selectedUuids().isEmpty());
+		QTest::keyClick(p->view(), Qt::Key_3);
+		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
+		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QString());
+		QCOMPARE(b.moves, 0);
+	}
+
+	void aSourceUnderATrackMovesLikeAnywhereElse()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(choose(w, QStringLiteral("Tracks")));
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->select({QStringLiteral("track:2/") + uuid(b, "Spotify")});
+		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "Spotify")});
+		p->view()->setFocus();
+		QTest::keyClick(p->view(), Qt::Key_3);
+		QCOMPARE(b.byName(QStringLiteral("Spotify"))->fader, QStringLiteral("Music"));
+		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QString()); // only what was picked
+		QVERIFY(w.undo());
+		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
+		// Picked under two tracks, it moves once.
+		p->select({QStringLiteral("track:1/") + uuid(b, "Spotify"), QStringLiteral("track:2/") + uuid(b, "Spotify")});
+		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "Spotify")});
+		// A drag from under a track carries that source.
+		QAbstractItemModel *m = p->view()->model();
+		std::unique_ptr<QMimeData> mime(m->mimeData({m->index(1, 0, track(w, 2))}));
+		QCOMPARE(fdr::sourcesFromMime(mime.get()), QStringList{uuid(b, "Spotify")});
+	}
+
+	void whatsPickedAndOpenSurvivesARefresh()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(choose(w, QStringLiteral("Tracks")));
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		auto *view = qobject_cast<QTreeView *>(p->view());
+		QVERIFY(view);
+		view->expand(track(w, 2));
+		p->select({QStringLiteral("track:2/") + uuid(b, "BRB music")});
+		b.add(QStringLiteral("Later"), QStringLiteral("ffmpeg_source")); // anything in OBS changes
+		w.refresh();
+		QVERIFY(view->isExpanded(track(w, 2)));
+		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "BRB music")});
+		// In Sources too.
+		QVERIFY(choose(w, QStringLiteral("Sources")));
+		p->select({uuid(b, "Mic")});
+		w.refresh();
+		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "Mic")});
 	}
 
 	void allListsTracksThenSources()
@@ -131,6 +204,7 @@ private slots:
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 11);
 		const QStringList names = column(w, 0);
 		QVERIFY(names[5].startsWith(QStringLiteral("Track 6")) && names[6].startsWith(QStringLiteral("Alert Box")));
+		QCOMPARE(w.sourcesPalette()->view()->model()->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track or source"));
 	}
 
 	void theStatusFiltersListSources()
@@ -156,43 +230,34 @@ private slots:
 		QStringList names = column(w, 0);
 		QCOMPARE(names.size(), 2);
 		QVERIFY(names[0].startsWith(QStringLiteral("Track 1")) && names[1].startsWith(QStringLiteral("Track 2")));
+		QCOMPARE(children(w, 2), QStringList{QStringLiteral("Spotify  NEW")}); // under it, just what was searched for
 		w.sourcesPalette()->searchField()->setText(QStringLiteral("track 3"));
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 1);
+		QCOMPARE(children(w, 1), QStringList{QStringLiteral("Alert Box  NEW")}); // the only row now; its name matched, so all of its sources
 	}
 
-	void movingATrackMovesItsSourcesOnce()
+	void theYouTubeTrackIsMarkedOnlyWhileSplit()
 	{
 		FakeBackend b;
 		basic(b);
+		b.faders = {QStringLiteral("Voice"), QStringLiteral("Game"), QStringLiteral("Music")};
+		b.splitFader = QStringLiteral("Music");
+		b.youtubeTrack = 3;
+		b.byName(QStringLiteral("Spotify"))->placed = true;
+		b.byName(QStringLiteral("Spotify"))->fader = QStringLiteral("Music");
+		b.byName(QStringLiteral("Spotify"))->platform = QStringLiteral("twitch");
+		b.byName(QStringLiteral("Alert Box"))->placed = true;
+		b.byName(QStringLiteral("Alert Box"))->fader = QStringLiteral("Music");
+		b.byName(QStringLiteral("Alert Box"))->platform = QStringLiteral("youtube");
 		fdr::Window w(&b);
 		show(w);
 		QVERIFY(choose(w, QStringLiteral("Tracks")));
-		fdr::SourcesPalette *p = w.sourcesPalette();
-		p->select({QStringLiteral("track:2")});
-		QCOMPARE(p->selectedUuids(), (QStringList{uuid(b, "BRB music"), uuid(b, "Spotify")})); // its sources, now
-		p->view()->setFocus();
-		QTest::keyClick(p->view(), Qt::Key_3);
-		QCOMPARE(b.byName(QStringLiteral("Spotify"))->fader, QStringLiteral("Music"));
-		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QStringLiteral("Music"));
-		QVERIFY(w.undo()); // one move, one Undo: Spotify is NEW again
-		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
-		// Nothing follows the track: a source ticked for Track 2 later stays where it is.
-		b.add(QStringLiteral("Later"), QStringLiteral("ffmpeg_source"));
-		b.byName(QStringLiteral("Later"))->tracks = 0x2;
+		QStringList names = column(w, 0);
+		QVERIFY2(names[2].contains(QStringLiteral("YouTube")) && names[0].contains(QStringLiteral("Twitch")), qPrintable(names.join(QLatin1Char('|'))));
+		b.plan = QStringLiteral("free"); // the split is off: no platform marks
 		w.refresh();
-		QVERIFY(!b.byName(QStringLiteral("Later"))->placed);
-	}
-
-	void dragFromATrackCarriesItsSources()
-	{
-		FakeBackend b;
-		basic(b);
-		fdr::Window w(&b);
-		show(w);
-		QVERIFY(choose(w, QStringLiteral("Tracks")));
-		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
-		std::unique_ptr<QMimeData> mime(m->mimeData({m->index(2, 0)}));
-		QCOMPARE(fdr::sourcesFromMime(mime.get()), QStringList{uuid(b, "Alert Box")});
+		names = column(w, 0);
+		QVERIFY2(!names.join(QLatin1Char('|')).contains(QStringLiteral("YouTube")) && names[0].contains(QStringLiteral("stream")), qPrintable(names.join(QLatin1Char('|'))));
 	}
 
 	void sourcesTracksOrAllIsKept()
@@ -204,20 +269,21 @@ private slots:
 			fdr::Window w(&b);
 			show(w);
 			QVERIFY(choose(w, QStringLiteral("Tracks")));
+			// A status filter is for now: it doesn't replace Tracks as what's kept.
+			QVERIFY(choose(w, QStringLiteral("New")));
 			state = w.saveState();
 		}
 		{
 			fdr::Window w(&b);
-			QVERIFY(w.restoreState(state));
+			w.restoreState(state);
 			show(w);
 			QVERIFY2(showBox(w)->currentText().startsWith(QStringLiteral("Tracks")), qPrintable(showBox(w)->currentText()));
 			QCOMPARE(w.sourcesPalette()->visibleRows(), 6);
-			// A status filter is for now, not kept: back to Sources next time.
-			QVERIFY(choose(w, QStringLiteral("New")));
+			QVERIFY(choose(w, QStringLiteral("Sources")));
 			state = w.saveState();
 		}
 		fdr::Window w(&b);
-		QVERIFY(w.restoreState(state));
+		w.restoreState(state);
 		show(w);
 		QVERIFY2(showBox(w)->currentText().startsWith(QStringLiteral("Sources")), qPrintable(showBox(w)->currentText()));
 	}

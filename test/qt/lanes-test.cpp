@@ -542,7 +542,7 @@ private slots:
 		for (int i = 0; i < showBox->count(); i++)
 			if (!showBox->itemText(i).isEmpty()) // the separator
 				items << showBox->itemText(i);
-		QCOMPARE(items, (QStringList{QStringLiteral("Sources (8)"), QStringLiteral("Tracks (6)"), QStringLiteral("All (14)"), QStringLiteral("New (3)"), QStringLiteral("On faders (3)"),
+		QCOMPARE(items, (QStringList{QStringLiteral("Sources (8)"), QStringLiteral("Tracks"), QStringLiteral("All"), QStringLiteral("New (3)"), QStringLiteral("On faders (3)"),
 					     QStringLiteral("Everything else (5)")}));
 		showBox->setCurrentIndex(showBox->findText(QStringLiteral("New (3)")));
 		QCOMPARE(p->visibleRows(), 3);

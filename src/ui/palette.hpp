@@ -10,13 +10,14 @@
  */
 // The Sources palette beside the lanes: every audio source once, with the fader it's on ("2 Game",
 // "Everything else", NEW). Show picks Sources (the default), Tracks (OBS's audio tracks 1–6, each
-// with the sources ticked for it: picking a track picks those sources) or All, or narrows the
+// opening to the sources ticked for it; a track is shown, never moved) or All, or narrows the
 // sources to New, On faders or Everything else, each with its count (NEW sources are counted
 // inside Everything else, so the counts add up). Search matches names and scenes, and a track by
 // its sources. Select several with Ctrl/Shift, then Move to…, a number key or a drag.
 #pragma once
 #include "model.hpp"
 
+#include <QSet>
 #include <QTreeView>
 #include <QWidget>
 
@@ -74,6 +75,7 @@ signals:
 private:
 	void applyFilter();
 	void updateSelectionBar();
+	void selectRows(const QStringList &ids);
 
 	SourcesModel *model_;
 	QSortFilterProxyModel *proxy_;
@@ -83,7 +85,8 @@ private:
 	QLabel *title_, *selectedCount_;
 	QWidget *selectionBar_;
 	int newCount_ = 0, onFaders_ = 0, rest_ = 0, all_ = 0;
-	int showMode_ = 0; // palette.cpp's Show
+	int showMode_ = 0, baseMode_ = 0; // palette.cpp's Show: now, and Sources/Tracks/All (kept)
+	QSet<int> openTracks_;
 };
 
 } // namespace fdr

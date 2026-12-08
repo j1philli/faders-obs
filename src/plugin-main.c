@@ -648,6 +648,13 @@ static void on_source_created(void *unused, calldata_t *cd)
 	if (is_audio_input(s))
 		signal_handler_connect(obs_source_get_signal_handler(s), "audio_mixers", on_source_signal, NULL);
 }
+static bool start_watching_tracks(void *unused, obs_source_t *s)
+{
+	UNUSED_PARAMETER(unused);
+	if (is_audio_input(s)) // libobs keeps one connection per handler and callback, however often
+		signal_handler_connect(obs_source_get_signal_handler(s), "audio_mixers", on_source_signal, NULL);
+	return true;
+}
 static bool stop_watching_tracks(void *unused, obs_source_t *s)
 {
 	UNUSED_PARAMETER(unused);
@@ -666,6 +673,7 @@ static void connect_source_signals(bool on)
 	}
 	if (on) {
 		signal_handler_connect(sh, "source_create", on_source_created, NULL);
+		obs_enum_sources(start_watching_tracks, NULL); // any already there (a plugin loaded late)
 	} else {
 		signal_handler_disconnect(sh, "source_create", on_source_created, NULL);
 		obs_enum_sources(stop_watching_tracks, NULL); // the plugin's code goes with it
