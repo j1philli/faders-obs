@@ -81,6 +81,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.platform = x.value(QLatin1String("platform")).toString();
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
 		src.tracks = x.value(QLatin1String("tracks")).toInt();
+		src.viaTrack = x.value(QLatin1String("via_track")).toInt();
 		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
 		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
 			src.scenes << (sc.isObject() ? sc.toObject().value(QLatin1String("value")).toString() : sc.toString());
@@ -88,6 +89,16 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 	}
 	s.unmixed = o.value(QLatin1String("unmixed")).toInt();
 	s.streamTrack = o.value(QLatin1String("stream_track")).toInt(1);
+	for (const auto &v : o.value(QLatin1String("track_faders")).toArray()) {
+		const QJsonObject x = v.toObject();
+		TrackFader t;
+		t.track = x.value(QLatin1String("track")).toInt();
+		t.fader = x.value(QLatin1String("fader")).toString();
+		t.lane = x.value(QLatin1String("lane")).toInt(-1);
+		t.state = x.value(QLatin1String("state")).toString();
+		if (t.track >= 1 && t.track <= 6)
+			s.trackFaders.push_back(t);
+	}
 	return s;
 }
 
@@ -115,8 +126,20 @@ const Source *Snapshot::find(const QString &uuid) const
 	return nullptr;
 }
 
+const TrackFader *Snapshot::trackFader(int track) const
+{
+	for (const auto &t : trackFaders)
+		if (t.track == track)
+			return &t;
+	return nullptr;
+}
+
 QString Snapshot::placementValue(const QString &uuid) const
 {
+	if (uuid.startsWith(QLatin1String("track:"))) {
+		const TrackFader *t = trackFader(uuid.mid(6).toInt());
+		return t ? QStringLiteral("f:") + t->fader : QStringLiteral("x:new");
+	}
 	const Source *s = find(uuid);
 	if (!s || s->savedKind == QLatin1String("new"))
 		return QStringLiteral("x:new");

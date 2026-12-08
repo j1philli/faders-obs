@@ -24,6 +24,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define FDR_PLACE_NAME_MAX 73 // bytes, with the terminator (= FDR_STEM_NAME_MAX)
 #define FDR_REST_NAME "Everything else"
@@ -41,6 +42,7 @@ enum fdr_state {
 	FDR_STATE_LOCKED,   // its fader is past the plan's allowance: plays in Everything else
 	FDR_STATE_DELETED,  // its fader no longer exists: plays in Everything else
 	FDR_STATE_DROPPED,  // the mixer dropped it for this stream: plays in Everything else
+	FDR_STATE_TRACK,    // never placed, but ticked for a track that's on a fader: plays there
 };
 
 // The faders as configured, in order. `open` faders (the plan's allowance) are sent; the rest
@@ -53,9 +55,26 @@ struct fdr_fader_list {
 
 // The fader called `name` (ASCII case-insensitive), or -1.
 int fdr_place_find(const struct fdr_fader_list *l, const char *name);
-// Where a saved placement plays: the fader's index, or -1 for Everything else; *state says why.
+// A track on a fader (the streamer's own rule, Dec 8): OBS's audio track t (1–6) put on a fader,
+// by name; fader[t - 1] NULL or "" = that track is on no fader. A source's own placement always
+// wins. A source never placed (NEW) that is ticked for an assigned track plays on that track's
+// fader, live: whatever OBS ticks now. Ticked for several, the lowest-numbered assigned track
+// decides.
+#define FDR_TRACKS 6
+struct fdr_track_map {
+	const char *fader[FDR_TRACKS];
+};
+// The track (1–6) a never-placed source ticked for `mixers` (OBS's bits, bit 0 = Track 1)
+// follows, or 0.
+int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers);
+
+// Where a source plays: the fader's index, or -1 for Everything else; *state says why, *track
+// (if given) which track it plays through (0 = its own placement, or none). tracks may be NULL.
+int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, enum fdr_saved saved, const char *name, uint32_t mixers, bool dropped, enum fdr_state *state,
+		      int *track);
+// The same without tracks.
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state);
-const char *fdr_state_name(enum fdr_state s); // "new", "rest", "ok", "locked", "deleted", "dropped"
+const char *fdr_state_name(enum fdr_state s); // "new", "rest", "ok", "locked", "deleted", "dropped", "track"
 
 enum fdr_value { FDR_VALUE_INVALID, FDR_VALUE_FADER, FDR_VALUE_REST, FDR_VALUE_NEW, FDR_VALUE_KEEP };
 // Write a value; false (and out = "") if it can't be: an empty fader name, or no room.

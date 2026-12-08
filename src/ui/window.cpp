@@ -382,13 +382,22 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	review_ = new Review(pages_);
 	pages_->addWidget(review_);
 	connect(review_, &Review::doneRequested, this, &Window::showLanes);
-	connect(review_, &Review::keepRequested, this, [this](const QString &uuid) { moveSources({uuid}, QStringLiteral("x:rest")); });
-	connect(review_, &Review::keepAllRequested, this, [this] {
-		QStringList all;
+	// Keep here: where it plays now. NEW in Everything else: placed there. NEW on a fader through a
+	// track: placed on that fader (it stays if the track moves on).
+	auto keepValue = [this](const Source &s) {
+		return s.viaTrack > 0 && s.lane >= 0 && s.lane < snap_.faders.size() ? QStringLiteral("f:") + snap_.faders[s.lane].name : QStringLiteral("x:rest");
+	};
+	connect(review_, &Review::keepRequested, this, [this, keepValue](const QString &uuid) {
+		const Source *s = snap_.find(uuid);
+		moveSources({uuid}, s ? keepValue(*s) : QStringLiteral("x:rest"));
+	});
+	connect(review_, &Review::keepAllRequested, this, [this, keepValue] {
+		QHash<QString, QStringList> byValue;
 		for (const auto &s : snap_.sources)
 			if (s.isNew())
-				all << s.uuid;
-		moveSources(all, QStringLiteral("x:rest"));
+				byValue[keepValue(s)] << s.uuid;
+		for (auto it = byValue.cbegin(); it != byValue.cend(); ++it)
+			moveSources(it.value(), it.key());
 	});
 	connect(review_, &Review::undoRequested, this, &Window::undo);
 	connect(review_, &Review::moveRequested, this, [this](const QString &uuid, const QPoint &at) { moveMenu({uuid})->popup(at); });
@@ -713,14 +722,20 @@ Chip *Window::chipFor(const Source &s)
 		});
 	}
 	QString where;
-	if (s.lane >= 0 && s.lane < snap_.faders.size())
+	if (s.uuid.startsWith(QLatin1String("track:")) && s.lane >= 0 && s.lane < snap_.faders.size())
+		where = QStringLiteral("OBS track on %1: brings the sources ticked for it that you haven't placed").arg(snap_.faders[s.lane].name);
+	else if (s.viaTrack > 0 && s.lane >= 0 && s.lane < snap_.faders.size())
+		where = s.state == QLatin1String("locked") ? QStringLiteral("on %1 through Track %2, locked: plays in Everything else").arg(snap_.faders[s.lane].name).arg(s.viaTrack)
+							     : QStringLiteral("on %1 through Track %2").arg(snap_.faders[s.lane].name).arg(s.viaTrack);
+	else if (s.lane >= 0 && s.lane < snap_.faders.size())
 		where = s.state == QLatin1String("locked") ? QStringLiteral("on %1, locked: plays in Everything else").arg(snap_.faders[s.lane].name)
 							     : QStringLiteral("on %1").arg(snap_.faders[s.lane].name);
 	else if (s.state == QLatin1String("deleted"))
 		where = QStringLiteral("in Everything else (its fader \"%1\" is gone)").arg(s.saved);
 	else
 		where = QStringLiteral("in Everything else");
-	c->set(s.name, s.isNew(), s.lane >= 0, where);
+	// Through a track: say so on the chip itself (it's NEW until looked at: see Source::isNew).
+	c->set(s.viaTrack > 0 ? QStringLiteral("%1 · Track %2").arg(s.name).arg(s.viaTrack) : s.name, s.isNew(), s.lane >= 0, where);
 	QString tip = s.name;
 	if (s.state == QLatin1String("deleted"))
 		tip += QStringLiteral("\nIts fader \"%1\" is gone. Name a fader that again to bring it back.").arg(s.saved);
@@ -813,6 +828,23 @@ void Window::applyLanes()
 	for (const auto &s : snap_.sources)
 		order << &s;
 	std::stable_sort(order.begin(), order.end(), [](const Source *a, const Source *b) { return a->name.compare(b->name, Qt::CaseInsensitive) < 0; });
+	// A track on a fader: its own chip, first in that lane (✕ takes it off; it drags like a source).
+	for (const auto &tf : snap_.trackFaders) {
+		if (tf.lane < 0 || tf.lane >= n)
+			continue;
+		Source t;
+		t.uuid = QStringLiteral("track:%1").arg(tf.track);
+		int brings = 0;
+		for (const auto &s : snap_.sources)
+			brings += s.viaTrack == tf.track ? 1 : 0;
+		t.name = QStringLiteral("Track %1 · %2").arg(tf.track).arg(brings == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(brings));
+		t.lane = tf.lane;
+		t.state = tf.state;
+		t.savedKind = QStringLiteral("fader");
+		Chip *c = chipFor(t);
+		seen.insert(t.uuid, true);
+		byLane[tf.lane] << c;
+	}
 	Chip *tw = nullptr, *yt = nullptr;
 	for (const Source *s : order) {
 		Chip *c = chipFor(*s);
@@ -1044,7 +1076,12 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 QString Window::describe(const QStringList &uuids, const QString &value, const QStringList &previous) const
 {
 	QString who;
-	if (uuids.size() == 1) {
+	if (uuids.size() == 1 && uuids[0].startsWith(QLatin1String("track:"))) {
+		const QString track = QStringLiteral("Track %1").arg(uuids[0].mid(6));
+		if (value == QLatin1String("x:rest") || value == QLatin1String("x:new"))
+			return QStringLiteral("Took %1 off %2.").arg(track, faderOf(previous.value(0)));
+		return QStringLiteral("Put %1 on %2: the sources ticked for it that you haven't placed play there.").arg(track, faderOf(value));
+	} else if (uuids.size() == 1) {
 		const Source *s = snap_.find(uuids[0]);
 		who = s ? QStringLiteral("\"%1\"").arg(s->name) : QStringLiteral("1 source");
 	} else {
@@ -1077,11 +1114,14 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 	// else" over a source whose fader is gone would forget that fader, so it couldn't come back.
 	QStringList uuids;
 	for (const auto &u : requested) {
+		// A track on no fader taken off one: nothing to do.
+		if (u.startsWith(QLatin1String("track:")) && (value == QLatin1String("x:rest") || value == QLatin1String("x:new")) && !snap_.trackFader(u.mid(6).toInt()))
+			continue;
 		const Source *s = snap_.find(u);
 		if (value == QLatin1String("x:rest") && s && s->lane < 0 && !s->isNew())
 			continue;
 		// Already there (a number key on its own fader, a drop on its own lane): not a move, no Undo.
-		if (s && value != QLatin1String("x:rest") && value != QLatin1String("x:new") && snap_.placementValue(u) == value)
+		if ((s || u.startsWith(QLatin1String("track:"))) && value != QLatin1String("x:rest") && value != QLatin1String("x:new") && snap_.placementValue(u) == value)
 			continue;
 		uuids << u;
 	}
@@ -1684,7 +1724,21 @@ bool Window::eventFilter(QObject *watched, QEvent *event)
 		return true;
 	}
 	if (watched == palette_->view() && event->type() == QEvent::KeyPress) {
-		if (handleKey(static_cast<QKeyEvent *>(event), true))
+		// Type-ahead in the list ("track 3"): a digit typed right after letters is part of it, not
+		// a move to fader 3.
+		auto *k = static_cast<QKeyEvent *>(event);
+		const QString text = k->text();
+		const bool plain = !(k->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier));
+		const bool digit = text.size() == 1 && text[0].isDigit();
+		if (plain && digit && typeAhead_.isValid() && typeAhead_.elapsed() < QApplication::keyboardInputInterval()) {
+			typeAhead_.start();
+			return false;
+		}
+		if (plain && !digit && text.size() == 1 && text[0].isPrint())
+			typeAhead_.start();
+		else
+			typeAhead_.invalidate();
+		if (handleKey(k, true))
 			return true;
 	}
 	if (lanesScroll_ && watched == lanesScroll_->viewport()) {

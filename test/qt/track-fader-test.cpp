@@ -20,6 +20,7 @@
 #include "ui/dragdrop.hpp"
 #include "ui/lane.hpp"
 #include "ui/palette.hpp"
+#include "ui/review.hpp"
 #include "ui/window.hpp"
 
 using fdr::test::FakeBackend;
@@ -110,6 +111,29 @@ private slots:
 		b.byName(QStringLiteral("Cam mic"))->tracks = 0x1; // and unticked
 		w.refresh();
 		QCOMPARE(laneOf(w, uuid(b, "Cam mic")), -1);
+	}
+
+	// OBS ticks every track for a new source, so a source a track brings stays NEW until the
+	// streamer looks at it: counted, tagged, and Keep here pins it to that fader.
+	void aSourceATrackBringsStaysNewUntilKept()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		const fdr::Source *sp = w.snapshot().find(uuid(b, "Spotify"));
+		QVERIFY(sp && sp->isNew() && sp->viaTrack == 3);
+		QVERIFY(w.lane(2)->chip(uuid(b, "Spotify"))->isNew());
+		QCOMPARE(w.snapshot().newCount(), 2); // Spotify (through Track 3) and Cam mic
+		emit w.review()->keepRequested(uuid(b, "Spotify"));
+		QVERIFY(b.byName(QStringLiteral("Spotify"))->placed);
+		QCOMPARE(b.byName(QStringLiteral("Spotify"))->fader, QStringLiteral("Music")); // pinned where it plays
+		QCOMPARE(laneOf(w, uuid(b, "Spotify")), 2);
+		QVERIFY(!w.snapshot().find(uuid(b, "Spotify"))->isNew());
+		// Pinned, it stays if the track moves on.
+		QVERIFY(w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Game")));
+		QCOMPARE(laneOf(w, uuid(b, "Spotify")), 2);
 	}
 
 	void dragAndTheChipsCross()

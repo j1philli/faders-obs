@@ -26,6 +26,7 @@
 #include <QPointer>
 #include <QSize>
 #include <QVector>
+#include <QElapsedTimer>
 #include <QWidget>
 
 class QCheckBox;
@@ -182,6 +183,7 @@ private:
 	SourcesPalette *palette_;
 	Theme theme_;
 	bool inThemeChange_ = false;
+	QElapsedTimer typeAhead_; // the Sources list's type-ahead: a digit typed during it isn't a move
 	QToolButton *lockedToggle_;
 	QWidget *lockedBody_;
 	QVBoxLayout *lockedLayout_;

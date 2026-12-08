@@ -44,8 +44,9 @@ enum Show { ShowSources, ShowTracks, ShowAll, ShowNew, ShowOnFaders, ShowRest };
 constexpr int TRACKS = 6;
 
 // The rows: OBS's audio tracks 1–6, each opening to the sources ticked for it, then every source
-// (the list shows the sources first: SourcesFilter::lessThan). A track is shown, never moved: it can't be picked or dragged, and nothing is placed by
-// track. A source under a track is that source: picked, moved and dragged like anywhere else.
+// (the list shows the sources first: SourcesFilter::lessThan). A track is picked, moved and
+// dragged like a source, and the TRACK goes on the fader ("track:N", placement.h): it brings the
+// never-placed sources ticked for it. A source under a track is that source.
 // Top-level rows have internalId 0; a source under Track N has internalId N.
 class SourcesModel : public QAbstractItemModel {
 public:
@@ -54,6 +55,7 @@ public:
 	struct Track {
 		QVector<Source> members;
 		bool stream = false, twitch = false, youtube = false;
+		QString onFader; // "3 Music" while the track is on a fader, else ""
 	};
 
 	void set(const Snapshot &s)
@@ -68,6 +70,9 @@ public:
 			k.stream = t + 1 == s.streamTrack && !s.split.on;
 			k.twitch = t + 1 == s.streamTrack && s.split.on;
 			k.youtube = s.split.on && t + 1 == s.split.track;
+			if (const TrackFader *tf = s.trackFader(t + 1))
+				k.onFader = tf->lane >= 0 ? QStringLiteral("%1 %2%3").arg(tf->lane + 1).arg(tf->fader, tf->state == QLatin1String("locked") ? QStringLiteral(" (locked)") : QString())
+							  : QStringLiteral("%1 (gone)").arg(tf->fader);
 			for (const auto &src : sources_)
 				if (src.tracks & (1 << t))
 					k.members.push_back(src);
@@ -188,9 +193,7 @@ public:
 	}
 	Qt::ItemFlags flags(const QModelIndex &index) const override
 	{
-		if (index.isValid() && index.internalId() == 0 && index.row() < TRACKS)
-			return Qt::ItemIsEnabled; // a track is shown, not picked or moved
-		return QAbstractItemModel::flags(index) | Qt::ItemIsDragEnabled;
+		return QAbstractItemModel::flags(index) | Qt::ItemIsDragEnabled; // a track moves like a source
 	}
 	QStringList mimeTypes() const override { return {QString::fromLatin1(SOURCES_MIME)}; }
 	QMimeData *mimeData(const QModelIndexList &indexes) const override
@@ -224,22 +227,25 @@ private:
 								   k.youtube ? QStringLiteral(" · YouTube") : QString());
 		switch (role) {
 		case Qt::DisplayRole:
-			return column == 0 ? QStringLiteral("Track %1%2 · %3").arg(t).arg(marks, count(int(k.members.size()))) : QString(); // the Fader column is for its sources
+			return column == 0 ? QStringLiteral("Track %1%2 · %3").arg(t).arg(marks, count(int(k.members.size()))) : k.onFader; // the fader the track is on
 
 		case Qt::ForegroundRole:
 			if (k.members.isEmpty())
 				return QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text); // nothing on it
 			return {};
 		case Qt::ToolTipRole:
-			return k.members.isEmpty() ? QStringLiteral("OBS Track %1: no source is ticked for it.").arg(t)
-						   : QStringLiteral("OBS Track %1: %2.\nOpen it to see them; move them one by one. Nothing is placed by track.").arg(t).arg(names.join(QStringLiteral(", ")));
+			return QStringLiteral("OBS Track %1: %2.\nMove it onto a fader and the track goes there: sources ticked for it that you haven't placed play on that fader (NEW until you look at them). A source you placed stays put.")
+				.arg(t)
+				.arg(k.members.isEmpty() ? QStringLiteral("no source is ticked for it") : names.join(QStringLiteral(", ")));
 		case Qt::AccessibleTextRole:
-			return QStringLiteral("Track %1%2%3%4, %5").arg(t).arg(k.stream ? QStringLiteral(", the stream's track") : QString(), k.twitch ? QStringLiteral(", Twitch's track") : QString(),
-									      k.youtube ? QStringLiteral(", YouTube's track") : QString(), count(int(k.members.size())));
+			return QStringLiteral("Track %1%2%3%4, %5%6").arg(t).arg(k.stream ? QStringLiteral(", the stream's track") : QString(), k.twitch ? QStringLiteral(", Twitch's track") : QString(),
+									      k.youtube ? QStringLiteral(", YouTube's track") : QString(), count(int(k.members.size())),
+									      k.onFader.isEmpty() ? QString() : QStringLiteral(", on ") + k.onFader);
 		case Qt::AccessibleDescriptionRole:
 			return names.join(QStringLiteral(", "));
 		case RowIdRole:
-			return QStringLiteral("track:%1").arg(t);
+		case UuidRole:
+			return QStringLiteral("track:%1").arg(t); // what moves: the track itself
 		case TrackRole:
 			return t;
 		case ScenesRole:
@@ -523,7 +529,7 @@ void SourcesPalette::select(const QStringList &uuids)
 }
 
 // Rows by id: a source's uuid (where it's listed now: at the top, else under a track),
-// "track:N/<uuid>" for a source under a track. Tracks themselves can't be picked.
+// "track:N" for a track, "track:N/<uuid>" for a source under a track.
 void SourcesPalette::selectRows(const QStringList &ids)
 {
 	QItemSelection sel;
