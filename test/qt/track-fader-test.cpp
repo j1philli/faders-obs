@@ -222,6 +222,34 @@ private slots:
 		QVERIFY(b.byName(QStringLiteral("Spotify"))->placed && b.byName(QStringLiteral("Spotify"))->fader.isEmpty()); // Everything else, where it plays
 	}
 
+	// Argon (#40 review): Move to… pins a source a track brought to its fader; two tracks are
+	// named as tracks; Undo after the track's fader is gone takes the track off instead of failing;
+	// the stand-in renames a track with its fader and refuses splitting a fader that carries one.
+	void moreTrackEdges()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		QMenu *m = w.moveMenu({uuid(b, "Spotify")});
+		QAction *music = nullptr;
+		for (QAction *a : m->actions())
+			if (a->text().contains(QStringLiteral("Music")))
+				music = a;
+		QVERIFY2(music && music->isEnabled() && music->text().contains(QStringLiteral("pin here")), music ? qPrintable(music->text()) : "no Music entry");
+		QVERIFY(w.moveSources({QStringLiteral("track:1"), QStringLiteral("track:2")}, QStringLiteral("f:Game")));
+		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text().contains(QStringLiteral("Tracks 1 and 2")), qPrintable(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text()));
+		QString error;
+		QVERIFY(b.setFaders({QStringLiteral("Voice"), QStringLiteral("Game"), QStringLiteral("Tunes")}, &error));
+		QCOMPARE(b.trackFaders[2], QStringLiteral("Tunes")); // renamed with its fader
+		QVERIFY(!b.setSplit(QStringLiteral("Tunes"), true, &error));
+		QVERIFY2(error.contains(QStringLiteral("Track 3")), qPrintable(error));
+		b.faders = {QStringLiteral("Voice"), QStringLiteral("Game")}; // Tunes removed: Track 3's fader is gone
+		w.refresh();
+		QCOMPARE(w.snapshot().placementValue(QStringLiteral("track:3")), QStringLiteral("x:new"));
+	}
+
 	void notOnTheStreamsTrackIsSaid()
 	{
 		FakeBackend b;

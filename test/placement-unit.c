@@ -172,6 +172,13 @@ static void tracks(void)
 	result(idx == -1 && st == FDR_STATE_LOCKED && track == 2, "tracks: the lowest track decides even when its fader is locked", "index %d state %s track %d", idx, fdr_state_name(st), track);
 	idx = fdr_place_resolve(&l, &map, FDR_SAVED_FADER, "Alerts", 0x4, false, &st, &track);
 	result(idx == -1 && st == FDR_STATE_LOCKED && track == 0, "tracks: its own locked fader isn't overruled by a track", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	// The stream's track (OBS ticks it for everything streamed) is the catch-all: a more specific
+	// assigned track wins over it (Argon, #40 review); unknown stream (0): the lowest wins.
+	struct fdr_track_map catchall = {{"Voice", NULL, "Music", NULL, NULL, NULL}, 1};
+	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_NEW, NULL, 0x5, false, &st, &track);
+	result(idx == 2 && track == 3, "tracks: Track 3 wins over the stream's Track 1", "index %d track %d", idx, track);
+	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_NEW, NULL, 0x1, false, &st, &track);
+	result(idx == 0 && track == 1, "tracks: the stream's track catches the rest", "index %d track %d", idx, track);
 	// Where the window lists it, and what Keep here writes.
 	result(fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, NULL, 5) == 3 && fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, "Alerts", 0) == 3 &&
 		       fdr_place_listed(&l, &map, 2, FDR_STATE_TRACK, NULL, 3) == 2 && fdr_place_listed(&l, &map, -1, FDR_STATE_DELETED, NULL, 6) == -1,
