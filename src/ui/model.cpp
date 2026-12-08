@@ -80,12 +80,14 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.state = x.value(QLatin1String("state")).toString();
 		src.platform = x.value(QLatin1String("platform")).toString();
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
+		src.tracks = x.value(QLatin1String("tracks")).toInt();
 		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
 		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
 			src.scenes << (sc.isObject() ? sc.toObject().value(QLatin1String("value")).toString() : sc.toString());
 		s.sources.push_back(src);
 	}
 	s.unmixed = o.value(QLatin1String("unmixed")).toInt();
+	s.streamTrack = o.value(QLatin1String("stream_track")).toInt(1);
 	return s;
 }
 

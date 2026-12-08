@@ -188,7 +188,8 @@ private slots:
 		plain.move(50, 50);
 		plain.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&plain));
-		const QByteArray small = plain.saveGeometry();
+		// The window's state: {"geometry": base64, "show": …} (sources-show-test has the rest).
+		const QByteArray small = QStringLiteral("{\"geometry\":\"%1\"}").arg(QString::fromLatin1(plain.saveGeometry().toBase64())).toUtf8();
 		FakeBackend b;
 		fdr::Window w(&b);
 		QVERIFY(w.restoreState(small));

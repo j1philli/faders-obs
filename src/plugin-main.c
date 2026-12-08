@@ -20,6 +20,7 @@
 #include <util/platform.h>
 #include <util/threading.h>
 #include <util/dstr.h>
+#include <util/config-file.h>
 #include <callback/calldata.h>
 #include <callback/proc.h>
 #include <stdlib.h>
@@ -176,6 +177,23 @@ static int stream_audio_track(void)
 	int track = enc ? (int)obs_encoder_get_mixer_index(enc) + 1 : 0;
 	obs_output_release(out);
 	return track;
+}
+
+// The track OBS streams, live or not (Tools → Faders marks it): the stream's encoder when there
+// is one, else the profile's choice (Advanced output: Streaming → Audio Track; Simple: Track 1).
+static int streamed_track(void)
+{
+	int track = stream_audio_track();
+	if (track > 0 || !frontend_loaded)
+		return track > 0 ? track : 1;
+	config_t *profile = obs_frontend_get_profile_config();
+	const char *mode = profile ? config_get_string(profile, "Output", "Mode") : NULL;
+	if (mode && astrcmpi(mode, "Advanced") == 0) {
+		const int64_t t = config_get_int(profile, "AdvOut", "TrackIndex");
+		if (t >= 1 && t <= 6)
+			return (int)t;
+	}
+	return 1;
 }
 
 // Locked. Push the fader list (and the plan's allowance) into a running mixer.
@@ -621,6 +639,22 @@ static void on_source_signal(void *unused, calldata_t *cd)
 		os_atomic_set_bool(&sources_changed, true);
 }
 
+// Ticking a track in OBS (Advanced Audio Properties) is a source's own signal: an open window
+// lists which sources each track has (Show → Tracks), so it reads the model again.
+static void on_source_created(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	obs_source_t *s = calldata_ptr(cd, "source");
+	if (is_audio_input(s))
+		signal_handler_connect(obs_source_get_signal_handler(s), "audio_mixers", on_source_signal, NULL);
+}
+static bool stop_watching_tracks(void *unused, obs_source_t *s)
+{
+	UNUSED_PARAMETER(unused);
+	signal_handler_disconnect(obs_source_get_signal_handler(s), "audio_mixers", on_source_signal, NULL);
+	return true;
+}
+
 static void connect_source_signals(bool on)
 {
 	signal_handler_t *sh = obs_get_signal_handler();
@@ -629,6 +663,12 @@ static void connect_source_signals(bool on)
 			signal_handler_connect(sh, *sig, on_source_signal, NULL);
 		else
 			signal_handler_disconnect(sh, *sig, on_source_signal, NULL);
+	}
+	if (on) {
+		signal_handler_connect(sh, "source_create", on_source_created, NULL);
+	} else {
+		signal_handler_disconnect(sh, "source_create", on_source_created, NULL);
+		obs_enum_sources(stop_watching_tracks, NULL); // the plugin's code goes with it
 	}
 }
 
@@ -1356,6 +1396,7 @@ static bool panel_add_source(void *param, obs_source_t *s)
 	obs_data_set_string(ps->data, "state", state_name);
 	obs_data_set_int(ps->data, "lane", lane);
 	obs_data_set_string(ps->data, "platform", fdr_platform_name(platform_of(s)));
+	obs_data_set_int(ps->data, "tracks", obs_source_get_audio_mixers(s) & 0x3f); // OBS's Track 1–6 ticks
 	return true;
 }
 
@@ -1413,6 +1454,7 @@ char *fdr_panel_snapshot(void)
 	fdr_uplink_status st;
 	get_status(&st);
 	obs_data_set_string(root, "version", FDR_VERSION_STR);
+	obs_data_set_int(root, "stream_track", streamed_track());
 
 	struct status_view view;
 	describe_status(settings, &st, &view);

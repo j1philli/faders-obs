@@ -37,8 +37,18 @@ void SourcesView::startDrag(Qt::DropActions supported)
 	emit dragFinished();
 }
 
-enum Role { UuidRole = Qt::UserRole + 1, NewRole, LaneRole, ScenesRole };
-enum Show { ShowAll, ShowNew, ShowOnFaders, ShowRest };
+enum Role { UuidRole = Qt::UserRole + 1, NewRole, LaneRole, ScenesRole, TrackRole, MembersRole };
+// Show: Sources, Tracks or All (kept with the window), then the status filters, which list sources.
+enum Show { ShowSources, ShowTracks, ShowAll, ShowNew, ShowOnFaders, ShowRest };
+
+// A row: an audio source, or one of OBS's audio tracks 1–6 with the sources ticked for it. A track
+// is a way to pick its sources (moving it moves them, once); nothing is placed by track.
+struct Row {
+	int track = 0; // 1–6, or 0 for a source
+	Source src;
+	QStringList members, memberNames; // a track's sources, by name
+	bool stream = false, youtube = false;
+};
 
 class SourcesModel : public QAbstractTableModel {
 public:
@@ -48,9 +58,25 @@ public:
 	{
 		beginResetModel();
 		rows_.clear();
-		for (const auto &src : s.sources)
-			rows_.push_back(src);
-		std::stable_sort(rows_.begin(), rows_.end(), [](const Source &a, const Source &b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+		QVector<Source> sorted = s.sources;
+		std::stable_sort(sorted.begin(), sorted.end(), [](const Source &a, const Source &b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+		for (int t = 1; t <= 6; t++) {
+			Row r;
+			r.track = t;
+			r.stream = t == s.streamTrack;
+			r.youtube = !s.split.fader.isEmpty() && t == s.split.track;
+			for (const auto &src : sorted)
+				if (src.tracks & (1 << (t - 1))) {
+					r.members << src.uuid;
+					r.memberNames << src.name;
+				}
+			rows_.push_back(r);
+		}
+		for (const auto &src : sorted) {
+			Row r;
+			r.src = src;
+			rows_.push_back(r);
+		}
 		faders_ = s.faders;
 		endResetModel();
 	}
@@ -62,18 +88,29 @@ public:
 	}
 	const Source *find(const QString &uuid) const
 	{
-		for (const auto &s : rows_)
-			if (s.uuid == uuid)
-				return &s;
+		for (const auto &r : rows_)
+			if (!r.track && r.src.uuid == uuid)
+				return &r.src;
 		return nullptr;
 	}
 	int row(const QString &uuid) const
 	{
 		for (int i = 0; i < rows_.size(); i++)
-			if (rows_[i].uuid == uuid)
+			if (idOf(rows_[i]) == uuid)
 				return i;
 		return -1;
 	}
+	static QString idOf(const Row &r) { return r.track ? QStringLiteral("track:%1").arg(r.track) : r.src.uuid; }
+	static QString trackTitle(const Row &r)
+	{
+		QString t = QStringLiteral("Track %1").arg(r.track);
+		if (r.stream)
+			t += QStringLiteral(" · stream");
+		if (r.youtube)
+			t += QStringLiteral(" · YouTube");
+		return t;
+	}
+	static QString count(int n) { return n == 0 ? QStringLiteral("no sources") : n == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(n); }
 
 	int rowCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : int(rows_.size()); }
 	int columnCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 2; }
@@ -87,7 +124,34 @@ public:
 	{
 		if (!index.isValid() || index.row() >= rows_.size())
 			return {};
-		const Source &s = rows_[index.row()];
+		const Row &r = rows_[index.row()];
+		if (r.track) {
+			switch (role) {
+			case Qt::DisplayRole:
+				return index.column() == 0 ? trackTitle(r) : count(int(r.members.size()));
+			case Qt::ToolTipRole:
+				return r.members.isEmpty() ? QStringLiteral("OBS Track %1: no audio source is ticked for it.").arg(r.track)
+							   : QStringLiteral("OBS Track %1: %2\nMoving it moves these sources, once. Nothing follows the track later.").arg(r.track).arg(r.memberNames.join(QStringLiteral(", ")));
+			case Qt::AccessibleTextRole:
+				return QStringLiteral("Track %1%2%3, %4%5").arg(r.track).arg(r.stream ? QStringLiteral(", the stream's track") : QString(), r.youtube ? QStringLiteral(", YouTube's track") : QString(),
+										 count(int(r.members.size())), r.members.isEmpty() ? QString() : QStringLiteral(": ") + r.memberNames.join(QStringLiteral(", ")));
+			case UuidRole:
+				return idOf(r);
+			case TrackRole:
+				return r.track;
+			case MembersRole:
+				return r.members;
+			case ScenesRole:
+				return r.memberNames.join(QLatin1Char('\n')); // search finds a track by its sources
+			case LaneRole:
+				return -2;
+			case NewRole:
+				return false;
+			default:
+				return {};
+			}
+		}
+		const Source &s = r.src;
 		switch (role) {
 		case Qt::DisplayRole:
 			if (index.column() == 0)
@@ -105,12 +169,18 @@ public:
 			return s.lane;
 		case ScenesRole:
 			return s.scenes.join(QLatin1Char('\n'));
+		case TrackRole:
+			return 0;
+		case MembersRole:
+			return QStringList{s.uuid};
 		default:
 			return {};
 		}
 	}
 	Qt::ItemFlags flags(const QModelIndex &index) const override
 	{
+		if (index.isValid() && index.row() < rows_.size() && rows_[index.row()].track && rows_[index.row()].members.isEmpty())
+			return Qt::ItemIsEnabled; // a track with nothing on it: nothing to pick
 		return QAbstractTableModel::flags(index) | Qt::ItemIsDragEnabled;
 	}
 	QStringList mimeTypes() const override { return {QString::fromLatin1(SOURCES_MIME)}; }
@@ -119,14 +189,16 @@ public:
 		QStringList uuids;
 		for (const auto &i : indexes)
 			if (i.column() == 0)
-				uuids << i.data(UuidRole).toString();
+				for (const auto &u : i.data(MembersRole).toStringList()) // a track: its sources
+					if (!uuids.contains(u))
+						uuids << u;
 		return sourcesMimeData(uuids);
 	}
 	// Copy, as far as Qt is concerned: after a "move" a list view removes the dragged rows itself.
 	Qt::DropActions supportedDragActions() const override { return Qt::CopyAction; }
 
 private:
-	QVector<Source> rows_;
+	QVector<Row> rows_;
 	QVector<Fader> faders_;
 };
 
@@ -147,7 +219,7 @@ class SourcesFilter : public QSortFilterProxyModel {
 public:
 	using QSortFilterProxyModel::QSortFilterProxyModel;
 	QString text;
-	int show = ShowAll;
+	int show = ShowSources;
 	void refilter()
 	{
 		beginFilterChange(); // Qt 6.10+: replaces invalidateFilter()
@@ -158,6 +230,9 @@ protected:
 	bool filterAcceptsRow(int row, const QModelIndex &parent) const override
 	{
 		const QModelIndex i = sourceModel()->index(row, 0, parent);
+		const bool track = i.data(TrackRole).toInt() > 0;
+		if (track != (show == ShowTracks) && show != ShowAll)
+			return false; // Tracks lists tracks; Sources and the status filters list sources
 		const int lane = i.data(LaneRole).toInt();
 		if (show == ShowNew && !i.data(NewRole).toBool())
 			return false;
@@ -193,8 +268,15 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	showRow->addWidget(new QLabel(QStringLiteral("Show"), this));
 	show_ = new QComboBox(this);
 	show_->setObjectName(QStringLiteral("show"));
-	show_->setAccessibleName(QStringLiteral("Show which sources"));
-	connect(show_, &QComboBox::currentIndexChanged, this, &SourcesPalette::applyFilter);
+	show_->setAccessibleName(QStringLiteral("Show sources, tracks or both"));
+	show_->setToolTip(QStringLiteral("Sources: your audio sources. Tracks: OBS's audio tracks 1–6, each with the sources ticked for it (moving a track moves those sources, once). All: both."));
+	connect(show_, &QComboBox::currentIndexChanged, this, [this](int index) {
+		if (index < 0)
+			return;
+		showMode_ = show_->itemData(index).toInt();
+		applyFilter();
+		emit showChanged();
+	});
 	showRow->addWidget(show_, 1);
 	v->addLayout(showRow);
 
@@ -268,14 +350,16 @@ void SourcesPalette::setSnapshot(const Snapshot &s)
 	onFaders_ = all_ - s.countIn(-1);
 	rest_ = s.countIn(-1);
 	title_->setText(QStringLiteral("Sources  %1").arg(all_));
-	const int was = show_->currentIndex();
 	const QSignalBlocker block(show_);
 	show_->clear();
-	show_->addItem(QStringLiteral("All sources (%1)").arg(all_));
-	show_->addItem(QStringLiteral("New (%1)").arg(newCount_));
-	show_->addItem(QStringLiteral("On faders (%1)").arg(onFaders_));
-	show_->addItem(QStringLiteral("Everything else (%1)").arg(rest_));
-	show_->setCurrentIndex(was < 0 ? 0 : was);
+	show_->addItem(QStringLiteral("Sources (%1)").arg(all_), ShowSources);
+	show_->addItem(QStringLiteral("Tracks (6)"), ShowTracks);
+	show_->addItem(QStringLiteral("All (%1)").arg(all_ + 6), ShowAll);
+	show_->insertSeparator(show_->count());
+	show_->addItem(QStringLiteral("New (%1)").arg(newCount_), ShowNew);
+	show_->addItem(QStringLiteral("On faders (%1)").arg(onFaders_), ShowOnFaders);
+	show_->addItem(QStringLiteral("Everything else (%1)").arg(rest_), ShowRest);
+	show_->setCurrentIndex(std::max(0, show_->findData(showMode_)));
 	applyFilter();
 	select(keep);
 	const int cur = model_->row(current);
@@ -287,7 +371,7 @@ void SourcesPalette::applyFilter()
 {
 	auto *f = static_cast<SourcesFilter *>(proxy_);
 	f->text = search_->text().trimmed();
-	f->show = std::max(0, show_->currentIndex());
+	f->show = showMode_;
 	f->refilter();
 	updateSelectionBar();
 }
@@ -305,10 +389,28 @@ QString SourcesPalette::faderText(const QString &uuid) const
 
 QStringList SourcesPalette::selectedUuids() const
 {
+	// A selected track stands for the sources ticked for it now.
 	QStringList out;
-	for (const auto &i : view_->selectionModel()->selectedRows(0))
-		out << i.data(UuidRole).toString();
+	QModelIndexList rows = view_->selectionModel()->selectedRows(0);
+	std::sort(rows.begin(), rows.end(), [](const QModelIndex &a, const QModelIndex &b) { return a.row() < b.row(); });
+	for (const auto &i : rows)
+		for (const auto &u : i.data(MembersRole).toStringList())
+			if (!out.contains(u))
+				out << u;
 	return out;
+}
+
+QString SourcesPalette::showKind() const
+{
+	return showMode_ == ShowTracks ? QStringLiteral("tracks") : showMode_ == ShowAll ? QStringLiteral("all") : QStringLiteral("sources");
+}
+
+void SourcesPalette::setShowKind(const QString &kind)
+{
+	showMode_ = kind == QLatin1String("tracks") ? ShowTracks : kind == QLatin1String("all") ? ShowAll : ShowSources;
+	const QSignalBlocker block(show_);
+	show_->setCurrentIndex(std::max(0, show_->findData(showMode_)));
+	applyFilter();
 }
 
 void SourcesPalette::select(const QStringList &uuids)

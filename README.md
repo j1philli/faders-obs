@@ -22,7 +22,7 @@ transitions). Your Twitch stream is not touched.
     - A thin callout for each problem with the stream, and for an available update.
     - A banner with **Review N…** while sources are NEW (it opens Place your sources).
   - **Sources and lanes:**
-    - On the left, **Sources**: every audio source, searchable by name or scene, and a **Show** filter (All sources, New, On faders, Everything else).
+    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6, each with the sources ticked for it, the stream's track marked) or **All**, or narrows the sources to New, On faders or Everything else. Sources, Tracks or All is kept with the window. Moving a track moves the sources on it at that moment, once (one Undo); nothing is placed by track, and a source ticked for it later stays where it is.
     - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
     - **Everything else** sits below the faders, with NEW sources marked.
     - Faders past the plan are grouped as locked, with the plan that opens them.

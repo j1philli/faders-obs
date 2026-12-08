@@ -47,6 +47,7 @@ struct Source {
 	QString platform; // on the split fader: "twitch" / "youtube"
 	int lane = -1;    // the fader it's listed under, -1 = Everything else
 	QStringList scenes;
+	int tracks = 0;   // the OBS tracks it's ticked for (bit 0 = Track 1)
 	bool isNew() const { return state == QLatin1String("new"); }
 };
 
@@ -73,6 +74,7 @@ struct Snapshot {
 	SplitView split;
 	QVector<Source> sources;
 	int unmixed = 0;
+	int streamTrack = 1; // the OBS track the stream carries (1–6)
 
 	static Snapshot fromJson(const QByteArray &json);
 	int newCount() const;

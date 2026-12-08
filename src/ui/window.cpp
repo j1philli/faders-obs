@@ -28,6 +28,8 @@ extern "C" {
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QDrag>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QKeyEvent>
 #include <QMimeData>
 #include <QScrollBar>
@@ -187,6 +189,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	palette_->view()->installEventFilter(this); // its keys: numbers, 0, M, N, Ctrl+Z… before its type-ahead
 	connect(palette_, &SourcesPalette::dragStarted, this, &Window::beginDrag);
 	connect(palette_, &SourcesPalette::dragFinished, this, &Window::endDrag);
+	connect(palette_, &SourcesPalette::showChanged, this, &Window::stateChanged); // Sources, Tracks or All is kept
 	split->addWidget(palette_);
 
 	auto *lanesColumn = new QWidget(lanesPage);
@@ -1195,15 +1198,22 @@ void Window::themeChanged()
 		refreshTimer_->start(); // chips and glyphs repaint in the new colours
 }
 
+// Where it is and how big, and Show's Sources, Tracks or All: {"geometry": base64, "show": …}.
 QByteArray Window::saveState() const
 {
-	return saveGeometry();
+	QJsonObject o;
+	o.insert(QStringLiteral("geometry"), QString::fromLatin1(saveGeometry().toBase64()));
+	o.insert(QStringLiteral("show"), palette_->showKind());
+	return QJsonDocument(o).toJson(QJsonDocument::Compact);
 }
 
 bool Window::restoreState(const QByteArray &state)
 {
+	const QJsonObject o = QJsonDocument::fromJson(state).object();
+	palette_->setShowKind(o.value(QStringLiteral("show")).toString());
 	// restoreGeometry moves a window whose screen is gone onto one that's there.
-	if (state.isEmpty() || !restoreGeometry(state))
+	const QByteArray geometry = QByteArray::fromBase64(o.value(QStringLiteral("geometry")).toString().toLatin1());
+	if (geometry.isEmpty() || !restoreGeometry(geometry))
 		return false;
 	if (width() < minimumWidth() || height() < minimumHeight())
 		resize(std::max(width(), minimumWidth()), std::max(height(), minimumHeight()));

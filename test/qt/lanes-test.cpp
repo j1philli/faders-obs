@@ -540,11 +540,13 @@ private slots:
 		QVERIFY(showBox);
 		QStringList items;
 		for (int i = 0; i < showBox->count(); i++)
-			items << showBox->itemText(i);
-		QCOMPARE(items, (QStringList{QStringLiteral("All sources (8)"), QStringLiteral("New (3)"), QStringLiteral("On faders (3)"), QStringLiteral("Everything else (5)")}));
-		showBox->setCurrentIndex(1);
+			if (!showBox->itemText(i).isEmpty()) // the separator
+				items << showBox->itemText(i);
+		QCOMPARE(items, (QStringList{QStringLiteral("Sources (8)"), QStringLiteral("Tracks (6)"), QStringLiteral("All (14)"), QStringLiteral("New (3)"), QStringLiteral("On faders (3)"),
+					     QStringLiteral("Everything else (5)")}));
+		showBox->setCurrentIndex(showBox->findText(QStringLiteral("New (3)")));
 		QCOMPARE(p->visibleRows(), 3);
-		showBox->setCurrentIndex(3);
+		showBox->setCurrentIndex(showBox->findText(QStringLiteral("Everything else (5)")));
 		QCOMPARE(p->visibleRows(), 5);
 	}
 
