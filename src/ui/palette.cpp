@@ -90,7 +90,8 @@ public:
 	QString faderText(const Source &s) const
 	{
 		if (s.lane >= 0 && s.lane < faders_.size())
-			return QStringLiteral("%1 %2%3").arg(s.lane + 1).arg(faders_[s.lane].name, faders_[s.lane].locked ? QStringLiteral(" (locked)") : QString());
+			return QStringLiteral("%1 %2%3%4").arg(s.lane + 1).arg(faders_[s.lane].name, faders_[s.lane].locked ? QStringLiteral(" (locked)") : QString(),
+									      s.viaTrack > 0 ? QStringLiteral(" · Track %1 · NEW").arg(s.viaTrack) : QString());
 		return s.isNew() ? QStringLiteral("Everything else · NEW") : QStringLiteral("Everything else");
 	}
 	const Source *find(const QString &uuid) const

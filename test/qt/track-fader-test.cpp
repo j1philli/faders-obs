@@ -13,6 +13,7 @@
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QLabel>
+#include <QMenu>
 #include <QMimeData>
 
 #include "fake-backend.hpp"
@@ -136,6 +137,103 @@ private slots:
 		QCOMPARE(laneOf(w, uuid(b, "Spotify")), 2);
 	}
 
+	// Review round: Keep all is one move; a select-all over tracks and sources is refused; one
+	// letter then a digit moves; the track menu; counts; the removed and locked cases; unheard.
+	void keepAllIsOneMove()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		emit w.review()->keepAllRequested();
+		QCOMPARE(b.byName(QStringLiteral("Spotify"))->fader, QStringLiteral("Music")); // where it played
+		QVERIFY(b.byName(QStringLiteral("Cam mic"))->placed && b.byName(QStringLiteral("Cam mic"))->fader.isEmpty());
+		QVERIFY(w.undo()); // one Undo: both NEW again
+		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed && !b.byName(QStringLiteral("Cam mic"))->placed);
+	}
+
+	void tracksAndSourcesDontMoveTogether()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(!w.moveSources({QStringLiteral("track:3"), uuid(b, "Cam mic")}, QStringLiteral("f:Music")));
+		QCOMPARE(b.trackFaders[2], QString());
+		QVERIFY(!b.byName(QStringLiteral("Cam mic"))->placed);
+		QVERIFY(w.findChild<QLabel *>(QStringLiteral("feedback"))->text().contains(QStringLiteral("separately")));
+	}
+
+	void oneLetterThenADigitMoves()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		fdr::SourcesPalette *p = w.sourcesPalette();
+		p->view()->setFocus();
+		QTest::keyClick(p->view(), Qt::Key_C); // jumps to Cam mic
+		QTest::keyClick(p->view(), Qt::Key_3); // and moves it
+		QCOMPARE(b.byName(QStringLiteral("Cam mic"))->fader, QStringLiteral("Music"));
+	}
+
+	void theTrackMenu()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QMenu *m = w.moveMenu({QStringLiteral("track:3")});
+		QStringList texts;
+		for (QAction *a : m->actions())
+			texts << a->text();
+		QVERIFY2(texts.value(0) == QStringLiteral("Put Track 3 on") && texts.join(QLatin1Char('|')).contains(QStringLiteral("0  Not on a fader")), qPrintable(texts.join(QLatin1Char('|'))));
+		QVERIFY(w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
+		m = w.moveMenu({QStringLiteral("track:3")});
+		texts.clear();
+		for (QAction *a : m->actions())
+			texts << a->text();
+		QVERIFY2(texts.join(QLatin1Char('|')).contains(QStringLiteral("Music (it's here)")) && texts.join(QLatin1Char('|')).contains(QStringLiteral("0  Take it off Music")), qPrintable(texts.join(QLatin1Char('|'))));
+		// The lane counts sources, not the track's chip; the confirmation counts what it brought.
+		QVERIFY2(w.lane(2)->header()->accessibleName().contains(QStringLiteral("1 source")), qPrintable(w.lane(2)->header()->accessibleName()));
+		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text().contains(QStringLiteral("1 source follows it")), qPrintable(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text()));
+		b.byName(QStringLiteral("Spotify"))->tracks = 0x6;
+		w.refresh();
+		QVERIFY(w.moveSources({QStringLiteral("track:2")}, QStringLiteral("f:Game")));
+		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text().contains(QStringLiteral("(1 from Music)")), qPrintable(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text()));
+	}
+
+	void aGoneOrLockedTracksFader()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Gone");
+		fdr::Window w(&b);
+		show(w);
+		const QString name = w.lane(-1)->chip(uuid(b, "Spotify"))->accessibleName();
+		QVERIFY2(name.contains(QStringLiteral("Track 3's fader \"Gone\" is gone")), qPrintable(name));
+		// Locked (a downgrade): listed under Music, plays in Everything else; Keep here isn't refused.
+		b.trackFaders[2] = QStringLiteral("Music");
+		b.allowance = 2;
+		w.refresh();
+		emit w.review()->keepRequested(uuid(b, "Spotify"));
+		QCOMPARE(b.refusals, 0);
+		QVERIFY(b.byName(QStringLiteral("Spotify"))->placed && b.byName(QStringLiteral("Spotify"))->fader.isEmpty()); // Everything else, where it plays
+	}
+
+	void notOnTheStreamsTrackIsSaid()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		// Spotify is ticked for Track 3 only; the stream carries Track 1.
+		const QString name = w.lane(2)->chip(uuid(b, "Spotify"))->accessibleName();
+		QVERIFY2(name.contains(QStringLiteral("viewers don't hear it")), qPrintable(name));
+	}
+
 	void dragAndTheChipsCross()
 	{
 		FakeBackend b;
@@ -170,7 +268,7 @@ private slots:
 		b.splitFader = QStringLiteral("Music");
 		w.refresh();
 		QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
-		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("feedback"))->text().contains(QStringLiteral("one source per platform")),
+		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("feedback"))->text().contains(QStringLiteral("not a track")),
 			 qPrintable(w.findChild<QLabel *>(QStringLiteral("feedback"))->text()));
 	}
 

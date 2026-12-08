@@ -66,7 +66,7 @@ Review::Review(QWidget *parent) : QWidget(parent)
 	connect(done, &QPushButton::clicked, this, &Review::doneRequested);
 	head->addWidget(done);
 	v->addLayout(head);
-	v->addWidget(mutedLabel(QStringLiteral("These are in Everything else and stay there until you move them. Faders never picks a fader for you."), this));
+	v->addWidget(mutedLabel(QStringLiteral("Not placed by you yet. They play in Everything else, or on the fader a track you put there brought them to, until you move or keep them."), this));
 
 	confirmBar_ = new QFrame(this);
 	auto *cb = new QHBoxLayout(confirmBar_);
@@ -89,7 +89,7 @@ Review::Review(QWidget *parent) : QWidget(parent)
 	keepAll_ = new QPushButton(this);
 	keepAll_->setObjectName(QStringLiteral("keepAll"));
 	keepAll_->setAutoDefault(false);
-	keepAll_->setToolTip(QStringLiteral("Mark them all as placed in Everything else. They stop being NEW."));
+	keepAll_->setToolTip(QStringLiteral("Keep all of them where they play now. They stop being NEW."));
 	connect(keepAll_, &QPushButton::clicked, this, &Review::keepAllRequested);
 	bar->addWidget(keepAll_);
 	v->addLayout(bar);
@@ -177,6 +177,9 @@ void Review::setSources(const Snapshot &s)
 			nameRow->addStretch(1);
 			text->addLayout(nameRow);
 			QString where = src->kindName;
+			// Where it plays now: a track on a fader may have brought it there (it's still NEW).
+			if (src->viaTrack > 0 && src->lane >= 0 && src->lane < s.faders.size())
+				where = QStringLiteral("Plays on %1 through Track %2 · ").arg(s.faders[src->lane].name).arg(src->viaTrack) + where;
 			if (!src->scenes.isEmpty())
 				where += QStringLiteral(" · in ") + src->scenes.mid(0, 3).join(QStringLiteral(", ")) +
 					 (src->scenes.size() > 3 ? QStringLiteral(" and %1 more").arg(src->scenes.size() - 3) : QString());
@@ -194,7 +197,8 @@ void Review::setSources(const Snapshot &s)
 			auto *keep = new QPushButton(QStringLiteral("Keep here"), row);
 			keep->setObjectName(QStringLiteral("keep:") + src->uuid);
 			keep->setAutoDefault(false);
-			keep->setAccessibleName(QStringLiteral("Keep %1 in Everything else").arg(src->name));
+			const bool onFader = src->viaTrack > 0 && src->lane >= 0 && src->lane < s.faders.size() && src->state == QLatin1String("track");
+			keep->setAccessibleName(onFader ? QStringLiteral("Keep %1 on %2").arg(src->name, s.faders[src->lane].name) : QStringLiteral("Keep %1 in Everything else").arg(src->name));
 			keep->setProperty("row", rows_);
 			connect(keep, &QPushButton::clicked, this, [this, uuid] { emit keepRequested(uuid); });
 			h->addWidget(keep);

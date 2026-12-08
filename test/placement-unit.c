@@ -161,6 +161,24 @@ static void tracks(void)
 	result(!strcmp(fdr_state_name(FDR_STATE_TRACK), "track"), "tracks: the state's name", "\"%s\"", fdr_state_name(FDR_STATE_TRACK));
 	result(fdr_place_track_of(&map, 0x6) == 2 && fdr_place_track_of(&map, 0x9) == 0 && fdr_place_track_of(NULL, 0x4) == 0, "tracks: which track a source follows", "%d %d",
 	       fdr_place_track_of(&map, 0x6), fdr_place_track_of(&map, 0x9));
+	// Track 1 (OBS ticks every track for a new source): with it on a fader, it catches every source
+	// never placed; the lowest assigned track wins even when its fader is locked (no fall-through to
+	// the next); a source's own locked fader stays locked (no fall-through to a track).
+	struct fdr_track_map one = {{"Voice", "Game", NULL, NULL, NULL, NULL}};
+	idx = fdr_place_resolve(&l, &one, FDR_SAVED_NEW, NULL, 0x3f, false, &st, &track);
+	result(idx == 0 && st == FDR_STATE_TRACK && track == 1, "tracks: Track 1 on Voice catches an untouched source (all six ticked)", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	struct fdr_track_map lowlocked = {{NULL, "Alerts", "Music", NULL, NULL, NULL}};
+	idx = fdr_place_resolve(&l, &lowlocked, FDR_SAVED_NEW, NULL, 0x6, false, &st, &track);
+	result(idx == -1 && st == FDR_STATE_LOCKED && track == 2, "tracks: the lowest track decides even when its fader is locked", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	idx = fdr_place_resolve(&l, &map, FDR_SAVED_FADER, "Alerts", 0x4, false, &st, &track);
+	result(idx == -1 && st == FDR_STATE_LOCKED && track == 0, "tracks: its own locked fader isn't overruled by a track", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	// Where the window lists it, and what Keep here writes.
+	result(fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, NULL, 5) == 3 && fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, "Alerts", 0) == 3 &&
+		       fdr_place_listed(&l, &map, 2, FDR_STATE_TRACK, NULL, 3) == 2 && fdr_place_listed(&l, &map, -1, FDR_STATE_DELETED, NULL, 6) == -1,
+	       "tracks: listed under its track's fader when that's locked", "");
+	result(fdr_place_keep(FDR_SAVED_NEW, 2) == FDR_VALUE_FADER && fdr_place_keep(FDR_SAVED_NEW, -1) == FDR_VALUE_REST && fdr_place_keep(FDR_SAVED_FADER, 0) == FDR_VALUE_KEEP &&
+		       fdr_place_keep(FDR_SAVED_REST, -1) == FDR_VALUE_KEEP,
+	       "tracks: Keep here places a NEW source where it plays, and leaves a placed one", "");
 	// The same rule through fdr_place_effective (no tracks): unchanged.
 	idx = fdr_place_effective(&l, FDR_SAVED_NEW, NULL, false, &st);
 	result(idx == -1 && st == FDR_STATE_NEW, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);

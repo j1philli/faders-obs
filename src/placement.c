@@ -97,6 +97,20 @@ int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map
 	return idx;
 }
 
+int fdr_place_listed(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, int effective, enum fdr_state state, const char *name, int track)
+{
+	if (state != FDR_STATE_LOCKED && state != FDR_STATE_DROPPED)
+		return effective;
+	return fdr_place_find(l, track > 0 && tracks ? tracks->fader[track - 1] : name);
+}
+
+enum fdr_value fdr_place_keep(enum fdr_saved saved, int effective)
+{
+	if (saved != FDR_SAVED_NEW)
+		return FDR_VALUE_KEEP;
+	return effective >= 0 ? FDR_VALUE_FADER : FDR_VALUE_REST;
+}
+
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
 {
 	return fdr_place_resolve(l, NULL, saved, name, 0, dropped, state, NULL);

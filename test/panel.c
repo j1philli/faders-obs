@@ -331,11 +331,20 @@ static void scenario_split(void)
 	// A track can't go onto the split fader (it takes one source per platform), and a fader that
 	// carries a track can't be split.
 	ok = move_track(4, "f:Music");
-	result(!ok && strstr(error, "one source per platform"), "split 7 a track onto the split fader is refused", "ok %d, \"%s\"", ok, error);
+	result(!ok && strstr(error, "one Twitch source and one YouTube source, not a track"), "split 7 a track onto the split fader is refused", "ok %d, \"%s\"", ok, error);
 	ok = set_split("Music", false) && move_track(4, "f:Game") && !set_split("Game", true) && strstr(error, "Track 4");
 	result(ok, "split 8 a fader with a track on it can't be split", "\"%s\"", error);
 	move_track(4, "x:rest");
 	set_split("Music", true);
+	// Saved onto the split fader anyway (a removed fader's name taken by the split fader): no track.
+	obs_data_t *bad = obs_data_create_from_json("{\"track_faders\":[{\"track\":4,\"fader\":\"Music\"}]}");
+	obs_source_update(settings_source, bad);
+	obs_data_release(bad);
+	p = panel();
+	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
+	result(obs_data_array_count(arr) == 0, "split 9 a track saved onto the split fader counts as on none", "%zu listed", obs_data_array_count(arr));
+	obs_data_array_release(arr);
+	obs_data_release(p);
 	// Two YouTube sources saved on it (a duplicate): a new pick replaces both, so it's the one used.
 	obs_source_t *dup = make("ffmpeg_source", "Music (YouTube) 2");
 	place(dup, "Music");
@@ -547,6 +556,77 @@ static void scenario_trackfader(void)
 	drop(cam);
 }
 
+// The rest of the rule through the real plugin and mixer (review round on #40).
+static const char *saved_of(obs_source_t *src)
+{
+	static char out[64];
+	obs_data_t *priv = obs_source_get_private_settings(src);
+	snprintf(out, sizeof(out), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	obs_data_release(priv);
+	return out;
+}
+static bool report_has(const char *text)
+{
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "names", true);
+	bool ok = call("faders_debug_report", &cd) && calldata_string(&cd, "report") && strstr(calldata_string(&cd, "report"), text);
+	calldata_free(&cd);
+	return ok;
+}
+static void scenario_trackrules(void)
+{
+	configure("Voice,Game,Music", true);
+	obs_source_t *both = make("ffmpeg_source", "Both");   // Track 2 and 3, never placed
+	obs_source_t *loose = make("ffmpeg_source", "Loose"); // Track 1 only (as make() leaves it)
+	obs_source_set_audio_mixers(both, 0x6);
+	pump_for(300);
+	// The fader as the list spells it, whatever the request's case.
+	bool ok = panel_move_uuid("track:3", "f:music") && !strcmp(track_fader(3), "Music");
+	result(ok, "trackrules 1 stored as the list spells the fader", "track 3 on \"%s\"", track_fader(3));
+	// A refused move changes no other track.
+	ok = !panel_move_uuid("track:2", "f:Nope") && !strcmp(track_fader(3), "Music") && !*track_fader(2);
+	result(ok, "trackrules 2 a refused move leaves the other tracks", "track 3 \"%s\", track 2 \"%s\"", track_fader(3), track_fader(2));
+	// Two tracks: the lowest-numbered decides, in the mixer too.
+	panel_move_uuid("track:2", "f:Game");
+	pump_for(300);
+	ok = !strcmp(mixer_of("Both"), "Game");
+	result(ok, "trackrules 3 on Tracks 2 and 3: Track 2's fader (window and mixer)", "mixer \"%s\"", mixer_of("Both"));
+	// Track 1 on Voice catches every source never placed that's ticked for it.
+	panel_move_uuid("track:1", "f:Voice");
+	pump_for(300);
+	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(mixer_of("Both"), "Game");
+	result(ok, "trackrules 4 Track 1 catches what's never placed (the lowest track still wins)", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
+	// The debug report says so.
+	result(report_has("Loose (through Track 1, not placed yet)"), "trackrules 5 the debug report lists it on Voice, through Track 1", "");
+	// Keep here: placed where it plays now.
+	ok = panel_move(loose, "x:keep") && !strcmp(saved_of(loose), "Voice");
+	result(ok, "trackrules 6 Keep here places it on the fader it plays on", "saved \"%s\"", saved_of(loose));
+	// A removed fader keeps the track's name (deleted); naming it again brings it back.
+	ok = set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
+	obs_data_t *p = panel();
+	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
+	bool deleted = false;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *x = obs_data_array_item(arr, i);
+		deleted = deleted || (obs_data_get_int(x, "track") == 3 && !strcmp(obs_data_get_string(x, "state"), "deleted"));
+		obs_data_release(x);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(p);
+	result(ok && deleted, "trackrules 7 a removed fader keeps the track (deleted)", "track 3 on \"%s\"", track_fader(3));
+	drop(both);
+	drop(loose);
+}
+
+// Saved with the settings, read back at start.
+static void scenario_trackreload(void)
+{
+	if (!start("panel-trackreload", "{\"enabled\":true,\"server\":\"ws://127.0.0.1:9/ingest/panel\",\"key\":\"fdr_test_panelRKEY12\",\"only_live\":true,"
+					 "\"faders\":[{\"value\":\"Voice\"},{\"value\":\"Game\"},{\"value\":\"Music\"}],\"track_faders\":[{\"track\":3,\"fader\":\"Music\"}]}"))
+		return;
+	result(!strcmp(track_fader(3), "Music"), "trackreload 1 a saved track is on its fader after a restart", "\"%s\"", track_fader(3));
+}
+
 // Not onto a fader past the plan.
 static void scenario_tracklocked(void)
 {
@@ -587,7 +667,7 @@ static void scenario_nodialog(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
-	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio") || !strcmp(which, "tracklocked");
+	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio") || !strcmp(which, "tracklocked") || !strcmp(which, "trackreload");
 	if (!own_start && !start(which, NULL))
 		return 1;
 	if (!strcmp(which, "model"))
@@ -614,6 +694,10 @@ int main(int argc, char **argv)
 		scenario_trackfader();
 	else if (!strcmp(which, "tracklocked"))
 		scenario_tracklocked();
+	else if (!strcmp(which, "trackrules"))
+		scenario_trackrules();
+	else if (!strcmp(which, "trackreload"))
+		scenario_trackreload();
 	else {
 		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes|nodialog\n", argv[0]);
 		return 2;

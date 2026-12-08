@@ -80,6 +80,7 @@ public:
 	// Move to… for these sources: faders by number with their counts, Everything else, and the
 	// locked faders (disabled, with the plan that opens them). Nothing is highlighted.
 	QMenu *moveMenu(const QStringList &uuids);
+	QMenu *trackMenu(const QString &id); // moveMenu for "track:N"
 	// Move sources (a placement value). False if any was refused; the window says why.
 	bool moveSources(const QStringList &uuids, const QString &value);
 	// Undo the last move (or set of moves): each source goes back where it was, NEW included.
@@ -184,6 +185,7 @@ private:
 	Theme theme_;
 	bool inThemeChange_ = false;
 	QElapsedTimer typeAhead_; // the Sources list's type-ahead: a digit typed during it isn't a move
+	int typed_ = 0;           // letters typed in it so far
 	QToolButton *lockedToggle_;
 	QWidget *lockedBody_;
 	QVBoxLayout *lockedLayout_;

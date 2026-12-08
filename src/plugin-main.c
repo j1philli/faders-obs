@@ -60,7 +60,8 @@ MODULE_EXPORT const char *obs_module_description(void)
 #define DEFAULT_SERVER "wss://hub.faders.tv/ingest"
 // Tracks on faders (placement.h): [{"track": 3, "fader": "Music"}, …], one entry per track at most.
 #define S_TRACK_FADERS "track_faders"
-// 0.4.0 mapped OBS tracks to faders ("track:<1-6>"). Tracks decide nothing now; the keys are erased.
+// 0.4.0 mapped OBS tracks to faders as top-level "track:<1-6>" keys, a rule nobody chose per source:
+// erased. A track goes on a fader now only by the streamer's move (track_faders, placement.h).
 #define LEGACY_TRACK_PREFIX "track:"
 // Set once Tools → Faders has been opened on a first start (see open_on_first_start).
 #define S_FIRST_START "first_start_done"
@@ -131,16 +132,20 @@ static void update_available(const char *version);
 
 // ── Fader names from the settings' editable list ───────────────────────────────────────
 
-// Which fader each OBS track (1–6) is on, by name ("" = none).
+// Which fader each OBS track (1–6) is on, by name ("" = none). The split fader never carries a
+// track (it holds one source per platform): a saved one that ends up there (a fader removed, then
+// the split fader renamed to its name) counts as on no fader. Everything reads tracks through here.
 static void track_faders(obs_data_t *s, char out[FDR_TRACKS][FDR_STEM_NAME_MAX])
 {
 	memset(out, 0, sizeof(char) * FDR_TRACKS * FDR_STEM_NAME_MAX);
+	const char *split = obs_data_get_string(s, FDR_SPLIT_FADER_KEY);
 	obs_data_array_t *arr = obs_data_get_array(s, S_TRACK_FADERS);
 	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
 		obs_data_t *x = obs_data_array_item(arr, i);
 		const long long t = obs_data_get_int(x, "track");
-		if (t >= 1 && t <= FDR_TRACKS)
-			snprintf(out[t - 1], FDR_STEM_NAME_MAX, "%s", obs_data_get_string(x, "fader"));
+		const char *fader = obs_data_get_string(x, "fader");
+		if (t >= 1 && t <= FDR_TRACKS && !(*split && !astrcmpi(split, fader)))
+			snprintf(out[t - 1], FDR_STEM_NAME_MAX, "%s", fader);
 		obs_data_release(x);
 	}
 	obs_data_array_release(arr);
@@ -245,7 +250,7 @@ static void apply_faders(obs_data_t *s)
 	const char *tptrs[FDR_TRACKS];
 	for (int t = 0; t < FDR_TRACKS; t++)
 		tptrs[t] = tf[t];
-	fdr_mixer_set_tracks(mixer, tptrs); // before set_faders, which rebuilds
+	fdr_mixer_set_track_faders(mixer, tptrs); // stored; set_faders rebuilds once with both
 	fdr_mixer_set_faders(mixer, ptrs, n, max_stems_seen);
 }
 
@@ -1254,8 +1259,18 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 			dstr_copy(error, "Couldn't move that source: it no longer exists.");
 		return false;
 	}
-	if (kind == FDR_VALUE_KEEP)
-		return true;
+	if (kind == FDR_VALUE_KEEP) {
+		// Keep here: a source never placed is placed where it plays now (placement.h).
+		enum fdr_saved saved;
+		enum fdr_state st;
+		char own[FDR_STEM_NAME_MAX];
+		const int idx = effective_placement(&f, s, &saved, own, &st);
+		const enum fdr_value keep = fdr_place_keep(saved, idx);
+		if (keep == FDR_VALUE_KEEP)
+			return true;
+		kind = keep;
+		snprintf(name, sizeof(name), "%s", keep == FDR_VALUE_FADER ? f.names[idx] : "");
+	}
 	const char *to = kind == FDR_VALUE_FADER ? name : kind == FDR_VALUE_REST ? "" : NULL;
 	store_placement(s, to, FDR_PLATFORM_ALL); // a plain move: no platform any more
 	if (to && *to)
@@ -1468,8 +1483,7 @@ static bool panel_add_source(void *param, obs_source_t *s)
 	int via = 0;
 	int lane = effective_placement_via(&b->faders, s, &saved, name, &state, &via);
 	// Listed where it was put: a locked or dropped source stays under its fader (its track's).
-	if (state == FDR_STATE_LOCKED || state == FDR_STATE_DROPPED)
-		lane = fdr_place_find(&b->faders.list, via ? b->faders.tracks.fader[via - 1] : name);
+	lane = fdr_place_listed(&b->faders.list, &b->faders.tracks, lane, state, name, via);
 	const char *state_name = fdr_state_name(state);
 	if (state == FDR_STATE_ON_FADER) {
 		enum fdr_split_role role = split_role_of(b->split, s);
@@ -1484,6 +1498,7 @@ static bool panel_add_source(void *param, obs_source_t *s)
 	if (b->n > FDR_MAX_AUDIO_SOURCES) {
 		state_name = "unmixed";
 		lane = -1;
+		via = 0; // not on its track's fader either
 	}
 	obs_data_set_string(ps->data, "saved", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : name);
 	// A fader may be called "new" or "rest": this says which saved is.
@@ -1693,7 +1708,7 @@ static void copy_error(char *out, size_t size, const struct dstr *e)
 static bool place_track(obs_data_t *settings, int t, const char *value, struct dstr *error)
 {
 	if (t < 1 || t > FDR_TRACKS) {
-		dstr_printf(error, "There's no Track %d in OBS.", t);
+		dstr_copy(error, "There's no such track in OBS (Track 1 to 6).");
 		return false;
 	}
 	struct fader_set f;
@@ -1701,17 +1716,27 @@ static bool place_track(obs_data_t *settings, int t, const char *value, struct d
 	enum fdr_value kind;
 	char name[FDR_PLACE_NAME_MAX];
 	int idx;
+	char want[FDR_PLACE_NAME_MAX * 2];
+	if (fdr_split_value_decode(value ? value : "", NULL, NULL, 0)) {
+		dstr_printf(error, "Couldn't put Track %d there: a fader split per platform takes one Twitch source and one YouTube source, not a track.", t);
+		return false;
+	}
+	fdr_value_decode(value ? value : "", want, sizeof(want));
 	enum fdr_reject r = fdr_place_check(&f.list, value ? value : "", &kind, name, &idx);
 	if (r == FDR_REJECT_LOCKED) {
-		dstr_printf(error, "Couldn't put Track %d on \"%s\": it isn't in your plan.", t, name);
+		dstr_printf(error, "Couldn't put Track %d on \"%s\": it isn't in your plan.", t, want);
+		return false;
+	}
+	if (r == FDR_REJECT_MISSING) {
+		dstr_printf(error, "Couldn't put Track %d on \"%s\": there's no fader called that any more.", t, want);
 		return false;
 	}
 	if (r != FDR_OK) {
-		dstr_printf(error, "Couldn't put Track %d on a fader: there's no fader called that any more.", t);
+		dstr_printf(error, "Couldn't put Track %d there: that isn't a place a track can go.", t);
 		return false;
 	}
 	if (kind == FDR_VALUE_FADER && fdr_split_check_move(obs_data_get_string(settings, FDR_SPLIT_FADER_KEY), name) == FDR_SPLIT_REJECT_ONLY_TWO) {
-		dstr_printf(error, "Couldn't put Track %d on \"%s\": a fader split per platform takes one source per platform.", t, name);
+		dstr_printf(error, "Couldn't put Track %d on \"%s\": it takes one Twitch source and one YouTube source, not a track.", t, name);
 		return false;
 	}
 	if (kind == FDR_VALUE_KEEP)
@@ -1731,10 +1756,12 @@ static bool place_track(obs_data_t *settings, int t, const char *value, struct d
 
 bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size)
 {
-	if (uuid && !strncmp(uuid, "track:", 6)) { // a track on a fader (placement.h)
+	if (uuid && !strncmp(uuid, "track:", 6)) { // a track on a fader (placement.h): exactly "track:1".."track:6"
+		const char *d = uuid + 6;
+		const int t = d[0] >= '1' && d[0] <= '6' && !d[1] ? d[0] - '0' : -1;
 		obs_data_t *settings = obs_source_get_settings(settings_source);
 		struct dstr e = {0};
-		bool ok = place_track(settings, atoi(uuid + 6), value, &e);
+		bool ok = place_track(settings, t, value, &e);
 		copy_error(error, error_size, &e);
 		dstr_free(&e);
 		obs_data_release(settings);
@@ -2080,7 +2107,8 @@ static bool collect_report_source(void *param, obs_source_t *s)
 	enum fdr_saved saved;
 	enum fdr_state state;
 	char name[FDR_STEM_NAME_MAX];
-	int idx = effective_placement(&r->faders, s, &saved, name, &state);
+	int via = 0;
+	int idx = effective_placement_via(&r->faders, s, &saved, name, &state, &via);
 	// On the split fader, its YouTube source while it's off and anything else saved on it play in
 	// Everything else (as faders_placement says).
 	const char *state_name = fdr_state_name(state);
@@ -2100,6 +2128,7 @@ static bool collect_report_source(void *param, obs_source_t *s)
 		.monitoring = monitoring_name(obs_source_get_monitoring_type(s)),
 		.tracks = mixers,
 		.on_stream_track = (mixers & r->stream_bit) != 0,
+		.via_track = via,
 	};
 	return true;
 }

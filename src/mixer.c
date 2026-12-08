@@ -129,6 +129,7 @@ struct fdr_mixer {
 	os_event_t *stop_ev;
 	bool dirty; // accessed via os_atomic_*
 	uint64_t rebuild_generation;
+	volatile long settle; // rebuilds still owed after a track tick (fdr_mixer_mark_dirty)
 	uint64_t given_dur_ns;   // from the frontend's transition duration setting (0 = none)
 	uint64_t dbg_until;      // FADERS_DEBUG: log every tick until this time
 	uint64_t learned_dur_ns; // measured from the last fade: when get_time() reached 1
@@ -1018,6 +1019,10 @@ static void *rebuild_thread(void *param)
 		pthread_mutex_unlock(&m->mu);
 		if (fdr_splitmix_poll(m->split))
 			os_atomic_set_bool(&m->dirty, true); // the hub's hello changed: the split may turn on or off
+		if (os_atomic_load_long(&m->settle) > 0) {
+			os_atomic_dec_long(&m->settle);
+			os_atomic_set_bool(&m->dirty, true);
+		}
 		if (os_atomic_exchange_bool(&m->dirty, false)) {
 			fdr_mixer_rebuild(m);
 		}
@@ -1158,7 +1163,7 @@ static void announce(struct fdr_mixer *m)
 	fdr_uplink_set_stems(m->uplink, names, n + 1, true);
 }
 
-void fdr_mixer_set_tracks(fdr_mixer_t *m, const char *const *faders)
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders)
 {
 	if (!m)
 		return;
@@ -1166,13 +1171,17 @@ void fdr_mixer_set_tracks(fdr_mixer_t *m, const char *const *faders)
 	for (int t = 0; t < FDR_TRACKS; t++)
 		snprintf(m->tracks[t], sizeof(m->tracks[t]), "%s", faders && faders[t] ? faders[t] : "");
 	pthread_mutex_unlock(&m->mu);
-	fdr_mixer_rebuild(m);
+	// No rebuild here: set_faders follows with the names that go with these (one rebuild, never
+	// a snapshot with the new tracks and the old names).
 }
 
 void fdr_mixer_mark_dirty(fdr_mixer_t *m)
 {
-	if (m)
-		m->dirty = true; // the rebuild thread picks it up within 50 ms
+	if (!m)
+		return;
+	// OBS signals a track change just before it stores it: rebuild now and once more a poll later,
+	// so the rebuild that counts reads the stored ticks.
+	os_atomic_set_long(&m->settle, 2);
 }
 
 void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int max_stems)

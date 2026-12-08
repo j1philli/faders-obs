@@ -40,12 +40,13 @@ struct fdr_report_source {
 	const char *kind;       // OBS source id (typed)
 	const char *saved;      // "new", "rest", or the fader it was put on (free text)
 	const char *plays;      // the fader it plays on, "" = Everything else (free text)
-	const char *state;      // "new", "rest", "ok", "locked", "deleted", "dropped" (placement.h), or on the
+	const char *state;      // "new", "rest", "ok", "locked", "deleted", "dropped", "track" (placement.h), or on the
 	                        // split fader "parked" / "extra" (split.h): both play in Everything else
 	bool muted;
 	const char *monitoring; // "none", "monitor only", "monitor and output"
 	uint32_t tracks;        // OBS tracks it is ticked for (bit 0 = Track 1)
 	bool on_stream_track;   // ticked for the track OBS streams
+	int via_track;          // never placed, it plays on a fader through this OBS track (state "track"); 0 = no
 };
 
 // The split fader ("Two sources: one per platform", split.h).
