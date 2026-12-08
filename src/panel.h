@@ -14,9 +14,9 @@
 // The window reads one snapshot, as JSON (src/ui/model.cpp parses it):
 //   version, status {tone, title, detail (HTML), meta (HTML), fine, live},
 //   callouts [{id, tone, title (HTML), body (HTML)}],
-//   settings {enabled, key, only_live}, plan ("free"/"pro"/"partner"/""), allowance (0 = not
+//   settings {enabled, key, only_live}, plan ("free"/"pro"/"studio"/""), allowance (0 = not
 //   known), max_faders,
-//   faders [{name, locked, unlock_plan ("Pro"/"Partner"/""), split_gate ("" = may split, else
+//   faders [{name, locked, unlock_plan ("Pro"/"Studio"/""), split_gate ("" = may split, else
 //   why not)}],
 //   split {fader, index, on, why, track, twitch (uuid), youtube (uuid), info (HTML), warnings (HTML)},
 //   sources [{uuid, name, kind, kind_name, saved ("new"/"rest"/a fader), state, lane, platform,

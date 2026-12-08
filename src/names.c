@@ -101,5 +101,5 @@ const char *fdr_name_problem_text(enum fdr_name_problem p)
 
 const char *fdr_plan_for_faders(int n)
 {
-	return n <= 3 ? "Free" : n <= 4 ? "Pro" : n <= 8 ? "Partner" : NULL;
+	return n <= 3 ? "Free" : n <= 4 ? "Pro" : n <= 8 ? "Studio" : NULL;
 }

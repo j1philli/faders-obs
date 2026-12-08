@@ -35,5 +35,5 @@ enum fdr_name_problem fdr_name_check(const char *name, const char *const *others
 const char *fdr_name_problem_text(enum fdr_name_problem p);
 // UTF-16 units in a UTF-8 string.
 int fdr_name_units(const char *utf8);
-// The plan that opens the n-th fader (1-based): Free 3, Pro 4, Partner 8; NULL past 8.
+// The plan that opens the n-th fader (1-based): Free 3, Pro 4, Studio 8; NULL past 8.
 const char *fdr_plan_for_faders(int n);

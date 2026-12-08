@@ -721,7 +721,7 @@ void Window::applyLanes()
 	if (firstLocked >= 0) {
 		lockedTitle_->setText(firstLocked == lastLocked ? QStringLiteral("Fader %1").arg(firstLocked + 1)
 								: QStringLiteral("Faders %1–%2").arg(firstLocked + 1).arg(lastLocked + 1));
-		// c-refined-1: "Locked · Partner plan"; the rest of the story in the tooltip and spoken name.
+		// c-refined-1: "Locked · Studio plan"; the rest of the story in the tooltip and spoken name.
 		lockedWhy_->setText(unlock.isEmpty() ? QStringLiteral("Locked") : QStringLiteral("Locked · %1 plan").arg(unlock));
 		const QString why = QStringLiteral("Not in your plan%1: their audio plays in Everything else, and your choices are kept.")
 					    .arg(unlock.isEmpty() ? QString() : QStringLiteral(" (they need %1)").arg(unlock));

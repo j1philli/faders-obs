@@ -35,8 +35,8 @@ struct Callout {
 struct Fader {
 	QString name;
 	bool locked = false;
-	QString unlockPlan; // the plan that opens it, when locked ("Pro", "Partner", "")
-	QString splitGate;  // "" = may be the split fader; else why not ("Needs Pro or Partner")
+	QString unlockPlan; // the plan that opens it, when locked ("Pro", "Studio", "")
+	QString splitGate;  // "" = may be the split fader; else why not ("Needs Pro or Studio")
 };
 
 struct Source {
