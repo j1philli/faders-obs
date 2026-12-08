@@ -106,11 +106,10 @@ private slots:
 		for (int t = 1; t <= 6; t++)
 			QVERIFY2(names[t - 1].startsWith(QStringLiteral("Track %1").arg(t)), qPrintable(names.join(QLatin1Char('|'))));
 		QVERIFY2(names[0].contains(QStringLiteral("stream")) && !names[1].contains(QStringLiteral("stream")), qPrintable(names.join(QLatin1Char('|'))));
-		const QStringList counts = column(w, 1);
-		QCOMPARE(counts[0], QStringLiteral("4 sources"));
-		QCOMPARE(counts[1], QStringLiteral("2 sources"));
-		QCOMPARE(counts[2], QStringLiteral("1 source"));
-		QCOMPARE(counts[5], QStringLiteral("no sources"));
+		QVERIFY2(names[0].endsWith(QStringLiteral(" · 4 sources")) && names[1] == QStringLiteral("Track 2 · 2 sources") && names[2] == QStringLiteral("Track 3 · 1 source") &&
+				 names[5] == QStringLiteral("Track 6 · no sources"),
+			 qPrintable(names.join(QLatin1Char('|'))));
+		QVERIFY(column(w, 1).join(QString()).isEmpty()); // the Fader column is for its sources
 		// Its sources, under it, with where each one plays.
 		QCOMPARE(children(w, 2), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Spotify  NEW")}));
 		QCOMPARE(children(w, 3), QStringList{QStringLiteral("Alert Box  NEW")});

@@ -224,7 +224,8 @@ private:
 								   k.youtube ? QStringLiteral(" · YouTube") : QString());
 		switch (role) {
 		case Qt::DisplayRole:
-			return column == 0 ? QStringLiteral("Track %1%2").arg(t).arg(marks) : count(int(k.members.size()));
+			return column == 0 ? QStringLiteral("Track %1%2 · %3").arg(t).arg(marks, count(int(k.members.size()))) : QString(); // the Fader column is for its sources
+
 		case Qt::ForegroundRole:
 			if (k.members.isEmpty())
 				return QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text); // nothing on it
@@ -267,7 +268,12 @@ protected:
 	void initStyleOption(QStyleOptionViewItem *option, const QModelIndex &index) const override
 	{
 		QStyledItemDelegate::initStyleOption(option, index);
-		option->text = (option->state & QStyle::State_Selected ? QStringLiteral("✓  ") : QStringLiteral("    ")) + option->text;
+		// A track with nothing on it is drawn as the theme draws disabled text (OBS's style
+		// sheets colour items themselves, over a model's colour).
+		if (index.data(TrackRole).toInt() > 0 && !index.model()->hasChildren(index.siblingAtColumn(0)))
+			option->state &= ~QStyle::State_Enabled;
+		if (index.column() == 0)
+			option->text = (option->state & QStyle::State_Selected ? QStringLiteral("✓  ") : QStringLiteral("    ")) + option->text;
 	}
 };
 
@@ -360,7 +366,7 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
 	view_->setSelectionBehavior(QAbstractItemView::SelectRows);
 	view_->setDragEnabled(true);
-	view_->setItemDelegateForColumn(0, new CheckDelegate(view_));
+	view_->setItemDelegate(new CheckDelegate(view_));
 	view_->setDragDropMode(QAbstractItemView::DragOnly);
 	view_->setDefaultDropAction(Qt::CopyAction);
 	view_->setContextMenuPolicy(Qt::CustomContextMenu);
