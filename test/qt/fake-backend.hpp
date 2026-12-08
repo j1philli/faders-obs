@@ -28,6 +28,7 @@ struct FakeSource {
 	QString fader;       // when placed: "" = Everything else
 	QString platform;    // "twitch" / "youtube" / ""
 	QStringList scenes;
+	int tracks = 1; // the OBS tracks it's ticked for (bit 0 = Track 1)
 };
 
 class FakeBackend : public Backend {
@@ -42,6 +43,7 @@ public:
 	bool youtube = true;
 	QString splitFader;
 	int youtubeTrack = 0;
+	int streamTrack = 1; // the track OBS streams
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
 	int moves = 0, refusals = 0, snapshots = 0;

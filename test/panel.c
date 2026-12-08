@@ -15,6 +15,8 @@
 //   settings  key, on/off and "only while live" apply at once
 //   changes   the window is told when sources or placements change, coalesced
 //   nodialog  the old OBS properties window is gone: none of its procedures, no properties
+//   tracks    each source says which OBS tracks it's ticked for, the snapshot says which one OBS
+//             streams, and ticking a track tells the window (Show → Tracks lists them)
 #include "harness.h"
 
 // "<saved>|<state>|<lane>" of a source as the window sees it, e.g. "new|new|-1", "Voice|ok|0".
@@ -380,6 +382,40 @@ static void scenario_changes(void)
 		drop(many[i]);
 }
 
+static void scenario_tracks(void)
+{
+	configure("Voice,Game,Music", false);
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "track", 2);
+	call("faders_watch_stream_track", &cd); // as if OBS streamed Track 2
+	calldata_free(&cd);
+	obs_source_t *mic = make("wasapi_input_capture", "Mic");
+	obs_source_t *music = make("ffmpeg_source", "Music bed");
+	obs_source_set_audio_mixers(mic, 0x3);    // Track 1 and 2
+	obs_source_set_audio_mixers(music, 0x22); // Track 2 and 6
+	pump_for(400);
+	obs_data_t *p = panel();
+	obs_data_t *m = source_in(p, "Mic"), *b = source_in(p, "Music bed");
+	result(m && b && obs_data_get_int(m, "tracks") == 0x3 && obs_data_get_int(b, "tracks") == 0x22, "tracks 1 each source carries the OBS tracks it's ticked for", "Mic %lld, Music bed %lld (want 3, 34)",
+	       m ? obs_data_get_int(m, "tracks") : -1, b ? obs_data_get_int(b, "tracks") : -1);
+	result(obs_data_get_int(p, "stream_track") == 2, "tracks 2 and which track OBS streams", "%lld (want 2)", obs_data_get_int(p, "stream_track"));
+	obs_data_release(m);
+	obs_data_release(b);
+	obs_data_release(p);
+	// Ticking a track in OBS (Advanced Audio Properties) tells an open window, like a rename does.
+	long before = count_proc("faders_panel_changes");
+	obs_source_set_audio_mixers(music, 0x4); // Track 3 only
+	pump_for(400);
+	long told = count_proc("faders_panel_changes") - before;
+	p = panel();
+	b = source_in(p, "Music bed");
+	result(told >= 1 && b && obs_data_get_int(b, "tracks") == 0x4, "tracks 3 ticking a track tells the window", "told %ld time(s), tracks %lld (want 4)", told, b ? obs_data_get_int(b, "tracks") : -1);
+	obs_data_release(b);
+	obs_data_release(p);
+	drop(mic);
+	drop(music);
+}
+
 // Tools → Faders is the window: the OBS properties window it replaced, and its test hooks, are gone.
 static void scenario_nodialog(void)
 {
@@ -432,6 +468,8 @@ int main(int argc, char **argv)
 		scenario_changes();
 	else if (!strcmp(which, "nodialog"))
 		scenario_nodialog();
+	else if (!strcmp(which, "tracks"))
+		scenario_tracks();
 	else {
 		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes|nodialog\n", argv[0]);
 		return 2;

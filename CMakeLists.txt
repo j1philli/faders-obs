@@ -271,7 +271,7 @@ else()
   target_compile_options(faders-panel PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-panel faders)
-foreach(scenario model locked lockedstudio moves faders split settings changes nodialog)
+foreach(scenario model locked lockedstudio moves faders split settings changes nodialog tracks)
   add_test(NAME panel-${scenario} COMMAND faders-panel ${scenario})
 endforeach()
 
