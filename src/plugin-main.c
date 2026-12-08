@@ -2116,7 +2116,7 @@ char *fdr_panel_snapshot(void)
 		obs_data_set_bool(fd, "locked", locked);
 		const char *unlock = locked ? fdr_plan_for_faders(i + 1) : NULL;
 		// On that plan already (a Studio channel with fewer faders agreed): not "needs Studio".
-		if (unlock && split.acc.plan && !astrcmpi(unlock, split.acc.plan))
+		if (unlock && !astrcmpi(unlock, split.acc.plan))
 			unlock = NULL;
 		obs_data_set_string(fd, "unlock_plan", unlock ? unlock : "");
 		enum fdr_split_gate g = fdr_split_gate(&split.acc.a, &f->list, split.fader, f->names[i]);
