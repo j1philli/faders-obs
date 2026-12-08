@@ -43,8 +43,8 @@ enum Role { UuidRole = Qt::UserRole + 1, NewRole, LaneRole, ScenesRole, TrackRol
 enum Show { ShowSources, ShowTracks, ShowAll, ShowNew, ShowOnFaders, ShowRest };
 constexpr int TRACKS = 6;
 
-// The rows: OBS's audio tracks 1–6 first, each opening to the sources ticked for it, then every
-// source. A track is shown, never moved: it can't be picked or dragged, and nothing is placed by
+// The rows: OBS's audio tracks 1–6, each opening to the sources ticked for it, then every source
+// (the list shows the sources first: SourcesFilter::lessThan). A track is shown, never moved: it can't be picked or dragged, and nothing is placed by
 // track. A source under a track is that source: picked, moved and dragged like anywhere else.
 // Top-level rows have internalId 0; a source under Track N has internalId N.
 class SourcesModel : public QAbstractItemModel {
@@ -151,7 +151,7 @@ public:
 			return {};
 		if (section == 1)
 			return QStringLiteral("Fader");
-		return mode_ == ShowTracks ? QStringLiteral("Track and its sources") : mode_ == ShowAll ? QStringLiteral("Track or source") : QStringLiteral("Source");
+		return mode_ == ShowTracks ? QStringLiteral("Track and its sources") : mode_ == ShowAll ? QStringLiteral("Source or track") : QStringLiteral("Source");
 	}
 	QVariant data(const QModelIndex &index, int role) const override
 	{
@@ -289,6 +289,16 @@ public:
 	}
 
 protected:
+	// All lists the sources first, then the six tracks (Josh, Dec 8); otherwise the model's order.
+	bool lessThan(const QModelIndex &l, const QModelIndex &r) const override
+	{
+		if (!l.parent().isValid()) {
+			const bool lt = l.data(TrackRole).toInt() > 0, rt = r.data(TrackRole).toInt() > 0;
+			if (lt != rt)
+				return rt;
+		}
+		return l.row() < r.row();
+	}
 	bool matches(const QModelIndex &i) const
 	{
 		return text.isEmpty() || i.data(Qt::DisplayRole).toString().contains(text, Qt::CaseInsensitive) || i.data(ScenesRole).toString().contains(text, Qt::CaseInsensitive);
@@ -355,6 +365,7 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	model_ = new SourcesModel(this);
 	auto *proxy = new SourcesFilter(this);
 	proxy->setSourceModel(model_);
+	proxy->sort(0); // sources before tracks in All (SourcesFilter::lessThan); kept as the model changes
 	proxy_ = proxy;
 	view_ = new SourcesView(this);
 	connect(static_cast<SourcesView *>(view_), &SourcesView::dragStarted, this, &SourcesPalette::dragStarted);
