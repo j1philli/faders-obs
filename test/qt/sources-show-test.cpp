@@ -14,6 +14,7 @@
 #include <QComboBox>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QSignalSpy>
 #include <QTreeView>
 
 #include "fake-backend.hpp"
@@ -92,6 +93,11 @@ private slots:
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 5);
 		QVERIFY2(!column(w, 0).join(QLatin1Char('|')).contains(QStringLiteral("Track")), qPrintable(column(w, 0).join(QLatin1Char('|'))));
 		QCOMPARE(c->accessibleName(), QStringLiteral("Show"));
+		QCOMPARE(c->itemData(3, Qt::AccessibleDescriptionRole).toString(), QStringLiteral("separator")); // the status filters, set apart
+		// Picking Sources, Tracks or All tells the host to keep it.
+		QSignalSpy kept(&w, &fdr::Window::stateChanged);
+		QVERIFY(choose(w, QStringLiteral("Tracks")));
+		QVERIFY(kept.count() >= 1);
 	}
 
 	void tracksListsEachObsTrackAndOpensToItsSources()
@@ -124,6 +130,22 @@ private slots:
 		QCOMPARE(m->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track and its sources"));
 	}
 
+	void everyTrackAndTheStreamsOne()
+	{
+		FakeBackend b;
+		basic(b);
+		b.byName(QStringLiteral("Mic"))->tracks = 0x31; // Track 1, 5 and 6
+		b.streamTrack = 2;                            // OBS streams Track 2
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(choose(w, QStringLiteral("Tracks")));
+		QCOMPARE(children(w, 4), QStringList());
+		QCOMPARE(children(w, 5), QStringList{QStringLiteral("Mic")});
+		QCOMPARE(children(w, 6), QStringList{QStringLiteral("Mic")});
+		const QStringList names = column(w, 0);
+		QVERIFY2(names[1].contains(QStringLiteral("stream")) && !names[0].contains(QStringLiteral("stream")), qPrintable(names.join(QLatin1Char('|'))));
+	}
+
 	void aTrackIsShownNeverMoved()
 	{
 		FakeBackend b;
@@ -143,6 +165,9 @@ private slots:
 		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
 		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QString());
 		QCOMPARE(b.moves, 0);
+		// M on a track opens no menu: there's nothing picked to move.
+		QTest::keyClick(p->view(), Qt::Key_M);
+		QVERIFY(!QApplication::activePopupWidget());
 	}
 
 	void aSourceUnderATrackMovesLikeAnywhereElse()
@@ -168,6 +193,11 @@ private slots:
 		QAbstractItemModel *m = p->view()->model();
 		std::unique_ptr<QMimeData> mime(m->mimeData({m->index(1, 0, track(w, 2))}));
 		QCOMPARE(fdr::sourcesFromMime(mime.get()), QStringList{uuid(b, "Spotify")});
+		// Dragged from under two tracks at once, it's carried once.
+		const QModelIndex under1 = m->index(m->rowCount(track(w, 1)) - 1, 0, track(w, 1)); // Spotify, last under Track 1
+		QCOMPARE(under1.data().toString(), QStringLiteral("Spotify  NEW"));
+		std::unique_ptr<QMimeData> both(m->mimeData({under1, m->index(1, 0, track(w, 2))}));
+		QCOMPARE(fdr::sourcesFromMime(both.get()), QStringList{uuid(b, "Spotify")});
 	}
 
 	void whatsPickedAndOpenSurvivesARefresh()
@@ -281,10 +311,25 @@ private slots:
 			QVERIFY(choose(w, QStringLiteral("Sources")));
 			state = w.saveState();
 		}
+		{
+			fdr::Window w(&b);
+			w.restoreState(state);
+			show(w);
+			QVERIFY2(showBox(w)->currentText().startsWith(QStringLiteral("Sources")), qPrintable(showBox(w)->currentText()));
+			QVERIFY(choose(w, QStringLiteral("All")));
+			state = w.saveState();
+		}
+		{
+			fdr::Window w(&b);
+			w.restoreState(state);
+			show(w);
+			QCOMPARE(showBox(w)->currentText(), QStringLiteral("All"));
+		}
+		// Anything unreadable is Sources.
 		fdr::Window w(&b);
-		w.restoreState(state);
+		w.restoreState(QByteArray("not a state"));
 		show(w);
-		QVERIFY2(showBox(w)->currentText().startsWith(QStringLiteral("Sources")), qPrintable(showBox(w)->currentText()));
+		QVERIFY(showBox(w)->currentText().startsWith(QStringLiteral("Sources")));
 	}
 };
 
