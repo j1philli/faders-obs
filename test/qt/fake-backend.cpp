@@ -92,6 +92,7 @@ Snapshot FakeBackend::snapshot()
 	// Tracks on faders, as the plugin's track_faders: and the map placement.c resolves with.
 	QByteArray tbytes[6];
 	fdr_track_map tmap{};
+	tmap.stream = streamTrack;
 	for (int t = 0; t < 6; t++) {
 		tbytes[t] = trackFaders[t].toUtf8();
 		const bool none = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader); // the split fader carries no track
@@ -202,6 +203,7 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 		// Keep here: placed where it plays now (placement.c's fdr_place_keep, as the plugin does).
 		QByteArray tb[6];
 		fdr_track_map tmap{};
+		tmap.stream = streamTrack;
 		for (int t = 0; t < 6; t++) {
 			tb[t] = trackFaders[t].toUtf8();
 			tmap.fader[t] = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader) ? nullptr : tb[t].constData();
@@ -283,6 +285,9 @@ bool FakeBackend::setFaders(const QStringList &names, QString *error)
 						s.fader = names[i];
 				if (asciiSame(splitFader, faders[i]))
 					splitFader = names[i];
+				for (auto &t : trackFaders) // its tracks follow (follow_renames)
+					if (asciiSame(t, faders[i]))
+						t = names[i];
 			}
 	faders = names;
 	emit changed();
@@ -303,6 +308,12 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 		emit changed();
 		return true;
 	}
+	for (int t = 0; t < 6; t++) // a fader that carries a track can't be split (toggle_split)
+		if (asciiSame(trackFaders[t], fader)) {
+			if (error)
+				*error = QStringLiteral("Couldn't give \"%1\" two sources: Track %2 is on it. Take the track off first.").arg(fader).arg(t + 1);
+			return false;
+		}
 	List l(faders, allowance);
 	const QByteArray planBytes = plan.toUtf8(), split = splitFader.toUtf8(), name = fader.toUtf8();
 	fdr_account acc{planBytes.constData(), true, youtube};

@@ -68,9 +68,14 @@ static int on_fader(const struct fdr_fader_list *l, const char *name, bool dropp
 
 int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers)
 {
-	for (int t = 0; tracks && t < FDR_TRACKS; t++)
-		if ((mixers & (1u << t)) && tracks->fader[t] && *tracks->fader[t])
+	if (!tracks)
+		return 0;
+	for (int t = 0; t < FDR_TRACKS; t++)
+		if (t + 1 != tracks->stream && (mixers & (1u << t)) && tracks->fader[t] && *tracks->fader[t])
 			return t + 1;
+	const int s = tracks->stream;
+	if (s >= 1 && s <= FDR_TRACKS && (mixers & (1u << (s - 1))) && tracks->fader[s - 1] && *tracks->fader[s - 1])
+		return s;
 	return 0;
 }
 

@@ -956,11 +956,11 @@ void Window::followFaderChange(const QStringList &before, const QStringList &aft
 	QStringList removed;
 	if (before.size() == after.size()) {
 		for (int i = 0; i < before.size(); i++)
-			if (before[i] != after[i] && !after.contains(before[i]) && !before.contains(after[i]))
+			if (before[i].compare(after[i], Qt::CaseInsensitive) != 0 && !after.contains(before[i], Qt::CaseInsensitive) && !before.contains(after[i], Qt::CaseInsensitive))
 				renamed.insert(before[i], after[i]);
 	}
 	for (const auto &b : before)
-		if (!after.contains(b) && !renamed.contains(b))
+		if (!after.contains(b, Qt::CaseInsensitive) && !renamed.contains(b))
 			removed << b;
 	auto fix = [&](QString &value) -> bool { // false: refers to a removed fader
 		const int colon = value.indexOf(QLatin1Char(':'));
@@ -1027,7 +1027,13 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 	title->setEnabled(false);
 	auto allIn = [&](int lane) {
 		for (const Source *s : picked)
-			if (s->lane != lane)
+			if (s->lane != lane || s->viaTrack > 0) // there through a track: not placed there (yet)
+				return false;
+		return !picked.isEmpty();
+	};
+	auto allVia = [&](int lane) {
+		for (const Source *s : picked)
+			if (s->lane != lane || s->viaTrack == 0)
 				return false;
 		return !picked.isEmpty();
 	};
@@ -1057,7 +1063,7 @@ QMenu *Window::moveMenu(const QStringList &uuids)
 			continue;
 		}
 		const bool here = allIn(i);
-		const QString suffix = here ? (picked.size() == 1 ? QStringLiteral(" (it's here)") : QStringLiteral(" (they're here)")) : QString();
+		const QString suffix = here ? (picked.size() == 1 ? QStringLiteral(" (it's here)") : QStringLiteral(" (they're here)")) : allVia(i) ? QStringLiteral(" (through a track: pin here)") : QString();
 		add(QStringLiteral("%1  %2%3\t%4").arg(num, esc(f.name), suffix).arg(count), QStringLiteral("f:") + f.name, !here);
 	}
 	menu_->addSeparator();
@@ -1090,6 +1096,15 @@ QString Window::describe(const QStringList &uuids, const QString &value, const Q
 	if (value == QLatin1String("x:keep"))
 		return uuids.size() == 1 ? QStringLiteral("Kept \"%1\" where it plays.").arg(snap_.find(uuids[0]) ? snap_.find(uuids[0])->name : QStringLiteral("it"))
 					 : QStringLiteral("Kept %1 sources where they play.").arg(uuids.size());
+	if (uuids.size() > 1 && uuids[0].startsWith(QLatin1String("track:"))) { // tracks move only with tracks
+		QStringList nums;
+		for (const auto &u : uuids)
+			nums << u.mid(6);
+		const QString tracks = QStringLiteral("Tracks %1 and %2").arg(nums.mid(0, nums.size() - 1).join(QStringLiteral(", ")), nums.last());
+		if (value == QLatin1String("x:rest") || value == QLatin1String("x:new"))
+			return QStringLiteral("Took %1 off their faders.").arg(tracks);
+		return QStringLiteral("Put %1 on %2.").arg(tracks, faderOf(value));
+	}
 	if (uuids.size() == 1 && uuids[0].startsWith(QLatin1String("track:"))) {
 		const QString track = QStringLiteral("Track %1").arg(uuids[0].mid(6));
 		if (value == QLatin1String("x:rest") || value == QLatin1String("x:new"))

@@ -59,10 +59,12 @@ int fdr_place_find(const struct fdr_fader_list *l, const char *name);
 // by name; fader[t - 1] NULL or "" = that track is on no fader. A source's own placement always
 // wins. A source never placed (NEW) that is ticked for an assigned track plays on that track's
 // fader, live: whatever OBS ticks now. Ticked for several, the lowest-numbered assigned track
-// decides.
+// decides, except the stream's track: OBS ticks it for everything streamed, so it only catches
+// what no other assigned track does.
 #define FDR_TRACKS 6
 struct fdr_track_map {
 	const char *fader[FDR_TRACKS];
+	int stream; // the track the stream carries (1–6, 0 = not known): the catch-all, after the others
 };
 // The track (1–6) a never-placed source ticked for `mixers` (OBS's bits, bit 0 = Track 1)
 // follows, or 0.

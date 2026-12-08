@@ -716,7 +716,7 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 // ticked for was put on (only if it was never placed itself), or REST: NEW, placed in Everything
 // else, or on a fader that is locked by the plan or no longer exists. Nothing is guessed from the
 // kind of source; tracks count only where the streamer put one on a fader.
-static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], obs_source_t *src, enum fdr_state *state)
+static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], int stream, obs_source_t *src, enum fdr_state *state)
 {
 	obs_data_t *priv = obs_source_get_private_settings(src);
 	bool has = obs_data_has_user_value(priv, FDR_FADER_SETTING);
@@ -725,6 +725,7 @@ static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *spli
 	struct fdr_track_map tracks;
 	for (int t = 0; t < FDR_TRACKS; t++)
 		tracks.fader[t] = mapped[t];
+	tracks.stream = stream;
 	// A track on a fader brings the never-placed sources ticked for it, as OBS ticks them now.
 	int idx = fdr_place_resolve(list, &tracks, saved, name, obs_source_get_audio_mixers(src), false, state, NULL);
 	obs_data_release(priv);
@@ -742,6 +743,7 @@ static bool is_audio_input(obs_source_t *s)
 }
 
 struct collect {
+	int stream;
 	char tracks[FDR_TRACKS][FDR_STEM_NAME_MAX];
 	fdr_splitmix_t *split;
 	struct fdr_fader_list list;
@@ -761,7 +763,7 @@ static bool collect_cb(void *param, obs_source_t *s)
 	memset(e, 0, sizeof(*e));
 	e->weak = obs_source_get_weak_source(s);
 	snprintf(e->name, sizeof(e->name), "%s", obs_source_get_name(s));
-	e->fader = resolve_fader(&c->list, c->split, c->tracks, s, NULL);
+	e->fader = resolve_fader(&c->list, c->split, c->tracks, c->stream, s, NULL);
 	obs_data_t *priv = obs_source_get_private_settings(s);
 	e->force = obs_data_get_bool(priv, FDR_FORCE_SETTING);
 	obs_data_release(priv);
@@ -873,7 +875,7 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	memcpy(names, m->requested_names, sizeof(names));
 	int n = m->requested_count;
 	int wire = n < m->max_stems ? n : m->max_stems;
-	struct collect c = {.split = m->split, .list = {ptrs, n, wire}, .snap = snap};
+	struct collect c = {.stream = m->stream_track, .split = m->split, .list = {ptrs, n, wire}, .snap = snap};
 	memcpy(c.tracks, m->tracks, sizeof(c.tracks));
 	pthread_mutex_unlock(&m->mu);
 	for (int i = 0; i < c.list.n; i++)
@@ -1237,7 +1239,7 @@ const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src)
 	for (int i = 0; i < m->n_faders; i++)
 		names[i] = m->names[i];
 	struct fdr_fader_list l = {names, m->n_faders, m->n_wire};
-	int idx = resolve_fader(&l, m->split, m->tracks, src, NULL);
+	int idx = resolve_fader(&l, m->split, m->tracks, m->stream_track, src, NULL);
 	for (int i = 0; i < m->n_dropped; i++)
 		if (obs_weak_source_references_source(m->dropped[i], src))
 			idx = REST;

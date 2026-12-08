@@ -873,6 +873,7 @@ static void current_faders(obs_data_t *settings, struct fader_set *f)
 	track_faders(settings, f->track_names);
 	for (int t = 0; t < FDR_TRACKS; t++)
 		f->tracks.fader[t] = f->track_names[t];
+	f->tracks.stream = streamed_track(); // the catch-all, as the mixer has it
 }
 
 // A source's saved placement (its private setting); name gets the fader, if any.

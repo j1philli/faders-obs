@@ -138,7 +138,8 @@ QString Snapshot::placementValue(const QString &uuid) const
 {
 	if (uuid.startsWith(QLatin1String("track:"))) {
 		const TrackFader *t = trackFader(uuid.mid(6).toInt());
-		return t ? QStringLiteral("f:") + t->fader : QStringLiteral("x:new");
+		// On a fader that's gone: nothing a move could restore (it would be refused), so off.
+		return t && t->lane >= 0 ? QStringLiteral("f:") + t->fader : QStringLiteral("x:new");
 	}
 	const Source *s = find(uuid);
 	if (!s || s->savedKind == QLatin1String("new"))
