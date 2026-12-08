@@ -118,6 +118,54 @@ static void model(void)
 	result(idx == 3 && st == FDR_STATE_ON_FADER, "effective: unknown plan locks nothing", "index %d state %s", idx, fdr_state_name(st));
 }
 
+// A track on a fader (Josh, Dec 8): a source never placed follows the lowest-numbered assigned
+// OBS track it's ticked for; a source's own placement always wins.
+static void tracks(void)
+{
+	const char *const names[] = {"Voice", "Game", "Music", "Alerts"};
+	struct fdr_fader_list l = {names, 4, 3}; // Alerts is past the plan
+	// Track 2 → Game, 3 → Music, 5 → Alerts (locked), 6 → a fader that's gone.
+	struct fdr_track_map map = {{NULL, "Game", "music", "", "Alerts", "Gone"}};
+	struct {
+		enum fdr_saved saved;
+		const char *name;
+		uint32_t mixers;
+		bool dropped;
+		int want_idx;
+		enum fdr_state want;
+		int want_track;
+		const char *why;
+	} cases[] = {
+		{FDR_SAVED_NEW, NULL, 0x4, false, 2, FDR_STATE_TRACK, 3, "never placed, on Track 3: plays on Music through it"},
+		{FDR_SAVED_NEW, NULL, 0x6, false, 1, FDR_STATE_TRACK, 2, "on Tracks 2 and 3: the lowest-numbered wins"},
+		{FDR_SAVED_NEW, NULL, 0x9, false, -1, FDR_STATE_NEW, 0, "on Tracks 1 and 4, neither assigned: NEW"},
+		{FDR_SAVED_REST, NULL, 0x4, false, -1, FDR_STATE_REST, 0, "placed in Everything else: its own placement wins"},
+		{FDR_SAVED_FADER, "Voice", 0x4, false, 0, FDR_STATE_ON_FADER, 0, "placed on Voice: its own placement wins"},
+		{FDR_SAVED_NEW, NULL, 0x10, false, -1, FDR_STATE_LOCKED, 5, "Track 5's fader is past the plan: locked"},
+		{FDR_SAVED_NEW, NULL, 0x20, false, -1, FDR_STATE_DELETED, 6, "Track 6's fader is gone: deleted"},
+		{FDR_SAVED_NEW, NULL, 0x4, true, -1, FDR_STATE_DROPPED, 3, "dropped by the oracle, still through Track 3"},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		enum fdr_state st;
+		int track = -1;
+		int idx = fdr_place_resolve(&l, &map, cases[i].saved, cases[i].name, cases[i].mixers, cases[i].dropped, &st, &track);
+		char name[128];
+		snprintf(name, sizeof(name), "tracks: %s", cases[i].why);
+		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,
+		       cases[i].want_idx, fdr_state_name(cases[i].want), cases[i].want_track);
+	}
+	enum fdr_state st;
+	int track = -1;
+	int idx = fdr_place_resolve(&l, NULL, FDR_SAVED_NEW, NULL, 0x3f, false, &st, &track);
+	result(idx == -1 && st == FDR_STATE_NEW && track == 0, "tracks: no map, no track rule", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	result(!strcmp(fdr_state_name(FDR_STATE_TRACK), "track"), "tracks: the state's name", "\"%s\"", fdr_state_name(FDR_STATE_TRACK));
+	result(fdr_place_track_of(&map, 0x6) == 2 && fdr_place_track_of(&map, 0x9) == 0 && fdr_place_track_of(NULL, 0x4) == 0, "tracks: which track a source follows", "%d %d",
+	       fdr_place_track_of(&map, 0x6), fdr_place_track_of(&map, 0x9));
+	// The same rule through fdr_place_effective (no tracks): unchanged.
+	idx = fdr_place_effective(&l, FDR_SAVED_NEW, NULL, false, &st);
+	result(idx == -1 && st == FDR_STATE_NEW, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);
+}
+
 static void validate(void)
 {
 	const char *const names[] = {"Voice", "Game", "~new", "Alerts"};
@@ -163,6 +211,7 @@ int main(void)
 {
 	codec();
 	model();
+	tracks();
 	validate();
 	printf("%s\n", fails ? "FAILED" : "ALL PASSED");
 	return fails ? 1 : 0;

@@ -6,9 +6,9 @@
  */
 // Show in Tools → Faders' Sources list (src/ui/palette.*): Sources (the default), Tracks (OBS's
 // audio tracks 1–6, each opening to the sources ticked for it), or All, then the status filters
-// (New, On faders, Everything else), which list sources. A track is shown, never moved: it can't
-// be picked or dragged, and nothing is placed by track. A source under a track is that source.
-// The choice of Sources, Tracks or All is kept with the window. Against the stand-in plugin.
+// (New, On faders, Everything else), which list sources. A source under a track is that source.
+// Putting a track on a fader is track-fader-test.cpp. The choice of Sources, Tracks or All is kept
+// with the window. Against the stand-in plugin.
 #include <QtTest/QtTest>
 #include <QAbstractItemView>
 #include <QComboBox>
@@ -144,30 +144,6 @@ private slots:
 		QCOMPARE(children(w, 6), QStringList{QStringLiteral("Mic")});
 		const QStringList names = column(w, 0);
 		QVERIFY2(names[1].contains(QStringLiteral("stream")) && !names[0].contains(QStringLiteral("stream")), qPrintable(names.join(QLatin1Char('|'))));
-	}
-
-	void aTrackIsShownNeverMoved()
-	{
-		FakeBackend b;
-		basic(b);
-		fdr::Window w(&b);
-		show(w);
-		QVERIFY(choose(w, QStringLiteral("Tracks")));
-		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
-		for (int t = 1; t <= 6; t++)
-			QVERIFY(!(m->flags(track(w, t)) & (Qt::ItemIsSelectable | Qt::ItemIsDragEnabled)));
-		// The cursor on a track (type-ahead "track 2"), then a number key: nothing moves.
-		fdr::SourcesPalette *p = w.sourcesPalette();
-		p->view()->setFocus();
-		p->view()->setCurrentIndex(track(w, 2));
-		QVERIFY(p->selectedUuids().isEmpty());
-		QTest::keyClick(p->view(), Qt::Key_3);
-		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
-		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QString());
-		QCOMPARE(b.moves, 0);
-		// M on a track opens no menu: there's nothing picked to move.
-		QTest::keyClick(p->view(), Qt::Key_M);
-		QVERIFY(!QApplication::activePopupWidget());
 	}
 
 	void aSourceUnderATrackMovesLikeAnywhereElse()

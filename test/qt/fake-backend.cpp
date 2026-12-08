@@ -89,6 +89,23 @@ Snapshot FakeBackend::snapshot()
 	s.split.twitch = tw;
 	s.split.youtube = yt;
 
+	// Tracks on faders, as the plugin's track_faders: and the map placement.c resolves with.
+	QByteArray tbytes[6];
+	fdr_track_map tmap{};
+	for (int t = 0; t < 6; t++) {
+		tbytes[t] = trackFaders[t].toUtf8();
+		tmap.fader[t] = trackFaders[t].isEmpty() ? nullptr : tbytes[t].constData();
+		if (trackFaders[t].isEmpty())
+			continue;
+		TrackFader tf;
+		tf.track = t + 1;
+		tf.fader = trackFaders[t];
+		tf.lane = fdr_place_find(&l.list, tbytes[t].constData());
+		tf.state = tf.lane < 0 ? QStringLiteral("deleted") : tf.lane >= l.list.open ? QStringLiteral("locked") : QStringLiteral("ok");
+		if (tf.lane >= 0 && faders[tf.lane] != trackFaders[t])
+			tf.fader = faders[tf.lane];
+		s.trackFaders.push_back(tf);
+	}
 	for (int i = 0; i < faders.size(); i++) {
 		Fader f;
 		f.name = faders[i];
@@ -114,7 +131,9 @@ Snapshot FakeBackend::snapshot()
 		o.savedKind = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");
 		const QByteArray fname = src.fader.toUtf8();
 		fdr_state state;
-		int lane = fdr_place_effective(&l.list, saved, fname.constData(), false, &state);
+		int via = 0;
+		int lane = fdr_place_resolve(&l.list, &tmap, saved, fname.constData(), uint32_t(src.tracks), false, &state, &via);
+		o.viaTrack = via;
 		if (state == FDR_STATE_LOCKED || state == FDR_STATE_DROPPED)
 			lane = fdr_place_find(&l.list, fname.constData());
 		o.state = QString::fromUtf8(fdr_state_name(state));
@@ -135,6 +154,8 @@ Snapshot FakeBackend::snapshot()
 
 bool FakeBackend::move(const QString &uuid, const QString &value, QString *error)
 {
+	if (uuid.startsWith(QLatin1String("track:")))
+		return moveTrack(uuid.mid(6).toInt(), value, error);
 	FakeSource *src = nullptr;
 	for (auto &s : sources)
 		if (s.uuid == uuid)
@@ -182,6 +203,37 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 	src->placed = kind != FDR_VALUE_NEW;
 	src->fader = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	src->platform.clear();
+	moves++;
+	emit changed();
+	return true;
+}
+
+// A track onto a fader or off it, checked like the plugin does (fdr_panel_move, plugin-main.c).
+bool FakeBackend::moveTrack(int t, const QString &value, QString *error)
+{
+	List l(faders, allowance);
+	const QByteArray v = value.toUtf8(), split = splitFader.toUtf8();
+	auto refuse = [&](const QString &why) {
+		refusals++;
+		if (error)
+			*error = why;
+		return false;
+	};
+	if (t < 1 || t > 6)
+		return refuse(QStringLiteral("There's no Track %1 in OBS.").arg(t));
+	fdr_value kind;
+	int idx;
+	char fader[FDR_PLACE_NAME_MAX];
+	const fdr_reject r = fdr_place_check(&l.list, v.constData(), &kind, fader, &idx);
+	if (r == FDR_REJECT_LOCKED)
+		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": it isn't in your plan.").arg(t).arg(QString::fromUtf8(fader)));
+	if (r != FDR_OK)
+		return refuse(QStringLiteral("Couldn't put Track %1 on a fader: there's no fader called that any more.").arg(t));
+	if (kind == FDR_VALUE_FADER && fdr_split_check_move(split.constData(), fader) == FDR_SPLIT_REJECT_ONLY_TWO)
+		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": a fader split per platform takes one source per platform.").arg(t).arg(QString::fromUtf8(fader)));
+	if (kind == FDR_VALUE_KEEP)
+		return true;
+	trackFaders[t - 1] = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	moves++;
 	emit changed();
 	return true;

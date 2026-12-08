@@ -44,6 +44,7 @@ public:
 	QString splitFader;
 	int youtubeTrack = 0;
 	int streamTrack = 1; // the track OBS streams
+	QString trackFaders[6]; // OBS Track 1–6 → the fader it's on ("" = none): a track on a fader
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
 	int moves = 0, refusals = 0, snapshots = 0;
@@ -85,6 +86,7 @@ public:
 
 	Snapshot snapshot() override;
 	bool move(const QString &uuid, const QString &value, QString *error) override;
+	bool moveTrack(int track, const QString &value, QString *error);
 	bool setFaders(const QStringList &names, QString *error) override;
 	bool setSplit(const QString &fader, bool on, QString *error) override;
 	void setYoutubeTrack(int track) override
