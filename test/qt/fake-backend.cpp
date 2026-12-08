@@ -92,7 +92,8 @@ Snapshot FakeBackend::snapshot()
 		Fader f;
 		f.name = faders[i];
 		f.locked = i >= l.list.open;
-		f.unlockPlan = f.locked ? QString::fromUtf8(fdr_plan_for_faders(i + 1)) : QString();
+		const char *unlock = f.locked ? fdr_plan_for_faders(i + 1) : nullptr;
+		f.unlockPlan = unlock && !asciiSame(QString::fromUtf8(unlock), plan) ? QString::fromUtf8(unlock) : QString(); // on it already: none
 		const QByteArray name = faders[i].toUtf8();
 		const enum fdr_split_gate g = fdr_split_gate(&acc, &l.list, split.constData(), name.constData());
 		f.splitGate = g == FDR_SPLIT_GATE_OK ? QString() : QString::fromUtf8(fdr_split_gate_text(g));
