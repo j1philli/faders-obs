@@ -183,7 +183,7 @@ static void scenario_locked(void)
 	obs_data_t *discord = obs_data_array_item(faders, 3);
 	result(!strcmp(obs_data_get_string(discord, "unlock_plan"), "Pro"), "locked 2 says which plan opens it", "\"%s\" (want Pro)", obs_data_get_string(discord, "unlock_plan"));
 	obs_data_t *effects = obs_data_array_item(faders, 4);
-	result(!strcmp(obs_data_get_string(effects, "unlock_plan"), "Partner"), "locked 3 the fifth needs Partner", "\"%s\"", obs_data_get_string(effects, "unlock_plan"));
+	result(!strcmp(obs_data_get_string(effects, "unlock_plan"), "Studio"), "locked 3 the fifth needs Studio", "\"%s\"", obs_data_get_string(effects, "unlock_plan"));
 	obs_data_release(discord);
 	obs_data_release(effects);
 	obs_data_array_release(faders);

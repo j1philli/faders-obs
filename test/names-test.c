@@ -52,11 +52,11 @@ int main(void)
 	CHECK(strstr(fdr_name_problem_text(FDR_NAME_TAKEN), "already") != NULL);
 	CHECK(strstr(fdr_name_problem_text(FDR_NAME_RESERVED), "Everything else") != NULL);
 	CHECK(*fdr_name_problem_text(FDR_NAME_OK) == 0);
-	// Free 3, Pro 4, Partner 8: the plan that opens the n-th fader.
+	// Free 3, Pro 4, Studio 8 (Studio replaced Partner, #37): the plan that opens the n-th fader.
 	CHECK(strcmp(fdr_plan_for_faders(3), "Free") == 0);
 	CHECK(strcmp(fdr_plan_for_faders(4), "Pro") == 0);
-	CHECK(strcmp(fdr_plan_for_faders(5), "Partner") == 0);
-	CHECK(strcmp(fdr_plan_for_faders(8), "Partner") == 0);
+	CHECK(strcmp(fdr_plan_for_faders(5), "Studio") == 0);
+	CHECK(strcmp(fdr_plan_for_faders(8), "Studio") == 0);
 	CHECK(fdr_plan_for_faders(9) == NULL);
 	printf("%d failed\n", fails);
 	return fails ? 1 : 0;
