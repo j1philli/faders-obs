@@ -109,6 +109,9 @@ private slots:
 		QCOMPARE(detail[1], QStringLiteral("2 sources"));
 		QCOMPARE(detail[2], QStringLiteral("1 source"));
 		QCOMPARE(detail[5], QStringLiteral("no sources"));
+		QAbstractItemModel *hm = w.sourcesPalette()->view()->model();
+		QCOMPARE(hm->headerData(0, Qt::Horizontal).toString(), QStringLiteral("Track")); // the columns say what they are
+		QCOMPARE(hm->headerData(1, Qt::Horizontal).toString(), QStringLiteral("Sources"));
 		// A track with nothing on it can't be picked.
 		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
 		QVERIFY(!(m->flags(m->index(5, 0)) & Qt::ItemIsSelectable));

@@ -63,7 +63,7 @@ MODULE_EXPORT const char *obs_module_description(void)
 // Set once Tools → Faders has been opened on a first start (see open_on_first_start).
 #define S_FIRST_START "first_start_done"
 // Where Tools → Faders' window was and how big (base64, src/ui/window.hpp).
-#define S_WINDOW "window_geometry"
+#define S_WINDOW "window_state" // Tools → Faders: where it is, its size, Show's Sources/Tracks/All
 
 static obs_source_t *settings_source; // private, never shown in a scene
 static fdr_uplink_t *uplink;

@@ -116,9 +116,19 @@ public:
 	int columnCount(const QModelIndex &parent = {}) const override { return parent.isValid() ? 0 : 2; }
 	QVariant headerData(int section, Qt::Orientation o, int role) const override
 	{
-		if (o == Qt::Horizontal && role == Qt::DisplayRole)
-			return section == 0 ? QStringLiteral("Source") : QStringLiteral("Fader");
-		return {};
+		if (o != Qt::Horizontal || role != Qt::DisplayRole)
+			return {};
+		if (mode_ == ShowTracks)
+			return section == 0 ? QStringLiteral("Track") : QStringLiteral("Sources");
+		return section == 0 ? (mode_ == ShowAll ? QStringLiteral("Source or track") : QStringLiteral("Source")) : QStringLiteral("Fader");
+	}
+	// What the columns are called follows Show (a track's second column is its sources).
+	void setMode(int mode)
+	{
+		if (mode == mode_)
+			return;
+		mode_ = mode;
+		emit headerDataChanged(Qt::Horizontal, 0, 1);
 	}
 	QVariant data(const QModelIndex &index, int role) const override
 	{
@@ -200,6 +210,7 @@ public:
 private:
 	QVector<Row> rows_;
 	QVector<Fader> faders_;
+	int mode_ = ShowSources;
 };
 
 // Selected rows show a ✓ as well as the fill, so selection never depends on colour (c-refined-1).
@@ -372,6 +383,7 @@ void SourcesPalette::applyFilter()
 	auto *f = static_cast<SourcesFilter *>(proxy_);
 	f->text = search_->text().trimmed();
 	f->show = showMode_;
+	model_->setMode(showMode_);
 	f->refilter();
 	updateSelectionBar();
 }
