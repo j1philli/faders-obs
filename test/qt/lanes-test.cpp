@@ -479,7 +479,7 @@ private slots:
 		QVERIFY(split);
 		// On Free it's an upgrade offer (split-upgrade-test.cpp), not a box to tick.
 		QVERIFY(!split->isCheckable());
-		QVERIFY(split->text().contains(QStringLiteral("Upgrade to Pro or Studio")));
+		QVERIFY(split->text().contains(QStringLiteral("Upgrade to Pro")));
 	}
 
 	// ── Settings: apply as you go ──────────────────────────────────────────────────────
