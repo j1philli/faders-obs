@@ -37,6 +37,7 @@ struct Fader {
 	bool locked = false;
 	QString unlockPlan; // the plan that opens it, when locked ("Pro", "Studio", "")
 	QString splitGate;  // "" = may be the split fader; else why not ("Needs Pro or Studio")
+	bool splitUpgrade = false; // on Free: the split item is an upgrade offer (split.h's fdr_split_gate_upgrade)
 };
 
 struct Source {

@@ -1646,6 +1646,7 @@ char *fdr_panel_snapshot(void)
 		obs_data_set_string(fd, "unlock_plan", unlock ? unlock : "");
 		enum fdr_split_gate g = fdr_split_gate(&split.acc.a, &f->list, split.fader, f->names[i]);
 		obs_data_set_string(fd, "split_gate", g == FDR_SPLIT_GATE_OK ? "" : fdr_split_gate_text(g));
+		obs_data_set_bool(fd, "split_upgrade", fdr_split_gate_upgrade(&split.acc.a, g));
 		obs_data_array_push_back(farr, fd);
 		obs_data_release(fd);
 	}

@@ -765,15 +765,23 @@ QMenu *Lane::laneMenu()
 	down->setEnabled(!last_);
 	menu_->addSeparator();
 	QString text = QStringLiteral("Two sources: one per platform");
-	const bool may = split_ || fader_.splitGate.isEmpty();
-	if (!may)
-		text += QStringLiteral(" (%1)").arg(fader_.splitGate);
-	auto *split = menu_->addAction(text);
-	split->setCheckable(true);
-	split->setChecked(split_);
-	split->setEnabled(may && !locked_);
-	split->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. Viewers get a slider for each. Counts as 1 fader."));
-	connect(split, &QAction::toggled, this, [this](bool on) { emit splitRequested(index_, on); });
+	if (fader_.splitUpgrade && !split_) {
+		// On Free: an offer that opens the portal's upgrade page, not a box that won't tick.
+		auto *upgrade = menu_->addAction(text + QStringLiteral(" — Upgrade to Pro or Studio…"));
+		upgrade->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. It comes with Pro or Studio: this "
+						   "opens the Faders portal, where you can upgrade."));
+		connect(upgrade, &QAction::triggered, this, &Lane::upgradeRequested);
+	} else {
+		const bool may = split_ || fader_.splitGate.isEmpty();
+		if (!may)
+			text += QStringLiteral(" (%1)").arg(fader_.splitGate);
+		auto *split = menu_->addAction(text);
+		split->setCheckable(true);
+		split->setChecked(split_);
+		split->setEnabled(may && !locked_);
+		split->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. Viewers get a slider for each. Counts as 1 fader."));
+		connect(split, &QAction::toggled, this, [this](bool on) { emit splitRequested(index_, on); });
+	}
 	menu_->addSeparator();
 	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(QString(fader_.name).replace(QLatin1Char('&'), QStringLiteral("&&"))));
 	connect(remove, &QAction::triggered, this, [this] { emit removeRequested(index_); });

@@ -95,6 +95,11 @@ const char *fdr_split_gate_text(enum fdr_split_gate g)
 	return "";
 }
 
+bool fdr_split_gate_upgrade(const struct fdr_account *a, enum fdr_split_gate g)
+{
+	return a && g == FDR_SPLIT_GATE_PLAN && a->plan && !strcmp(a->plan, "free");
+}
+
 enum fdr_split_reject fdr_split_check_tick(const struct fdr_account *a, const struct fdr_fader_list *faders, const char *split, const char *fader, int sources_on_fader)
 {
 	int i = fdr_place_find(faders, fader);
