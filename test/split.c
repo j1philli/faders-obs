@@ -14,7 +14,8 @@
 //
 //   window     every fader may split; once ticked: the two source slots, the YouTube track,
 //              "Counts as 1 fader.", the per-platform status lines; one fader only
-//   free       Free: every fader says "Needs Pro or Studio"; a tick changes nothing
+//   free       Free: every fader says "Needs Pro or Studio" and offers the upgrade; a tick
+//              changes nothing; Studio and Pro: no upgrade offer
 //   noyoutube  no YouTube on the account: "Connect YouTube to use this"
 //   onlytwo    the split fader holds its Twitch and YouTube sources and nothing else
 //   roundtrip  save/load and duplicate keep it; the settings keep the fader and the track
@@ -112,6 +113,16 @@ static const char *gate(int i)
 	obs_data_release(f);
 	obs_data_array_release(arr);
 	return out;
+}
+// On Free, "Two sources: one per platform" on fader index i is an upgrade offer.
+static bool upgrade_offer(int i)
+{
+	obs_data_array_t *arr = obs_data_get_array(panel_now, "faders");
+	obs_data_t *f = arr && i >= 0 && (size_t)i < obs_data_array_count(arr) ? obs_data_array_item(arr, (size_t)i) : NULL;
+	bool on = f && obs_data_get_bool(f, "split_upgrade");
+	obs_data_release(f);
+	obs_data_array_release(arr);
+	return on;
 }
 // Ticked: fader i is the split fader.
 static bool checkbox_on(int i)
@@ -303,6 +314,8 @@ static void scenario_free(void)
 	panel_read();
 	result(checkbox_disabled(0, "Needs Pro or Studio") && checkbox_disabled(1, "Needs Pro or Studio") && checkbox_disabled(2, "Needs Pro or Studio"),
 	       "free 1 every fader: \"Needs Pro or Studio\"", "Voice \"%s\" | Game \"%s\" | Music \"%s\"", checkbox(0), checkbox(1), checkbox(2));
+	result(upgrade_offer(0) && upgrade_offer(1) && upgrade_offer(2), "free 1b every fader offers the upgrade (Josh, Dec 9)", "Voice %d | Game %d | Music %d", upgrade_offer(0),
+	       upgrade_offer(1), upgrade_offer(2));
 	tick(2, true);
 	result(!*settings_string("split_fader") && !checkbox_on(2), "free 2 a tick on Free changes nothing", "saved \"%s\", feedback \"%s\"", settings_string("split_fader"), panel_error);
 	set_account("studio", "twitch,youtube");
@@ -310,6 +323,10 @@ static void scenario_free(void)
 	bool boxes = !checkbox_disabled(0, NULL) && !checkbox_disabled(2, NULL);
 	bool ok = boxes && tick(2, true) && !strcmp(settings_string("split_fader"), "Music");
 	result(ok, "free 3 Studio: every fader may split again, and it ticks", "Voice \"%s\", Music \"%s\", saved \"%s\"", checkbox(0), checkbox(2), settings_string("split_fader"));
+	result(!upgrade_offer(0) && !upgrade_offer(2), "free 4 Studio: no upgrade offer", "Voice %d | Music %d", upgrade_offer(0), upgrade_offer(2));
+	set_account("pro", "twitch,youtube");
+	panel_read();
+	result(!upgrade_offer(0) && !upgrade_offer(2), "free 5 Pro: no upgrade offer", "Voice %d | Music %d", upgrade_offer(0), upgrade_offer(2));
 }
 
 static void scenario_noyoutube(void)

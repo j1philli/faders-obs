@@ -85,6 +85,35 @@ static void gate(void)
 	       "gate: the window's words", "\"%s\" / \"%s\" / \"%s\"", fdr_split_gate_text(FDR_SPLIT_GATE_PLAN), fdr_split_gate_text(FDR_SPLIT_GATE_YOUTUBE), fdr_split_gate_text(FDR_SPLIT_GATE_OTHER));
 }
 
+// Free's "Two sources: one per platform" is an upgrade offer (Josh, Dec 9): only on Free, only for
+// the plan gate. Pro and Studio tick it as before; an unknown plan (no key yet, never online) and a
+// missing YouTube connection still say why it's off.
+static void upgrade(void)
+{
+	static const struct fdr_account UNKNOWN = {"", true, true}, FREE_NO_YT = {"free", true, false};
+	const struct {
+		const struct fdr_account *a;
+		bool want;
+		const char *why;
+	} cases[] = {
+		{&FREE, true, "Free: upgrade"},
+		{&FREE_NO_YT, true, "Free without YouTube: the plan comes first, upgrade"},
+		{&PRO, false, "Pro: ticks as before"},
+		{&STUDIO, false, "Studio: ticks as before"},
+		{&PRO_NO_YT, false, "Pro without YouTube: connect YouTube, no upgrade"},
+		{&UNKNOWN, false, "plan not known yet: no upgrade offer"},
+		{&PARTNER, false, "a plan that no longer exists: no upgrade offer"},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		enum fdr_split_gate g = fdr_split_gate(cases[i].a, &FADERS, "", "Music");
+		bool got = fdr_split_gate_upgrade(cases[i].a, g);
+		char name[128];
+		snprintf(name, sizeof(name), "upgrade: %s", cases[i].why);
+		result(got == cases[i].want, name, "%s (gate \"%s\")", got ? "upgrade" : "no upgrade", fdr_split_gate_text(g));
+	}
+	result(!fdr_split_gate_upgrade(NULL, FDR_SPLIT_GATE_PLAN), "upgrade: no account, no offer", "ok");
+}
+
 static void tick_and_moves(void)
 {
 	result(fdr_split_check_tick(&PRO, &FADERS, "", "Music", 0) == FDR_SPLIT_OK && fdr_split_check_tick(&PRO, &FADERS, "", "Music", 1) == FDR_SPLIT_OK,
@@ -274,6 +303,7 @@ int main(int argc, char **argv)
 {
 	golden_dir = argc > 1 ? argv[1] : "test/split";
 	gate();
+	upgrade();
 	tick_and_moves();
 	effective();
 	warnings();

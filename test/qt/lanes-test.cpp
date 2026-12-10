@@ -477,8 +477,9 @@ private slots:
 		QMenu *menu = w.lane(2)->laneMenu();
 		QAction *split = action(menu, QStringLiteral("Two sources: one per platform"));
 		QVERIFY(split);
-		QVERIFY(!split->isEnabled());
-		QVERIFY(split->text().contains(QStringLiteral("Pro")));
+		// On Free it's an upgrade offer (split-upgrade-test.cpp), not a box to tick.
+		QVERIFY(!split->isCheckable());
+		QVERIFY(split->text().contains(QStringLiteral("Upgrade to Pro or Studio")));
 	}
 
 	// ── Settings: apply as you go ──────────────────────────────────────────────────────
