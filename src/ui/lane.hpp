@@ -98,7 +98,7 @@ signals:
 	void removeRequested(int index);
 	void moveRequested(int index, int delta);
 	void splitRequested(int index, bool on);
-	void upgradeRequested(); // Free's "Two sources…" offer: open the portal's upgrade page
+	void upgradeRequested(const QString &plan); // Free's "Two sources…" offer: open that plan's page in the portal
 	void youtubeTrackPicked(int track);
 	void newTagClicked();
 	// A drop of sources here (platform: the split fader's slot, "" for the lane itself).

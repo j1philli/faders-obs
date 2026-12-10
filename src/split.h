@@ -65,10 +65,11 @@ enum fdr_split_gate {
 };
 enum fdr_split_gate fdr_split_gate(const struct fdr_account *a, const struct fdr_fader_list *faders, const char *split, const char *fader);
 const char *fdr_split_gate_text(enum fdr_split_gate g);
-// On Free the plan gate is an upgrade offer (the window opens the portal's upgrade page): only when
-// the plan is known to be Free, not while it's unknown (no key yet, never online) or for any other
-// gate.
-bool fdr_split_gate_upgrade(const struct fdr_account *a, enum fdr_split_gate g);
+// On Free the plan gate is an upgrade offer (the window opens that plan's page in the portal): the
+// plan that opens the split on this fader. An open fader or one Pro opens (`unlock`, names.h's
+// fdr_plan_for_faders): "Pro"; one Studio opens: "Studio"; one no plan opens: NULL. NULL too while
+// the plan is unknown (no key yet, never online), on any other plan and for any other gate.
+const char *fdr_split_upgrade_plan(const struct fdr_account *a, enum fdr_split_gate g, bool locked, const char *unlock);
 
 // Ticking it: as the gate, and a fader with more than one source on it is refused (it would hold
 // only two, one per platform: the streamer moves the others first). One source becomes its Twitch

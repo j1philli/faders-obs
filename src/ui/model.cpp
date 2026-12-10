@@ -57,7 +57,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		const QJsonObject f = v.toObject();
 		s.faders.push_back({f.value(QLatin1String("name")).toString(), f.value(QLatin1String("locked")).toBool(),
 				    f.value(QLatin1String("unlock_plan")).toString(), f.value(QLatin1String("split_gate")).toString(),
-				    f.value(QLatin1String("split_upgrade")).toBool()});
+				    f.value(QLatin1String("split_upgrade")).toString()});
 	}
 	const QJsonObject sp = o.value(QLatin1String("split")).toObject();
 	s.split.fader = sp.value(QLatin1String("fader")).toString();

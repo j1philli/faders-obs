@@ -117,7 +117,8 @@ Snapshot FakeBackend::snapshot()
 		const QByteArray name = faders[i].toUtf8();
 		const enum fdr_split_gate g = fdr_split_gate(&acc, &l.list, split.constData(), name.constData());
 		f.splitGate = g == FDR_SPLIT_GATE_OK ? QString() : QString::fromUtf8(fdr_split_gate_text(g));
-		f.splitUpgrade = fdr_split_gate_upgrade(&acc, g);
+		const char *offer = fdr_split_upgrade_plan(&acc, g, f.locked, unlock);
+		f.splitUpgrade = offer ? QString::fromUtf8(offer) : QString();
 		s.faders.push_back(f);
 	}
 	for (const auto &src : sources) {

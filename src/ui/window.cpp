@@ -57,9 +57,10 @@ namespace fdr {
 // c-refined-1: an 880 px wide window holds the Sources palette (about 310 px) beside the lanes.
 static constexpr int DESIGN_WIDTH = 880;
 static constexpr int DESIGN_HEIGHT = 600;
-// Free's "Two sources: one per platform" offer: the portal's upgrade page (the pricing page's Go Pro
-// links here too; the portal sends it to the Pro checkout).
-static constexpr const char *UPGRADE_URL = "https://faders.tv/portal/#upgrade";
+// Free's "Two sources: one per platform" offer: the plan's page in the portal, as the pricing page
+// links them (Go Pro → the Pro checkout; Go Studio → the Studio card).
+static constexpr const char *UPGRADE_PRO_URL = "https://faders.tv/portal/#upgrade";
+static constexpr const char *UPGRADE_STUDIO_URL = "https://faders.tv/portal/#studio";
 
 namespace {
 QLabel *mutedLabel(const QString &text, QWidget *parent)
@@ -817,7 +818,10 @@ void Window::applyLanes()
 				showFeedback(error);
 			refreshTimer_->start();
 		});
-		connect(l, &Lane::upgradeRequested, this, [] { QDesktopServices::openUrl(QUrl(QString::fromLatin1(UPGRADE_URL))); });
+		connect(l, &Lane::upgradeRequested, this, [](const QString &plan) {
+			const bool studio = plan.compare(QLatin1String("Studio"), Qt::CaseInsensitive) == 0;
+			QDesktopServices::openUrl(QUrl(QString::fromLatin1(studio ? UPGRADE_STUDIO_URL : UPGRADE_PRO_URL)));
+		});
 		connect(l, &Lane::youtubeTrackPicked, this, [this](int track) { backend_->setYoutubeTrack(track); });
 		connect(l, &Lane::dropRequested, this, &Window::dropOnLane);
 		connect(l, &Lane::expandedChanged, this, [this] {

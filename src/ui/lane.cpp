@@ -765,12 +765,17 @@ QMenu *Lane::laneMenu()
 	down->setEnabled(!last_);
 	menu_->addSeparator();
 	QString text = QStringLiteral("Two sources: one per platform");
-	if (fader_.splitUpgrade && !split_) {
-		// On Free: an offer that opens the portal's upgrade page, not a box that won't tick.
-		auto *upgrade = menu_->addAction(text + QStringLiteral(" — Upgrade to Pro or Studio…"));
-		upgrade->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. It comes with Pro or Studio: this "
-						   "opens the Faders portal, where you can upgrade."));
-		connect(upgrade, &QAction::triggered, this, &Lane::upgradeRequested);
+	if (!fader_.splitUpgrade.isEmpty() && !split_) {
+		// On Free: an offer for the plan that opens it here, not a box that won't tick.
+		auto *upgrade = menu_->addAction(text + QStringLiteral(" — Upgrade to %1…").arg(fader_.splitUpgrade));
+		upgrade->setToolTip(QStringLiteral("One source for Twitch and one for YouTube, for example different music on each. It comes with Pro and Studio: this "
+						   "opens the Faders portal, where you can upgrade to %1.")
+					    .arg(fader_.splitUpgrade));
+		// Read again when clicked: the plan may have changed while the menu was open.
+		connect(upgrade, &QAction::triggered, this, [this] {
+			if (!fader_.splitUpgrade.isEmpty() && !split_)
+				emit upgradeRequested(fader_.splitUpgrade);
+		});
 	} else {
 		const bool may = split_ || fader_.splitGate.isEmpty();
 		if (!may)
