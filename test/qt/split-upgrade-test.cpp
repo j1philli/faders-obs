@@ -13,6 +13,7 @@
 // own split rules (src/split.c).
 #include <QtTest/QtTest>
 #include <QDesktopServices>
+#include <QLabel>
 #include <QMenu>
 
 #include "fake-backend.hpp"
@@ -83,6 +84,33 @@ private slots:
 		QCOMPARE(urls.opened.size(), 1);
 		QCOMPARE(urls.opened.first(), QUrl(PRO_URL));
 		QVERIFY2(b.splitFader.isEmpty(), "Free: clicking it changes nothing in OBS");
+		// Only the browser: no attempt to tick it, so no refusal either (Grok, #41 review).
+		QLabel *feedback = w.findChild<QLabel *>(QStringLiteral("feedback"));
+		QVERIFY(feedback);
+		QVERIFY2(feedback->text().isEmpty(), qPrintable(feedback->text()));
+	}
+
+	// Pro with Music split, then Free (a downgrade): Music keeps its ticked box so it can be
+	// unticked; the other faders get the offer (Grok, #41 review).
+	void aSplitFaderOnFreeCanStillBeUnticked()
+	{
+		UrlCatcher urls;
+		FakeBackend b;
+		basic(b, "free");
+		b.splitFader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		QAction *music = splitAction(w.lane(2)->laneMenu());
+		QVERIFY(music);
+		QCOMPARE(music->text(), PLAIN);
+		QVERIFY(music->isCheckable());
+		QVERIFY(music->isChecked());
+		QVERIFY(music->isEnabled());
+		QAction *voice = splitAction(w.lane(0)->laneMenu());
+		QVERIFY(voice);
+		QVERIFY2(!voice->isEnabled() || voice->text() == OFFER_PRO, qPrintable(voice->text()));
+		splitAction(w.lane(2)->laneMenu())->trigger();
+		QVERIFY2(b.splitFader.isEmpty(), "unticked");
+		QVERIFY(urls.opened.isEmpty());
 	}
 
 	// Free opens three faders. The fourth is Pro's, the fifth to eighth Studio's: the offer names the
