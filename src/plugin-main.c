@@ -693,24 +693,40 @@ static void on_track_tick(void *unused, calldata_t *cd)
 		os_atomic_set_bool(&tracks_ticked, true);
 	}
 }
+// Audio Monitoring (Advanced Audio Properties) is a source's own signal too: Monitor Only takes it
+// out of the stream, which an open window says. The mixer checks it every tick by itself.
+static void on_monitoring_change(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	if (is_audio_input(calldata_ptr(cd, "source")))
+		os_atomic_set_bool(&sources_changed, true);
+}
+static void watch_source(obs_source_t *s)
+{
+	signal_handler_t *sh = obs_source_get_signal_handler(s);
+	signal_handler_connect(sh, "audio_mixers", on_track_tick, NULL);
+	signal_handler_connect(sh, "audio_monitoring", on_monitoring_change, NULL);
+}
 static void on_source_created(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	obs_source_t *s = calldata_ptr(cd, "source");
 	if (is_audio_input(s))
-		signal_handler_connect(obs_source_get_signal_handler(s), "audio_mixers", on_track_tick, NULL);
+		watch_source(s);
 }
 static bool start_watching_tracks(void *unused, obs_source_t *s)
 {
 	UNUSED_PARAMETER(unused);
 	if (is_audio_input(s)) // libobs keeps one connection per handler and callback, however often
-		signal_handler_connect(obs_source_get_signal_handler(s), "audio_mixers", on_track_tick, NULL);
+		watch_source(s);
 	return true;
 }
 static bool stop_watching_tracks(void *unused, obs_source_t *s)
 {
 	UNUSED_PARAMETER(unused);
-	signal_handler_disconnect(obs_source_get_signal_handler(s), "audio_mixers", on_track_tick, NULL);
+	signal_handler_t *sh = obs_source_get_signal_handler(s);
+	signal_handler_disconnect(sh, "audio_mixers", on_track_tick, NULL);
+	signal_handler_disconnect(sh, "audio_monitoring", on_monitoring_change, NULL);
 	return true;
 }
 
@@ -1509,6 +1525,8 @@ static bool panel_add_source(void *param, obs_source_t *s)
 	obs_data_set_string(ps->data, "platform", fdr_platform_name(platform_of(s)));
 	obs_data_set_int(ps->data, "tracks", obs_source_get_audio_mixers(s) & 0x3f); // OBS's Track 1–6 ticks
 	obs_data_set_int(ps->data, "via_track", via);                                // plays through a track on a fader
+	// Monitor Only keeps it out of the stream (the mixer leaves it out too): the window says so.
+	obs_data_set_bool(ps->data, "monitor_only", obs_source_get_monitoring_type(s) == OBS_MONITORING_TYPE_MONITOR_ONLY);
 	return true;
 }
 

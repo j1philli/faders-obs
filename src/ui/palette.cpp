@@ -19,6 +19,7 @@
 #include <QItemSelectionModel>
 #include <QKeySequence>
 #include <QLabel>
+#include <QSet>
 #include <QLineEdit>
 #include <QMimeData>
 #include <QPushButton>
@@ -78,6 +79,10 @@ public:
 					k.members.push_back(src);
 		}
 		faders_ = s.faders;
+		notInStream_.clear();
+		for (const auto &src : sources_)
+			if (!s.inStream(src))
+				notInStream_.insert(src.uuid);
 		endResetModel();
 	}
 	void setMode(int mode)
@@ -89,10 +94,14 @@ public:
 	}
 	QString faderText(const Source &s) const
 	{
+		const bool heard = !notInStream_.contains(s.uuid);
 		if (s.lane >= 0 && s.lane < faders_.size())
-			return QStringLiteral("%1 %2%3%4").arg(s.lane + 1).arg(faders_[s.lane].name, faders_[s.lane].locked ? QStringLiteral(" (locked)") : QString(),
-									      s.viaTrack > 0 ? QStringLiteral(" · Track %1 · NEW").arg(s.viaTrack) : QString());
-		return s.isNew() ? QStringLiteral("Everything else · NEW") : QStringLiteral("Everything else");
+			return QStringLiteral("%1 %2%3%4%5").arg(s.lane + 1).arg(faders_[s.lane].name, faders_[s.lane].locked ? QStringLiteral(" (locked)") : QString(),
+									       s.viaTrack > 0 ? QStringLiteral(" · Track %1 · NEW").arg(s.viaTrack) : QString(),
+									       heard ? QString() : QStringLiteral(" · not in stream"));
+		// Everything else is the stream's track minus the faders: a source the stream doesn't carry isn't in it.
+		const QString where = heard ? QStringLiteral("Everything else") : QStringLiteral("Not in your stream");
+		return s.isNew() ? where + QStringLiteral(" · NEW") : where;
 	}
 	const Source *find(const QString &uuid) const
 	{
@@ -263,6 +272,7 @@ private:
 	QVector<Source> sources_;
 	Track tracks_[TRACKS];
 	QVector<Fader> faders_;
+	QSet<QString> notInStream_; // uuids of the sources the stream doesn't carry (Snapshot::inStream)
 	int mode_ = ShowSources;
 };
 

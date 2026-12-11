@@ -570,8 +570,8 @@ void Lane::updateHeader()
 	if (split_)
 		summary = QStringLiteral("Twitch and YouTube · %1").arg(summary);
 	if (index_ < 0) {
-		// c-refined-1: "84 sources, [3 NEW] among them · plus alerts and transitions"
-		const QString note = note_.isEmpty() ? QStringLiteral("plus alerts and transitions") : note_;
+		// c-refined-1: "84 sources, [3 NEW] among them · plus transition sounds"
+		const QString note = note_.isEmpty() ? QStringLiteral("plus transition sounds") : note_;
 		if (new_ > 0) {
 			summary += QLatin1Char(',');
 			tail = QStringLiteral("among them · ") + note;

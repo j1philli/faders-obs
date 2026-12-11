@@ -83,6 +83,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
 		src.tracks = x.value(QLatin1String("tracks")).toInt();
 		src.viaTrack = x.value(QLatin1String("via_track")).toInt();
+		src.monitorOnly = x.value(QLatin1String("monitor_only")).toBool();
 		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
 		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
 			src.scenes << (sc.isObject() ? sc.toObject().value(QLatin1String("value")).toString() : sc.toString());
@@ -133,6 +134,28 @@ const TrackFader *Snapshot::trackFader(int track) const
 		if (t.track == track)
 			return &t;
 	return nullptr;
+}
+
+QString Snapshot::notInStreamWhy(const Source &s) const
+{
+	if (s.uuid.startsWith(QLatin1String("track:")))
+		return QString(); // a track's row, not a source
+	if (s.monitorOnly)
+		return QStringLiteral("is Monitor Only");
+	if (streamTrack < 1 || streamTrack > 6)
+		return QString(); // not known: say nothing
+	int bits = 1 << (streamTrack - 1);
+	const bool youtube = split.on && split.track >= 1 && split.track <= 6 && split.track != streamTrack;
+	if (youtube)
+		bits |= 1 << (split.track - 1);
+	if (s.tracks & bits)
+		return QString();
+	return youtube ? QStringLiteral("isn't on Track %1 or Track %2 (YouTube's)").arg(streamTrack).arg(split.track) : QStringLiteral("isn't on Track %1").arg(streamTrack);
+}
+
+bool Snapshot::inStream(const Source &s) const
+{
+	return notInStreamWhy(s).isEmpty();
 }
 
 QString Snapshot::placementValue(const QString &uuid) const

@@ -50,6 +50,7 @@ struct Source {
 	QStringList scenes;
 	int tracks = 0;   // the OBS tracks it's ticked for (bit 0 = Track 1)
 	int viaTrack = 0; // never placed, it plays through this track on a fader (0 = no)
+	bool monitorOnly = false; // Audio Monitoring is Monitor Only: not in the stream
 	// Never placed by the streamer: NEW in Everything else, or NEW on the fader a track of its
 	// brought it to (until it's looked at: OBS ticks every track for a new source).
 	bool isNew() const { return state == QLatin1String("new") || viaTrack > 0; }
@@ -90,6 +91,12 @@ struct Snapshot {
 	int streamTrack = 1; // the OBS track the stream carries (1–6)
 	QVector<TrackFader> trackFaders;
 	const TrackFader *trackFader(int track) const; // nullptr: on no fader
+	// Whether the stream carries this source: not Monitor Only, and ticked for the stream's track
+	// (or, while a fader is split, YouTube's track). If not, viewers don't hear it anywhere: not in
+	// Everything else (the stream's track minus the faders), and the mixer leaves it off its fader.
+	bool inStream(const Source &s) const;
+	// Why not, for the chip and its tooltip ("" = it is): "isn't on Track 1" or "is Monitor Only".
+	QString notInStreamWhy(const Source &s) const;
 
 	static Snapshot fromJson(const QByteArray &json);
 	int newCount() const;

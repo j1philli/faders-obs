@@ -135,6 +135,17 @@ private slots:
 		QVERIFY(w.lane(-1)->chip(uuid(b, "Desk mic"))->text().contains(QStringLiteral("not in stream")));
 	}
 
+	// The plugin hands it over as "monitor_only" (plugin-main.c; test/panel.c checks that side).
+	void theSnapshotCarriesMonitorOnly()
+	{
+		const fdr::Snapshot s = fdr::Snapshot::fromJson(R"({"stream_track": 1, "sources": [
+			{"uuid": "a", "name": "Cue", "lane": -1, "state": "rest", "tracks": 1, "monitor_only": true},
+			{"uuid": "b", "name": "Mic", "lane": -1, "state": "rest", "tracks": 1}]})");
+		QCOMPARE(s.sources.size(), 2);
+		QVERIFY(s.sources[0].monitorOnly && !s.inStream(s.sources[0]));
+		QVERIFY(!s.sources[1].monitorOnly && s.inStream(s.sources[1]));
+	}
+
 	void everythingElseSaysTransitionSounds()
 	{
 		FakeBackend b;

@@ -120,7 +120,9 @@ private slots:
 		QCOMPARE(children(w, 2), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Spotify  NEW")}));
 		QCOMPARE(children(w, 3), QStringList{QStringLiteral("Alert Box  NEW")});
 		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
-		QCOMPARE(m->index(0, 1, track(w, 2)).data().toString(), QStringLiteral("Everything else"));
+		// BRB music is on Track 2 only, and the stream carries Track 1: it's in no layer at all.
+		QCOMPARE(m->index(0, 1, track(w, 2)).data().toString(), QStringLiteral("Not in your stream"));
+		QCOMPARE(m->index(1, 1, track(w, 2)).data().toString(), QStringLiteral("Everything else · NEW")); // Spotify: Tracks 1 and 2
 		// For a screen reader: the count in the name, the sources in the description.
 		QCOMPARE(track(w, 2).data(Qt::AccessibleTextRole).toString(), QStringLiteral("Track 2, 2 sources"));
 		QCOMPARE(track(w, 2).data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("BRB music, Spotify"));

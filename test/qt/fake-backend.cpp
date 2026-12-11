@@ -130,6 +130,7 @@ Snapshot FakeBackend::snapshot()
 		o.platform = src.platform;
 		o.scenes = src.scenes;
 		o.tracks = src.tracks;
+		o.monitorOnly = src.monitorOnly;
 		const fdr_saved saved = !src.placed ? FDR_SAVED_NEW : src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
 		o.saved = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
 		o.savedKind = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");

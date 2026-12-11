@@ -58,7 +58,7 @@ public:
 	// The split fader's chosen sources (nullptr = empty slot), and anything else saved on it (only
 	// while it's locked: then nothing on it is split).
 	void setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others = {});
-	// Everything else's line after its count ("plus alerts and transitions").
+	// Everything else's line after its count ("plus transition sounds").
 	void setNote(const QString &note);
 
 	int count() const { return count_; }

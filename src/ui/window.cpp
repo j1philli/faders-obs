@@ -736,17 +736,28 @@ Chip *Window::chipFor(const Source &s)
 		where = QStringLiteral("in Everything else (its fader \"%1\" is gone)").arg(s.saved);
 	else
 		where = QStringLiteral("in Everything else");
-	// On a fader through a track, but not ticked for the track the stream carries: viewers don't hear it there.
-	const bool unheard = s.viaTrack > 0 && s.state == QLatin1String("track") && snap_.streamTrack >= 1 && !(s.tracks & (1 << (snap_.streamTrack - 1)));
-	if (unheard)
-		where += QStringLiteral(", but not on Track %1, the stream's, so viewers don't hear it").arg(snap_.streamTrack);
-	// Through a track: say so on the chip itself (it's NEW until looked at: see Source::isNew).
-	c->set(s.viaTrack > 0 ? QStringLiteral("%1 · Track %2").arg(s.name).arg(s.viaTrack) : s.name, s.isNew(), s.lane >= 0, where);
+	// Not carried by the stream (off its track, or Monitor Only): viewers don't hear it anywhere. On a
+	// fader the mixer leaves it out; and Everything else is the stream's track minus the faders, so
+	// it isn't in there either.
+	const QString notHeard = snap_.notInStreamWhy(s);
+	if (!notHeard.isEmpty())
+		where = s.lane >= 0 ? where + QStringLiteral(", but it %1, so viewers don't hear it").arg(notHeard)
+				    : where.replace(QStringLiteral("in Everything else"), QStringLiteral("not in your stream: it %1").arg(notHeard)); // keeps why it's not on a fader
+	// Through a track, or not in the stream: say so on the chip itself (through a track it's NEW
+	// until looked at: see Source::isNew).
+	QString text = s.viaTrack > 0 ? QStringLiteral("%1 · Track %2").arg(s.name).arg(s.viaTrack) : s.name;
+	if (!notHeard.isEmpty())
+		text += QStringLiteral(" · not in stream");
+	c->set(text, s.isNew(), s.lane >= 0, where);
 	QString tip = s.name;
 	if (s.uuid.startsWith(QLatin1String("track:")))
 		tip = QStringLiteral("OBS %1 on %2.\nSources ticked for it that you haven't placed play here (NEW until you keep or move them). A source you placed stays put.").arg(QStringLiteral("Track ") + s.uuid.mid(6), snap_.faders.value(s.lane).name);
-	else if (unheard)
-		tip += QStringLiteral("\nNot on Track %1, the track the stream carries: tick it in Advanced Audio Properties for viewers to hear it here.").arg(snap_.streamTrack);
+	else if (s.monitorOnly)
+		tip += QStringLiteral("\nNot in your stream: its Audio Monitoring is Monitor Only. Set it to Monitor Off or Monitor and Output in Advanced Audio Properties for viewers to hear it.");
+	else if (!notHeard.isEmpty())
+		tip += snap_.split.on && snap_.split.track >= 1 && snap_.split.track != snap_.streamTrack
+			       ? QStringLiteral("\nNot in your stream: tick Track %1 (or YouTube's Track %2) in Advanced Audio Properties for viewers to hear it.").arg(snap_.streamTrack).arg(snap_.split.track)
+			       : QStringLiteral("\nNot in your stream: tick Track %1 in Advanced Audio Properties for viewers to hear it.").arg(snap_.streamTrack);
 	if (s.state == QLatin1String("deleted"))
 		tip += s.viaTrack > 0 && snap_.trackFader(s.viaTrack) ? QStringLiteral("\nTrack %1's fader \"%2\" is gone. Name a fader that again to bring it back.").arg(s.viaTrack).arg(snap_.trackFader(s.viaTrack)->fader)
 					: QStringLiteral("\nIts fader \"%1\" is gone. Name a fader that again to bring it back.").arg(s.saved);
@@ -922,7 +933,9 @@ void Window::applyLanes()
 		l->show();
 	}
 	rest_->setChips(rest, restNew);
-	rest_->setNote(firstLocked >= 0 ? QStringLiteral("plus alerts, transitions and the locked faders") : QStringLiteral("plus alerts and transitions"));
+	// Alerts are sources (listed, placed like any); what Everything else has besides them is the
+	// sound no source makes: transitions'.
+	rest_->setNote(firstLocked >= 0 ? QStringLiteral("plus transition sounds and the locked faders") : QStringLiteral("plus transition sounds"));
 	lockedGroup_->setVisible(firstLocked >= 0);
 	if (firstLocked >= 0) {
 		lockedTitle_->setText(firstLocked == lastLocked ? QStringLiteral("Fader %1").arg(firstLocked + 1)
