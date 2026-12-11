@@ -573,9 +573,11 @@ static void scenario_trackfader(void)
 // The rest of the rule through the real plugin and mixer (review round on #40).
 static const char *saved_of(obs_source_t *src)
 {
-	static char out[64];
+	static char bufs[4][64]; // several in one message
+	static int next;
+	char *out = bufs[next++ % 4];
 	obs_data_t *priv = obs_source_get_private_settings(src);
-	snprintf(out, sizeof(out), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
 	obs_data_release(priv);
 	return out;
 }
@@ -632,6 +634,99 @@ static void scenario_trackrules(void)
 	drop(loose);
 }
 
+// A track's box (Josh, Dec 11): on a fader, a track takes every source ticked for it, whatever
+// its own placement, and ones ticked later; their own placements are kept underneath. Taking one
+// out breaks the box: the track comes off, the others stay on that fader as single sources. A
+// split fader's source is never taken, and a track it's ticked for can't go on a fader. And no
+// source is NEW any more: never placed is Everything else.
+static void scenario_boxes(void)
+{
+	if (!start("panel-boxes", PRO_SETTINGS)) {
+		result(false, "boxes 0 OBS started", "");
+		return;
+	}
+	obs_source_t *duet = make("ffmpeg_source", "Duet (Twitch)");
+	obs_source_t *mic = make("wasapi_input_capture", "Mic");
+	obs_source_t *spotify = make("ffmpeg_source", "Spotify");
+	obs_source_t *brb = make("ffmpeg_source", "BRB music");
+	obs_source_t *fresh = make("ffmpeg_source", "Fresh");
+	set("only_live", "false"); // the mixer runs while the uplink retries
+	calldata_t wc = {0};
+	calldata_set_int(&wc, "track", 1);
+	call("faders_watch_stream_track", &wc);
+	calldata_free(&wc);
+	place(duet, "Game");
+	place(mic, "Voice");
+	place(brb, "");
+	obs_source_set_audio_mixers(mic, 0x5);     // Tracks 1 and 3, placed on Voice
+	obs_source_set_audio_mixers(spotify, 0x4); // Track 3, never placed
+	obs_source_set_audio_mixers(brb, 0x4);     // Track 3, placed in Everything else
+	bool ok = set_split("Game", true);         // Duet is Game's Twitch source
+	pump_for(300);
+	int via, lane;
+	const char *state;
+	track_row(fresh, &via, &state, &lane);
+	result(ok && !strcmp(state, "rest") && lane == -1, "boxes 1 a source never placed is in Everything else, not NEW", "split %d, %s lane %d", ok, state, lane);
+	ok = !move(fresh, "x:new") && !move(fresh, "x:keep");
+	result(ok, "boxes 2 x:new and x:keep are no longer places a source can go", "\"%s\"", error);
+
+	// A split fader's source ticked for Track 3: Track 3 can't go on a fader, and says why.
+	obs_source_set_audio_mixers(duet, 0x5);
+	pump_for(300);
+	ok = move_track(3, "f:Music");
+	result(!ok && strstr(error, "Duet (Twitch)") && strstr(error, "Game") && !*track_fader(3), "boxes 3 not while a split fader's source is ticked for the track",
+	       "ok %d, \"%s\", track 3 on \"%s\"", ok, error, track_fader(3));
+	obs_source_set_audio_mixers(duet, 0x1);
+	pump_for(300);
+
+	// Track 3 on Music takes Mic (placed on Voice) and BRB music (placed in Everything else) too.
+	ok = move_track(3, "f:Music");
+	pump_for(300);
+	track_row(mic, &via, &state, &lane);
+	bool mic_in = via == 3 && lane == 2 && !strcmp(state, "track");
+	track_row(brb, &via, &state, &lane);
+	result(ok && mic_in && via == 3 && lane == 2 && !strcmp(mixer_of("Mic"), "Music") && !strcmp(mixer_of("BRB music"), "Music"),
+	       "boxes 4 Track 3 on Music takes every source ticked for it, placed or not (window and mixer)", "ok %d \"%s\", Mic in %d, BRB via %d lane %d, mixer Mic \"%s\" BRB \"%s\"", ok,
+	       error, mic_in, via, lane, mixer_of("Mic"), mixer_of("BRB music"));
+	result(!strcmp(saved_of(mic), "Voice") && !strcmp(saved_of(brb), ""), "boxes 5 their own placements are kept underneath", "Mic \"%s\", BRB \"%s\"", saved_of(mic), saved_of(brb));
+	// Ticked later, a split fader's source stays where the split has it.
+	obs_source_set_audio_mixers(duet, 0x5);
+	pump_for(400);
+	track_row(duet, &via, &state, &lane);
+	result(via == 0 && lane == 1, "boxes 6 a split fader's source ticked later isn't taken", "via %d lane %d %s", via, lane, state);
+	obs_source_set_audio_mixers(duet, 0x1);
+	// Onto its own box's fader: nothing changes.
+	ok = move(spotify, "f:Music");
+	pump_for(300);
+	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), "(new)"), "boxes 7 moving a source onto its box's fader changes nothing",
+	       "ok %d, track 3 on \"%s\", Spotify saved \"%s\"", ok, track_fader(3), saved_of(spotify));
+	// Taking one out breaks the box.
+	ok = move(spotify, "f:Voice");
+	pump_for(300);
+	track_row(mic, &via, &state, &lane);
+	bool mic_stays = via == 0 && lane == 2 && !strcmp(saved_of(mic), "Music");
+	track_row(brb, &via, &state, &lane);
+	bool brb_stays = via == 0 && lane == 2 && !strcmp(saved_of(brb), "Music");
+	result(ok && !*track_fader(3) && mic_stays && brb_stays && !strcmp(saved_of(spotify), "Voice"),
+	       "boxes 8 taking one out: the track comes off, the rest stay on Music as single sources", "ok %d \"%s\", track 3 on \"%s\", Mic %d, BRB %d, Spotify \"%s\"", ok, error,
+	       track_fader(3), mic_stays, brb_stays, saved_of(spotify));
+	result(!strcmp(mixer_of("Mic"), "Music") && !strcmp(mixer_of("BRB music"), "Music") && !strcmp(mixer_of("Spotify"), "Voice"), "boxes 9 the mixer agrees",
+	       "Mic \"%s\", BRB \"%s\", Spotify \"%s\"", mixer_of("Mic"), mixer_of("BRB music"), mixer_of("Spotify"));
+	// Off as a whole: its sources go back to their own placements.
+	ok = move_track(3, "f:Voice"); // (Game is the split fader: it takes no track)
+	pump_for(300);
+	ok = ok && move_track(3, "x:rest");
+	pump_for(300);
+	track_row(spotify, &via, &state, &lane);
+	result(ok && !*track_fader(3) && via == 0 && lane == 0 && !strcmp(mixer_of("Mic"), "Music"), "boxes 10 the track off as a whole: its sources are back where they were put",
+	       "ok %d, Spotify via %d lane %d, Mic \"%s\"", ok, via, lane, mixer_of("Mic"));
+	drop(duet);
+	drop(mic);
+	drop(spotify);
+	drop(brb);
+	drop(fresh);
+}
+
 // Saved with the settings, read back at start.
 static void scenario_trackreload(void)
 {
@@ -681,7 +776,8 @@ static void scenario_nodialog(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
-	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio") || !strcmp(which, "tracklocked") || !strcmp(which, "trackreload");
+	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio") || !strcmp(which, "tracklocked") || !strcmp(which, "trackreload") ||
+			 !strcmp(which, "boxes");
 	if (!own_start && !start(which, NULL))
 		return 1;
 	if (!strcmp(which, "model"))
@@ -712,6 +808,8 @@ int main(int argc, char **argv)
 		scenario_trackrules();
 	else if (!strcmp(which, "trackreload"))
 		scenario_trackreload();
+	else if (!strcmp(which, "boxes"))
+		scenario_boxes();
 	else {
 		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes|nodialog\n", argv[0]);
 		return 2;

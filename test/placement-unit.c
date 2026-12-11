@@ -191,6 +191,40 @@ static void tracks(void)
 	result(idx == -1 && st == FDR_STATE_NEW, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);
 }
 
+// A track's box (Josh, Dec 11): while a track is on a fader, every source ticked for it plays
+// there, whatever its own placement says, including one ticked later. A split fader's source is
+// passed with no tracks (mixers 0): a box never takes it.
+static void boxes(void)
+{
+	const char *const names[] = {"Voice", "Game", "Music", "Alerts"};
+	struct fdr_fader_list l = {names, 4, 3}; // Alerts is past the plan
+	struct fdr_track_map map = {{NULL, NULL, "Music", NULL, NULL, NULL}, 1};
+	struct {
+		enum fdr_saved saved;
+		const char *name;
+		uint32_t mixers;
+		int want_idx;
+		enum fdr_state want;
+		int want_track;
+		const char *why;
+	} cases[] = {
+		{FDR_SAVED_FADER, "Voice", 0x5, 2, FDR_STATE_TRACK, 3, "placed on Voice, ticked for Track 3: in Music's box"},
+		{FDR_SAVED_REST, "", 0x4, 2, FDR_STATE_TRACK, 3, "placed in Everything else, ticked for Track 3: in Music's box"},
+		{FDR_SAVED_FADER, "Alerts", 0x4, 2, FDR_STATE_TRACK, 3, "placed on a locked fader, ticked for Track 3: in Music's box"},
+		{FDR_SAVED_FADER, "Voice", 0x0, 0, FDR_STATE_ON_FADER, 0, "a split fader's source (no tracks passed): its own place"},
+		{FDR_SAVED_FADER, "Voice", 0x3, 0, FDR_STATE_ON_FADER, 0, "not ticked for a boxed track: its own place"},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		enum fdr_state st;
+		int track = -1;
+		int idx = fdr_place_resolve(&l, &map, cases[i].saved, cases[i].name, cases[i].mixers, false, &st, &track);
+		char name[160];
+		snprintf(name, sizeof(name), "boxes: %s", cases[i].why);
+		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,
+		       cases[i].want_idx, fdr_state_name(cases[i].want), cases[i].want_track);
+	}
+}
+
 static void validate(void)
 {
 	const char *const names[] = {"Voice", "Game", "~new", "Alerts"};
@@ -237,6 +271,7 @@ int main(void)
 	codec();
 	model();
 	tracks();
+	boxes();
 	validate();
 	printf("%s\n", fails ? "FAILED" : "ALL PASSED");
 	return fails ? 1 : 0;
