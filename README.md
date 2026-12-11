@@ -75,7 +75,7 @@ transitions). Your Twitch stream is not touched.
 - Scriptable, on the global proc handler: `faders_configure(server, key, faders, only_live)`
   (`faders` = "Voice,Game,Music,Discord"), `faders_assign(source, fader, out ok, out error)`
   (a fader name or "" for Everything else; checked like a pick in the window),
-  `faders_place(source, value, out ok, out error)` (`f:<fader>`, `x:rest`, `x:new`, `x:keep`),
+  `faders_place(source, value, out ok, out error)` (`f:<fader>`, `x:rest`),
   `faders_placement(source, out saved, out effective, out state)`, `faders_watch_stream_track(track)`,
   `faders_transition_duration(ms)`, `faders_rebuild()`, `faders_status(out status)` and
   `faders_mixer_stats(out json)` (levels per fader and residual, gate decisions, timing).

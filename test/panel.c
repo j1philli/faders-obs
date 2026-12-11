@@ -46,12 +46,25 @@ static const char *uuid(obs_source_t *s)
 }
 
 static char error[512];
+// What the last move changed, as the plugin journals it for Undo (faders_panel_restore takes it).
+static char undo[8192];
 static bool move(obs_source_t *s, const char *value)
 {
 	calldata_t cd = {0};
 	calldata_set_string(&cd, "uuid", s ? uuid(s) : "no-such-uuid");
 	calldata_set_string(&cd, "value", value);
 	bool ok = call("faders_panel_move", &cd) && calldata_bool(&cd, "ok");
+	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
+	snprintf(undo, sizeof(undo), "%s", calldata_string(&cd, "undo") ? calldata_string(&cd, "undo") : "");
+	calldata_free(&cd);
+	return ok;
+}
+// Put back what a move changed (its journal, from undo).
+static bool restore(const char *journal)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "undo", journal);
+	bool ok = call("faders_panel_restore", &cd) && calldata_bool(&cd, "ok");
 	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
 	calldata_free(&cd);
 	return ok;
@@ -66,6 +79,7 @@ static bool move_track(int t, const char *value)
 	calldata_set_string(&cd, "value", value);
 	bool ok = call("faders_panel_move", &cd) && calldata_bool(&cd, "ok");
 	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
+	snprintf(undo, sizeof(undo), "%s", calldata_string(&cd, "undo") ? calldata_string(&cd, "undo") : "");
 	calldata_free(&cd);
 	return ok;
 }
@@ -584,7 +598,7 @@ static const char *saved_of(obs_source_t *src)
 	static int next;
 	char *out = bufs[next++ % 4];
 	obs_data_t *priv = obs_source_get_private_settings(src);
-	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(none)");
 	obs_data_release(priv);
 	return out;
 }
@@ -707,7 +721,7 @@ static void scenario_boxes(void)
 	// Onto its own box's fader: nothing changes.
 	ok = move(spotify, "f:Music");
 	pump_for(300);
-	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), "(new)"), "boxes 7 moving a source onto its box's fader changes nothing",
+	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), "(none)"), "boxes 7 moving a source onto its box's fader changes nothing",
 	       "ok %d, track 3 on \"%s\", Spotify saved \"%s\"", ok, track_fader(3), saved_of(spotify));
 	// Taking one out breaks the box.
 	ok = move(spotify, "f:Voice");
@@ -729,6 +743,88 @@ static void scenario_boxes(void)
 	track_row(spotify, &via, &state, &lane);
 	result(ok && !*track_fader(3) && via == 0 && lane == 0 && !strcmp(mixer_of("Mic"), "Music"), "boxes 10 the track off as a whole: its sources are back where they were put",
 	       "ok %d, Spotify via %d lane %d, Mic \"%s\"", ok, via, lane, mixer_of("Mic"));
+
+	// Overlapping boxes (Fable, Astra; Dec 11): OBS ticks every track for a new source. The track
+	// put on a fader last takes it; and a source moved after a track went on stays out of that box.
+	obs_source_t *a = make("ffmpeg_source", "Cam A");
+	obs_source_t *b = make("ffmpeg_source", "Cam B");
+	obs_source_set_audio_mixers(a, 0x3f);
+	obs_source_set_audio_mixers(b, 0x3f);
+	ok = move_track(2, "f:Voice");
+	pump_for(200);
+	ok = ok && move_track(3, "f:Music");
+	pump_for(300);
+	track_row(a, &via, &state, &lane);
+	result(ok && via == 3 && lane == 2, "boxes 11 ticked for two tracks on faders, a source is in the box put on last", "ok %d \"%s\", via %d lane %d", ok, error, via, lane);
+	// Out of the newer box: it goes where it was sent, the rest stay on Music as single sources
+	// (not dropped into Track 2's older box), and Track 2 stays on Voice.
+	ok = move(a, "x:rest");
+	char journal[sizeof(undo)];
+	snprintf(journal, sizeof(journal), "%s", undo);
+	pump_for(300);
+	int bvia, blane;
+	track_row(a, &via, &state, &lane);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && via == 0 && lane == -1 && bvia == 0 && blane == 2 && !*track_fader(3) && !strcmp(track_fader(2), "Voice") && !strcmp(mixer_of("Cam B"), "Music") &&
+		       !strcmp(mixer_of("Cam A"), ""),
+	       "boxes 12 out of the newer box: it goes where it was sent, the rest stay on Music on their own, not in Track 2's box",
+	       "ok %d \"%s\", A via %d lane %d, B via %d lane %d, track 3 \"%s\", track 2 \"%s\", mixer A \"%s\" B \"%s\"", ok, error, via, lane, bvia, blane, track_fader(3), track_fader(2),
+	       mixer_of("Cam A"), mixer_of("Cam B"));
+	// Undo is the plugin's own journal of what that move changed: all of it comes back.
+	ok = *journal && restore(journal);
+	pump_for(300);
+	track_row(a, &via, &state, &lane);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && via == 3 && lane == 2 && bvia == 3 && blane == 2 && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(b), "(none)") && !strcmp(mixer_of("Cam B"), "Music"),
+	       "boxes 13 Undo (the plugin's journal) puts the box back, and what each source had underneath", "ok %d \"%s\" journal %s, A via %d lane %d, B via %d lane %d saved \"%s\", track 3 \"%s\"",
+	       ok, error, journal, via, lane, bvia, blane, saved_of(b), track_fader(3));
+	ok = move_track(2, "x:rest") && move_track(3, "x:rest");
+	pump_for(200);
+
+	// A track whose fader is removed takes nothing: its sources play where they were put.
+	place(spotify, "Voice");
+	ok = move_track(3, "f:Music");
+	pump_for(300);
+	track_row(spotify, &via, &state, &lane);
+	bool boxed = via == 3 && lane == 2;
+	ok = ok && set_faders("Voice\nGame");
+	pump_for(300);
+	track_row(spotify, &via, &state, &lane);
+	result(ok && boxed && via == 0 && lane == 0 && !strcmp(mixer_of("Spotify"), "Voice"), "boxes 14 a track whose fader is removed takes nothing: its sources play where they were put",
+	       "ok %d \"%s\", boxed %d, via %d lane %d %s, mixer \"%s\"", ok, error, boxed, via, lane, state, mixer_of("Spotify"));
+	ok = set_faders("Voice\nGame\nMusic") && move_track(3, "x:rest");
+	pump_for(200);
+
+	// Splitting a fader leaves alone a source that's only on it underneath a box (it plays in the
+	// box): it isn't made the split fader's source, and doesn't count against it.
+	ok = set_split("Game", false);
+	place(mic, "Voice");
+	ok = ok && move_track(3, "f:Music"); // Mic (Tracks 1 and 3) goes in the box; Voice looks empty
+	pump_for(300);
+	ok = ok && set_split("Voice", true);
+	pump_for(300);
+	track_row(mic, &via, &state, &lane);
+	obs_data_t *mp = obs_source_get_private_settings(mic);
+	const bool tagged = *obs_data_get_string(mp, "faders_platform");
+	obs_data_release(mp);
+	result(ok && !tagged && via == 3 && lane == 2, "boxes 15 splitting a fader leaves a source in a box alone", "ok %d \"%s\", Mic tagged %d, via %d lane %d", ok, error, tagged, via, lane);
+	ok = set_split("Voice", false) && move_track(3, "x:rest");
+	pump_for(200);
+
+	// A platform tag on a source that isn't on the split fader (a leftover) holds nothing: it joins
+	// a box, and doesn't stop a track going on.
+	obs_data_t *bp = obs_source_get_private_settings(b);
+	obs_data_set_string(bp, "faders_platform", "twitch");
+	obs_data_release(bp);
+	place(b, "Voice");
+	ok = move_track(4, "f:Music");
+	pump_for(300);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && bvia == 4 && blane == 2, "boxes 16 a leftover platform tag is no split source: it joins a box and doesn't block a track", "ok %d \"%s\", via %d lane %d", ok, error,
+	       bvia, blane);
+	move_track(4, "x:rest");
+	drop(a);
+	drop(b);
 	drop(duet);
 	drop(mic);
 	drop(spotify);

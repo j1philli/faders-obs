@@ -29,6 +29,7 @@ struct FakeSource {
 	QStringList scenes;
 	int tracks = 1; // the OBS tracks it's ticked for (bit 0 = Track 1)
 	bool monitorOnly = false; // Audio Monitoring: Monitor Only (not in the stream)
+	long long at = 0;         // when it was last placed (placement.h's clock; 0 = never)
 };
 
 class FakeBackend : public Backend {
@@ -45,6 +46,8 @@ public:
 	int youtubeTrack = 0;
 	int streamTrack = 1; // the track OBS streams
 	QString trackFaders[6]; // OBS Track 1–6 → the fader it's on ("" = none): a track on a fader
+	long long trackAt[6] = {}; // when each went on (placement.h's clock)
+	long long clock = 0;       // the last stamp given
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
 	int moves = 0, refusals = 0, snapshots = 0, boxBreaks = 0;

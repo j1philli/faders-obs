@@ -113,14 +113,14 @@ static void model(void)
 	result(idx == 3 && st == FDR_STATE_ON_FADER, "effective: unknown plan locks nothing", "index %d state %s", idx, fdr_state_name(st));
 }
 
-// A track on a fader (Josh, Dec 8): a source follows the lowest-numbered assigned OBS track it's
-// ticked for, the stream's track last; its own placement counts only when no box takes it.
+// A track on a fader (Josh, Dec 8): a source ticked for an assigned track plays in its box; its own
+// placement counts only when no box takes it.
 static void tracks(void)
 {
 	const char *const names[] = {"Voice", "Game", "Music", "Alerts"};
 	struct fdr_fader_list l = {names, 4, 3}; // Alerts is past the plan
-	// Track 2 → Game, 3 → Music, 5 → Alerts (locked), 6 → a fader that's gone.
-	struct fdr_track_map map = {{NULL, "Game", "music", "", "Alerts", "Gone"}};
+	// Track 2 → Game, 3 → Music (put on after Track 2), 5 → Alerts (locked), 6 → a fader that's gone.
+	struct fdr_track_map map = {{NULL, "Game", "music", "", "Alerts", "Gone"}, {0, 10, 20, 0, 30, 40}};
 	struct {
 		enum fdr_saved saved;
 		const char *name;
@@ -131,63 +131,63 @@ static void tracks(void)
 		int want_track;
 		const char *why;
 	} cases[] = {
-		{FDR_SAVED_REST, NULL, 0x4, false, 2, FDR_STATE_TRACK, 3, "on Track 3: plays on Music through it"},
-		{FDR_SAVED_REST, NULL, 0x6, false, 1, FDR_STATE_TRACK, 2, "on Tracks 2 and 3: the lowest-numbered wins"},
+		{FDR_SAVED_REST, NULL, 0x4, false, 2, FDR_STATE_TRACK, 3, "on Track 3: plays on Music, in its box"},
+		{FDR_SAVED_REST, NULL, 0x6, false, 2, FDR_STATE_TRACK, 3, "on Tracks 2 and 3: the one put on last wins"},
 		{FDR_SAVED_REST, NULL, 0x9, false, -1, FDR_STATE_REST, 0, "on Tracks 1 and 4, neither assigned: Everything else"},
 		{FDR_SAVED_FADER, "Voice", 0x9, false, 0, FDR_STATE_ON_FADER, 0, "placed on Voice, on no assigned track: Voice"},
 		{FDR_SAVED_REST, NULL, 0x10, false, -1, FDR_STATE_LOCKED, 5, "Track 5's fader is past the plan: locked"},
-		{FDR_SAVED_REST, NULL, 0x20, false, -1, FDR_STATE_DELETED, 6, "Track 6's fader is gone: deleted"},
-		{FDR_SAVED_REST, NULL, 0x4, true, -1, FDR_STATE_DROPPED, 3, "dropped by the oracle, still through Track 3"},
+		{FDR_SAVED_FADER, "Voice", 0x20, false, 0, FDR_STATE_ON_FADER, 0, "Track 6's fader is gone: it takes nothing, the source plays where it was put"},
+		{FDR_SAVED_REST, NULL, 0x4, true, -1, FDR_STATE_DROPPED, 3, "dropped by the oracle, still in Track 3's box"},
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
 		enum fdr_state st;
 		int track = -1;
-		int idx = fdr_place_resolve(&l, &map, cases[i].saved, cases[i].name, cases[i].mixers, cases[i].dropped, &st, &track);
-		char name[128];
+		const struct fdr_place_source src = {cases[i].saved, cases[i].name, 0, cases[i].mixers, false};
+		int idx = fdr_place_resolve(&l, &map, &src, cases[i].dropped, &st, &track);
+		char name[160];
 		snprintf(name, sizeof(name), "tracks: %s", cases[i].why);
 		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,
 		       cases[i].want_idx, fdr_state_name(cases[i].want), cases[i].want_track);
 	}
 	enum fdr_state st;
 	int track = -1;
-	int idx = fdr_place_resolve(&l, NULL, FDR_SAVED_REST, NULL, 0x3f, false, &st, &track);
+	const struct fdr_place_source all = {FDR_SAVED_REST, NULL, 0, 0x3f, false};
+	int idx = fdr_place_resolve(&l, NULL, &all, false, &st, &track);
 	result(idx == -1 && st == FDR_STATE_REST && track == 0, "tracks: no map, no track rule", "index %d state %s track %d", idx, fdr_state_name(st), track);
 	result(!strcmp(fdr_state_name(FDR_STATE_TRACK), "track") && !strcmp(fdr_state_name(FDR_STATE_REST), "rest"), "tracks: the states' names", "\"%s\"", fdr_state_name(FDR_STATE_TRACK));
-	result(fdr_place_track_of(&map, 0x6) == 2 && fdr_place_track_of(&map, 0x9) == 0 && fdr_place_track_of(NULL, 0x4) == 0, "tracks: which track a source follows", "%d %d",
-	       fdr_place_track_of(&map, 0x6), fdr_place_track_of(&map, 0x9));
-	// Track 1 (OBS ticks every track for a new source): with it on a fader, it catches every source
-	// ticked for it; the lowest assigned track wins even when its fader is locked (no fall-through
-	// to the next).
-	struct fdr_track_map one = {{"Voice", "Game", NULL, NULL, NULL, NULL}};
-	idx = fdr_place_resolve(&l, &one, FDR_SAVED_REST, NULL, 0x3f, false, &st, &track);
-	result(idx == 0 && st == FDR_STATE_TRACK && track == 1, "tracks: Track 1 on Voice catches an untouched source (all six ticked)", "index %d state %s track %d", idx, fdr_state_name(st), track);
-	struct fdr_track_map lowlocked = {{NULL, "Alerts", "Music", NULL, NULL, NULL}};
-	idx = fdr_place_resolve(&l, &lowlocked, FDR_SAVED_REST, NULL, 0x6, false, &st, &track);
-	result(idx == -1 && st == FDR_STATE_LOCKED && track == 2, "tracks: the lowest track decides even when its fader is locked", "index %d state %s track %d", idx, fdr_state_name(st), track);
-	// The stream's track (OBS ticks it for everything streamed) is the catch-all: a more specific
-	// assigned track wins over it (Argon, #40 review); unknown stream (0): the lowest wins.
-	struct fdr_track_map catchall = {{"Voice", NULL, "Music", NULL, NULL, NULL}, 1};
-	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_REST, NULL, 0x5, false, &st, &track);
-	result(idx == 2 && track == 3, "tracks: Track 3 wins over the stream's Track 1", "index %d track %d", idx, track);
-	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_REST, NULL, 0x1, false, &st, &track);
-	result(idx == 0 && track == 1, "tracks: the stream's track catches the rest", "index %d track %d", idx, track);
+	const struct fdr_place_source s23 = {FDR_SAVED_REST, NULL, 0, 0x6, false}, s14 = {FDR_SAVED_REST, NULL, 0, 0x9, false};
+	result(fdr_place_track_of(&l, &map, &s23) == 3 && fdr_place_track_of(&l, &map, &s14) == 0 && fdr_place_track_of(&l, NULL, &s23) == 0, "tracks: which box takes a source", "%d %d",
+	       fdr_place_track_of(&l, &map, &s23), fdr_place_track_of(&l, &map, &s14));
+	// The last action wins (Fable, Astra; Dec 11). A source placed after Track 3 went on (at 25) isn't
+	// in its box, but Track 5's (on at 30) still takes it; placed after all of them, in none.
+	const struct fdr_place_source later = {FDR_SAVED_FADER, "Voice", 25, 0x14, false}, latest = {FDR_SAVED_FADER, "Voice", 50, 0x3f, false};
+	result(fdr_place_track_of(&l, &map, &later) == 5 && fdr_place_track_of(&l, &map, &latest) == 0, "tracks: a source placed after a track went on is out of its box",
+	       "%d %d", fdr_place_track_of(&l, &map, &later), fdr_place_track_of(&l, &map, &latest));
+	// Placed at the same moment (stamps equal): in the box. Equal tracks: the lower-numbered.
+	struct fdr_track_map same = {{"Voice", "Game", NULL, NULL, NULL, NULL}, {7, 7, 0, 0, 0, 0}};
+	const struct fdr_place_source at7 = {FDR_SAVED_REST, NULL, 7, 0x3, false};
+	result(fdr_place_track_of(&l, &same, &at7) == 1, "tracks: equal stamps: in the box, the lower-numbered track", "%d", fdr_place_track_of(&l, &same, &at7));
+	// A split fader's own source is in no box.
+	const struct fdr_place_source held = {FDR_SAVED_FADER, "Game", 0, 0x3f, true};
+	result(fdr_place_track_of(&l, &map, &held) == 0, "tracks: a split fader's source is in no box", "%d", fdr_place_track_of(&l, &map, &held));
 	// Where the window lists it.
 	result(fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, NULL, 5) == 3 && fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, "Alerts", 0) == 3 &&
-		       fdr_place_listed(&l, &map, 2, FDR_STATE_TRACK, NULL, 3) == 2 && fdr_place_listed(&l, &map, -1, FDR_STATE_DELETED, NULL, 6) == -1,
+		       fdr_place_listed(&l, &map, 2, FDR_STATE_TRACK, NULL, 3) == 2,
 	       "tracks: listed under its track's fader when that's locked", "");
 	// The same rule through fdr_place_effective (no tracks): unchanged.
 	idx = fdr_place_effective(&l, FDR_SAVED_REST, NULL, false, &st);
 	result(idx == -1 && st == FDR_STATE_REST, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);
+	result(fdr_place_same_name("Music", "mUSIC") && !fdr_place_same_name("\xc3\x89" "cho", "\xc3\xa9" "cho") && !fdr_place_same_name(NULL, "x"),
+	       "tracks: names compare as the plugin does (ASCII case only)", "");
 }
 
 // A track's box (Josh, Dec 11): while a track is on a fader, every source ticked for it plays
-// there, whatever its own placement says, including one ticked later. A split fader's source is
-// passed with no tracks (mixers 0): a box never takes it.
+// there, whatever its own placement says, including one ticked later.
 static void boxes(void)
 {
 	const char *const names[] = {"Voice", "Game", "Music", "Alerts"};
 	struct fdr_fader_list l = {names, 4, 3}; // Alerts is past the plan
-	struct fdr_track_map map = {{NULL, NULL, "Music", NULL, NULL, NULL}, 1};
+	struct fdr_track_map map = {{NULL, NULL, "Music", NULL, NULL, NULL}, {0, 0, 5, 0, 0, 0}};
 	struct {
 		enum fdr_saved saved;
 		const char *name;
@@ -200,13 +200,13 @@ static void boxes(void)
 		{FDR_SAVED_FADER, "Voice", 0x5, 2, FDR_STATE_TRACK, 3, "placed on Voice, ticked for Track 3: in Music's box"},
 		{FDR_SAVED_REST, "", 0x4, 2, FDR_STATE_TRACK, 3, "placed in Everything else, ticked for Track 3: in Music's box"},
 		{FDR_SAVED_FADER, "Alerts", 0x4, 2, FDR_STATE_TRACK, 3, "placed on a locked fader, ticked for Track 3: in Music's box"},
-		{FDR_SAVED_FADER, "Voice", 0x0, 0, FDR_STATE_ON_FADER, 0, "a split fader's source (no tracks passed): its own place"},
 		{FDR_SAVED_FADER, "Voice", 0x3, 0, FDR_STATE_ON_FADER, 0, "not ticked for a boxed track: its own place"},
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
 		enum fdr_state st;
 		int track = -1;
-		int idx = fdr_place_resolve(&l, &map, cases[i].saved, cases[i].name, cases[i].mixers, false, &st, &track);
+		const struct fdr_place_source src = {cases[i].saved, cases[i].name, 1, cases[i].mixers, false};
+		int idx = fdr_place_resolve(&l, &map, &src, false, &st, &track);
 		char name[160];
 		snprintf(name, sizeof(name), "boxes: %s", cases[i].why);
 		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,

@@ -309,10 +309,21 @@ static void wire(void)
 	result(fdr_stems_json(json, 40, stems, n) == 0, "stems JSON: refuses to cut a message short", "ok");
 }
 
+// Held by the split (placement.h: a box never takes it): a platform tag on a source saved on the
+// split fader there is now. A leftover tag elsewhere holds nothing (Fable, Astra; Dec 11).
+static void held(void)
+{
+	result(fdr_split_held("Music", "music", "twitch") && fdr_split_held("Music", "Music", "youtube"), "held: the split fader's tagged sources", "");
+	result(!fdr_split_held("Music", "Voice", "twitch") && !fdr_split_held("", "Music", "twitch") && !fdr_split_held(NULL, "Music", "twitch"), "held: a tag off the split fader, or no split",
+	       "");
+	result(!fdr_split_held("Music", "Music", "") && !fdr_split_held("Music", "Music", "bogus") && !fdr_split_held("Music", NULL, "twitch"), "held: untagged on the split fader (an extra)", "");
+}
+
 int main(int argc, char **argv)
 {
 	golden_dir = argc > 1 ? argv[1] : "test/split";
 	gate();
+	held();
 	upgrade();
 	tick_and_moves();
 	effective();

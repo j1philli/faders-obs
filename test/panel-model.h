@@ -137,7 +137,7 @@ static inline int panel_lane_of(obs_source_t *src)
 	obs_data_release(s);
 	return lane;
 }
-// Its state ("new", "rest", "ok", "locked", "deleted", "unmixed"…), or "(not listed)".
+// Its state ("rest", "ok", "track", "locked", "deleted", "unmixed"…), or "(not listed)".
 static inline const char *panel_state_of(obs_source_t *src)
 {
 	static char bufs[8][32];
@@ -248,7 +248,7 @@ static inline int panel_on_faders(void)
 // The last refusal's words for the window ("" after a move that went through).
 static char panel_error[512];
 
-// A move by uuid (placement.h values: "f:<fader>", "x:rest", "x:new", "x:keep", and "tw:"/"yt:"
+// A move by uuid (placement.h values: "f:<fader>", "x:rest", and "tw:"/"yt:"
 // <fader> for the split fader); whether it went through.
 static inline bool panel_move_uuid(const char *uuid, const char *value)
 {

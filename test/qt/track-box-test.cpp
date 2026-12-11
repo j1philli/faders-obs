@@ -17,6 +17,7 @@
 #include <QDialog>
 #include <QLabel>
 #include <QMenu>
+#include <QMessageBox>
 
 #include "dialog-answer.hpp"
 #include "fake-backend.hpp"
@@ -176,6 +177,120 @@ private slots:
 		QVERIFY(b.trackFaders[2].isEmpty());
 		const QString why = w.findChild<QLabel *>(QStringLiteral("feedback"))->text();
 		QVERIFY2(why.contains(QStringLiteral("Duet (Twitch)")) && why.contains(QStringLiteral("Untick Track 3")), qPrintable(why));
+	}
+
+	// OBS ticks every track for a new source, so boxes overlap (Fable, Astra). The track put on last
+	// takes them; taking one out leaves the rest on that fader on their own, not in the older box.
+	void overlappingBoxes()
+	{
+		FakeBackend b;
+		b.add(QStringLiteral("Cam A"));
+		b.add(QStringLiteral("Cam B"));
+		b.byName(QStringLiteral("Cam A"))->tracks = 0x3f;
+		b.byName(QStringLiteral("Cam B"))->tracks = 0x3f;
+		b.trackFaders[1] = QStringLiteral("Game");
+		b.trackAt[1] = 1;
+		b.trackFaders[2] = QStringLiteral("Music");
+		b.trackAt[2] = 2;
+		b.clock = 2;
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY2(box(w.lane(2), 3) && w.lane(2)->chip(uuid(b, "Cam A")), "Cam A isn't in Track 3's box (put on last)");
+		QVERIFY(w.moveSources({uuid(b, "Cam A")}, QStringLiteral("x:rest")));
+		QVERIFY(w.lane(-1)->chip(uuid(b, "Cam A")));
+		QVERIFY2(w.lane(2)->chip(uuid(b, "Cam B")) && !box(w.lane(2), 3), "Cam B isn't on Music on its own");
+		QVERIFY2(!box(w.lane(1), 2) || !w.lane(1)->chip(uuid(b, "Cam B")), "Cam B fell into Track 2's box");
+		QCOMPARE(b.trackFaders[1], QStringLiteral("Game"));
+		// Undo puts back exactly what that move changed (the backend's journal).
+		QVERIFY(w.undo());
+		QVERIFY(box(w.lane(2), 3) && w.lane(2)->chip(uuid(b, "Cam A")) && w.lane(2)->chip(uuid(b, "Cam B")));
+		QVERIFY(b.byName(QStringLiteral("Cam B"))->fader.isEmpty());
+	}
+
+	// A track whose fader is removed takes nothing: its sources play where they were put.
+	void aGoneFadersTrackTakesNothing()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Gone");
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.lane(0)->chip(uuid(b, "Mic"))); // on Voice, where it was put
+	}
+
+	// A platform tag on a source that isn't on the split fader holds nothing: it joins boxes.
+	void aLeftoverPlatformTagIsNoSplitSource()
+	{
+		FakeBackend b;
+		basic(b);
+		b.byName(QStringLiteral("Mic"))->platform = QStringLiteral("twitch"); // Voice isn't split
+		QVERIFY(b.move(QStringLiteral("track:3"), QStringLiteral("f:Music"), nullptr));
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.lane(2)->chip(uuid(b, "Mic")));
+	}
+
+	// Undo after breaking a box on a locked fader puts the box back (the journal is restored as it
+	// was, past the plan's checks).
+	void undoRestoresABoxOnALockedFader()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		b.allowance = 2; // Music is locked
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("f:Voice")));
+		QVERIFY(b.trackFaders[2].isEmpty());
+		QVERIFY(w.undo());
+		QCOMPARE(b.trackFaders[2], QStringLiteral("Music"));
+		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
+	}
+
+	// Up and Down go by where chips are on screen, through boxes and the loose sources below them.
+	void upAndDownThroughBoxes()
+	{
+		FakeBackend b;
+		basic(b);
+		b.add(QStringLiteral("Game Capture"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"));
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		fdr::Chip *inBox = w.lane(2)->chip(uuid(b, "Mic"));
+		inBox->setFocus();
+		QTest::keyClick(inBox, Qt::Key_Down);
+		auto *below = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
+		QVERIFY2(below && below->uuid() == uuid(b, "Game Capture"), below ? qPrintable(below->text()) : "focus left the chips");
+		QTest::keyClick(below, Qt::Key_Up);
+		auto *above = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
+		QVERIFY2(above && box(w.lane(2), 3)->isAncestorOf(above), above ? qPrintable(above->text()) : "focus left the chips");
+	}
+
+	// A drop runs its move after the drag is over: never a dialog inside the drop.
+	void aDropMovesAfterTheDrag()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		emit w.lane(1)->dropRequested(1, {uuid(b, "Cam mic")}, QString());
+		QCOMPARE(b.moves, 0);
+		QTRY_COMPARE(b.byName(QStringLiteral("Cam mic"))->fader, QStringLiteral("Game"));
+	}
+
+	// The question lists at most a handful by name, then how many more.
+	void theQuestionIsShort()
+	{
+		FakeBackend b;
+		for (int i = 0; i < 12; i++) {
+			b.add(QStringLiteral("Cam %1").arg(i), QStringLiteral("ffmpeg_source"), QStringLiteral("Voice"));
+			b.sources.last().tracks = 0x5;
+		}
+		fdr::Window w(&b);
+		show(w);
+		DialogAnswer yes(QStringLiteral("Move"));
+		QVERIFY(w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
+		QVERIFY2(yes.text.contains(QStringLiteral("and 4 more")) && !yes.text.contains(QStringLiteral("Cam 11")), qPrintable(yes.text));
 	}
 
 	void thereIsNoNew()
