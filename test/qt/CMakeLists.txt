@@ -28,7 +28,7 @@ target_include_directories(faders-rules PUBLIC "${SRC}")
 enable_testing()
 # One screen of 1920×1080 (the offscreen platform's default is 800×600, smaller than the window).
 set(OFFSCREEN "QT_QPA_PLATFORM=offscreen:configfile=${CMAKE_CURRENT_SOURCE_DIR}/offscreen.json")
-foreach(name window-shell lanes interaction meters debug a11y theme hidpi sources-show track-fader split-upgrade)
+foreach(name window-shell lanes interaction meters debug a11y theme hidpi sources-show track-fader split-upgrade not-in-stream)
   add_executable(faders-${name}-test ${name}-test.cpp fake-backend.cpp fake-backend.hpp ${FADERS_UI_SOURCES})
   target_include_directories(faders-${name}-test PRIVATE "${SRC}" "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(faders-${name}-test PRIVATE faders-rules Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Test)

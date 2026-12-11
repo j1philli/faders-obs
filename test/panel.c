@@ -445,6 +445,20 @@ static void scenario_tracks(void)
 	result(told >= 1 && b && obs_data_get_int(b, "tracks") == 0x4, "tracks 3 ticking a track tells the window", "told %ld time(s), tracks %lld (want 4)", told, b ? obs_data_get_int(b, "tracks") : -1);
 	obs_data_release(b);
 	obs_data_release(p);
+	// Audio Monitoring set to Monitor Only keeps a source out of the stream (and the mixer leaves
+	// it out): the window says so, and hears of the change like a track tick.
+	before = count_proc("faders_panel_changes");
+	obs_source_set_monitoring_type(music, OBS_MONITORING_TYPE_MONITOR_ONLY);
+	pump_for(400);
+	told = count_proc("faders_panel_changes") - before;
+	p = panel();
+	m = source_in(p, "Mic");
+	b = source_in(p, "Music bed");
+	result(told >= 1 && b && obs_data_get_bool(b, "monitor_only") && m && !obs_data_get_bool(m, "monitor_only"), "tracks 4 a Monitor Only source tells the window",
+	       "told %ld time(s), Music bed %d, Mic %d (want 1, 0)", told, b ? obs_data_get_bool(b, "monitor_only") : -1, m ? obs_data_get_bool(m, "monitor_only") : -1);
+	obs_data_release(m);
+	obs_data_release(b);
+	obs_data_release(p);
 	drop(mic);
 	drop(music);
 }

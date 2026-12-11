@@ -29,6 +29,7 @@ struct FakeSource {
 	QString platform;    // "twitch" / "youtube" / ""
 	QStringList scenes;
 	int tracks = 1; // the OBS tracks it's ticked for (bit 0 = Track 1)
+	bool monitorOnly = false; // Audio Monitoring: Monitor Only (not in the stream)
 };
 
 class FakeBackend : public Backend {
