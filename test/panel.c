@@ -8,8 +8,8 @@
 // (headless: real libobs, no hub, no Qt). The window reads one snapshot (faders_panel, JSON) and
 // changes things with the faders_panel_* procedures; these are those calls.
 //
-//   model     every audio input once, NEW in Everything else, lanes, locked faders and their plan
-//   moves     by uuid, checked: refusals say why and change nothing; Keep here clears NEW; Undo
+//   model     every audio input once, in Everything else, lanes, locked faders and their plan
+//   moves     by uuid, checked: refusals say why and change nothing; Undo
 //   faders    rename (sources follow), add, remove, reorder; bad names refused, nothing changed
 //   split     the split fader: gated, its two slots, platform picks, a plain move refused
 //   settings  key, on/off and "only while live" apply at once
@@ -17,12 +17,14 @@
 //   nodialog  the old OBS properties window is gone: none of its procedures, no properties
 //   tracks    each source says which OBS tracks it's ticked for, the snapshot says which one OBS
 //             streams, and ticking a track tells the window (Show → Tracks lists them)
-//   trackfader  a track on a fader (Josh, Dec 8): "track:N" moves like a source; a source never
-//             placed and ticked for it plays on that fader, live; its own placement always wins;
-//             not onto a locked fader; renames follow; saved with the settings
+//   trackfader  a track on a fader (Josh, Dec 8): "track:N" moves like a source; every source
+//             ticked for it plays on that fader, live; not onto a locked fader; renames follow;
+//             saved with the settings
+//   boxes     the track's box (Josh, Dec 11): own placements kept underneath, a split fader's
+//             sources never taken, taking one out breaks the box, and there's no NEW
 #include "harness.h"
 
-// "<saved>|<state>|<lane>" of a source as the window sees it, e.g. "new|new|-1", "Voice|ok|0".
+// "<saved>|<state>|<lane>" of a source as the window sees it, e.g. "rest|rest|-1", "Voice|ok|0".
 static const char *row(const char *name)
 {
 	static char bufs[8][160];
@@ -131,7 +133,7 @@ static void scenario_model(void)
 	place(talk, "Discord");
 	obs_data_t *p = panel();
 	result(count_of(p, "sources") == 4, "model 1 every audio input is listed once", "%zu listed (want 4)", count_of(p, "sources"));
-	result(!strcmp(row("Game Capture"), "new|new|-1"), "model 2 a source never placed is NEW in Everything else", "%s", row("Game Capture"));
+	result(!strcmp(row("Game Capture"), "rest|rest|-1"), "model 2 a source never placed is in Everything else", "%s", row("Game Capture"));
 	result(!strcmp(row("Mic"), "Voice|ok|0"), "model 3 a placed source is in its fader's lane", "%s", row("Mic"));
 	result(!strcmp(row("Alert Box"), "rest|rest|-1"), "model 4 placed in Everything else, not NEW", "%s", row("Alert Box"));
 	obs_data_t *g = source_in(p, "Game Capture");
@@ -196,7 +198,7 @@ static void scenario_locked(void)
 	obs_data_release(p);
 	result(!strcmp(row("Discord call"), "Discord|locked|3"), "locked 5 a source on a locked fader stays under it", "%s", row("Discord call"));
 	bool ok = move(mic, "f:Discord");
-	result(!ok && strstr(error, "isn't in your plan") && !strcmp(row("Mic"), "new|new|-1"), "locked 6 a move to a locked fader is refused and says why", "ok %d, \"%s\", %s", ok, error, row("Mic"));
+	result(!ok && strstr(error, "isn't in your plan") && !strcmp(row("Mic"), "rest|rest|-1"), "locked 6 a move to a locked fader is refused and says why", "ok %d, \"%s\", %s", ok, error, row("Mic"));
 	drop(mic);
 	drop(talk);
 }
@@ -211,9 +213,9 @@ static void scenario_moves(void)
 	ok = move(mic, "f:Nope");
 	result(!ok && *error && !strcmp(row("Mic"), "Voice|ok|0"), "moves 2 to a fader that isn't there: refused, nothing changes", "ok %d, \"%s\", %s", ok, error, row("Mic"));
 	ok = move(spotify, "x:rest");
-	result(ok && !strcmp(row("Spotify"), "rest|rest|-1"), "moves 3 Keep here: placed in Everything else, not NEW", "%s", row("Spotify"));
+	result(ok && !strcmp(row("Spotify"), "rest|rest|-1"), "moves 3 to Everything else", "%s", row("Spotify"));
 	ok = move(spotify, "x:new");
-	result(ok && !strcmp(row("Spotify"), "new|new|-1"), "moves 4 Undo of a keep: NEW again", "%s", row("Spotify"));
+	result(!ok && *error && !strcmp(row("Spotify"), "rest|rest|-1"), "moves 4 x:new is no place (no NEW): refused", "ok %d, %s", ok, row("Spotify"));
 	ok = move(NULL, "f:Voice");
 	result(!ok && *error, "moves 5 a source that's gone: refused", "\"%s\"", error);
 	// Removed in OBS while something still holds it (a drag that started before): refused too.
@@ -538,14 +540,15 @@ static void scenario_trackfader(void)
 	int via, lane;
 	const char *state;
 	track_row(spotify, &via, &state, &lane);
-	result(ok && !strcmp(track_fader(3), "Music") && via == 3 && !strcmp(state, "track") && lane == 2, "trackfader 1 Track 3 on Music: a source never placed plays on Music through it",
+	result(ok && !strcmp(track_fader(3), "Music") && via == 3 && !strcmp(state, "track") && lane == 2, "trackfader 1 Track 3 on Music: a source ticked for it plays on Music through it",
 	       "ok %d (%s), track 3 on \"%s\", Spotify via %d, %s, lane %d", ok, panel_error, track_fader(3), via, state, lane);
-	result(!strcmp(mixer_of("Spotify"), "Music") && !strcmp(mixer_of("BRB music"), "") && !strcmp(mixer_of("Mic"), "Voice"), "trackfader 2 the mixer plays it on Music, and nothing else moved",
-	       "Spotify \"%s\", BRB music \"%s\", Mic \"%s\"", mixer_of("Spotify"), mixer_of("BRB music"), mixer_of("Mic"));
+	result(!strcmp(mixer_of("Spotify"), "Music") && !strcmp(mixer_of("BRB music"), "Music") && !strcmp(mixer_of("Mic"), "Music") && !strcmp(mixer_of("Cam mic"), ""),
+	       "trackfader 2 the mixer plays everything ticked for it on Music (its box), and nothing else", "Spotify \"%s\", BRB music \"%s\", Mic \"%s\", Cam mic \"%s\"",
+	       mixer_of("Spotify"), mixer_of("BRB music"), mixer_of("Mic"), mixer_of("Cam mic"));
 	track_row(mic, &via, &state, &lane);
-	bool mic_stays = via == 0 && lane == 0 && !strcmp(state, "ok");
-	track_row(brb, &via, &state, &lane);
-	result(mic_stays && via == 0 && lane == -1 && !strcmp(state, "rest"), "trackfader 3 a source's own placement wins (Voice; Everything else)", "BRB via %d %s lane %d", via, state, lane);
+	bool mic_in = via == 3 && lane == 2 && !strcmp(state, "track");
+	result(mic_in && !strcmp(saved(mic), "Voice") && !strcmp(saved(brb), ""), "trackfader 3 placed sources are in the box too, their own placements kept underneath",
+	       "Mic via %d %s lane %d, saved Mic \"%s\" BRB \"%s\"", via, state, lane, saved(mic), saved(brb));
 	// Live: a source ticked for Track 3 later follows it.
 	obs_source_set_audio_mixers(cam, 0x5);
 	pump_for(400);
@@ -563,7 +566,11 @@ static void scenario_trackfader(void)
 	ok = panel_move_uuid("track:3", "x:rest");
 	pump_for(300);
 	track_row(spotify, &via, &state, &lane);
-	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "new") && lane == -1, "trackfader 8 off the fader: Spotify is NEW again", "track 3 on \"%s\", %s lane %d", track_fader(3), state, lane);
+	track_row(mic, &via, &state, &lane);
+	const int mic_lane = lane;
+	track_row(spotify, &via, &state, &lane);
+	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "rest") && lane == -1 && mic_lane == 0, "trackfader 8 off the fader: Spotify in Everything else, Mic back on Voice",
+	       "track 3 on \"%s\", Spotify %s lane %d, Mic lane %d", track_fader(3), state, lane, mic_lane);
 	drop(mic);
 	drop(spotify);
 	drop(brb);
@@ -611,12 +618,14 @@ static void scenario_trackrules(void)
 	panel_move_uuid("track:1", "f:Voice");
 	pump_for(300);
 	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(mixer_of("Both"), "Game");
-	result(ok, "trackrules 4 Track 1 catches what's never placed (the lowest track still wins)", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
+	result(ok, "trackrules 4 Track 1 catches what no other box takes (the lowest track still wins)", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
 	// The debug report says so.
-	result(report_has("Loose (through Track 1, not placed yet)"), "trackrules 5 the debug report lists it on Voice, through Track 1", "");
-	// Keep here: placed where it plays now.
-	ok = panel_move(loose, "x:keep") && !strcmp(saved_of(loose), "Voice");
-	result(ok, "trackrules 6 Keep here places it on the fader it plays on", "saved \"%s\"", saved_of(loose));
+	result(report_has("Loose (in Track 1's box)"), "trackrules 5 the debug report lists it on Voice, in Track 1's box", "");
+	// Its own placement stays underneath the box.
+	place(loose, "Game");
+	pump_for(300);
+	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(saved_of(loose), "Game");
+	result(ok, "trackrules 6 placed on Game, it's still in Track 1's box on Voice", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
 	// A removed fader keeps the track's name (deleted); naming it again brings it back.
 	ok = set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
 	obs_data_t *p = panel();

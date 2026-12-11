@@ -21,10 +21,10 @@ Source, fader and channel names are included.
 - **Music**: Spotify (Twitch), Música 🎵 (dropped for this stream), YT Music (YouTube)
 - **Discord**: Discord
 - **Alerts** — not in your plan, plays in Everything else: Alert Box (browser)
-- **Everything else**: 4 sources, 2 new — [user]'s mic, Tip jar ([email]) (new), Say "hi" \ now please (new), Key test [REDACTED:stream-key] (its fader "Old fader" is gone)
+- **Everything else**: 4 sources — [user]'s mic, Tip jar ([email]), Say "hi" \ now please, Key test [REDACTED:stream-key] (its fader "Old fader" is gone)
 
 **Audio sources**: 11 — 3 browser_source, 3 ffmpeg_source, 2 wasapi_process_output_capture, 1 coreaudio_input_capture, 1 game_capture, 1 wasapi_input_capture
-Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
+Muted 1 · monitor only 1 · not on Track 1 2
 
 **Recent plugin log** (last 9 of 9, UTC)
 
@@ -65,7 +65,7 @@ Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
   {"name": "Alerts", "on_wire": false, "sources": ["Alert Box (browser)"]}
  ],
  "allowance": 4,
- "sources": {"audio_total": 11, "listed": 11, "truncated": false, "past_limit": 0, "new": 2, "muted": 1, "monitor_only": 1, "not_on_stream_track": 2,
+ "sources": {"audio_total": 11, "listed": 11, "truncated": false, "past_limit": 0, "muted": 1, "monitor_only": 1, "not_on_stream_track": 2,
   "by_kind": {"browser_source": 3, "ffmpeg_source": 3, "wasapi_process_output_capture": 2, "coreaudio_input_capture": 1, "game_capture": 1, "wasapi_input_capture": 1},
   "list": [
    {"i": 1, "name": "Mic/Aux", "kind": "wasapi_input_capture", "saved": "Voice", "plays": "Voice", "state": "ok", "tracks": [1, 2]},
@@ -74,8 +74,8 @@ Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
    {"i": 4, "name": "Discord", "kind": "wasapi_process_output_capture", "saved": "Discord", "plays": "Discord", "state": "ok", "tracks": [1, 2], "monitoring": "monitor and output"},
    {"i": 5, "name": "Alert Box (browser)", "kind": "browser_source", "saved": "Alerts", "plays": "Everything else", "state": "locked", "tracks": [1]},
    {"i": 6, "name": "[user]'s mic", "kind": "coreaudio_input_capture", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [], "muted": true},
-   {"i": 7, "name": "Tip jar ([email])", "kind": "browser_source", "saved": "new", "plays": "Everything else", "state": "new", "tracks": [1]},
-   {"i": 8, "name": "Say \"hi\" \\ now\tplease", "kind": "ffmpeg_source", "saved": "new", "plays": "Everything else", "state": "new", "tracks": [1], "monitoring": "monitor only"},
+   {"i": 7, "name": "Tip jar ([email])", "kind": "browser_source", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [1]},
+   {"i": 8, "name": "Say \"hi\" \\ now\tplease", "kind": "ffmpeg_source", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [1], "monitoring": "monitor only"},
    {"i": 9, "name": "Key test [REDACTED:stream-key]", "kind": "ffmpeg_source", "saved": "Old fader", "plays": "Everything else", "state": "deleted", "tracks": [1]},
    {"i": 10, "name": "Música 🎵", "kind": "ffmpeg_source", "saved": "Music", "plays": "Everything else", "state": "dropped", "tracks": [1]},
    {"i": 11, "name": "YT Music", "kind": "browser_source", "saved": "Music", "plays": "Music", "state": "ok", "tracks": [3]}

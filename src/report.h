@@ -38,9 +38,9 @@ struct fdr_report_fader {
 struct fdr_report_source {
 	const char *name;       // free text
 	const char *kind;       // OBS source id (typed)
-	const char *saved;      // "new", "rest", or the fader it was put on (free text)
+	const char *saved;      // "rest", or the fader it was put on (free text)
 	const char *plays;      // the fader it plays on, "" = Everything else (free text)
-	const char *state;      // "new", "rest", "ok", "locked", "deleted", "dropped", "track" (placement.h), or on the
+	const char *state;      // "rest", "ok", "locked", "deleted", "dropped", "track" (placement.h), or on the
 	                        // split fader "parked" / "extra" (split.h): both play in Everything else
 	bool muted;
 	const char *monitoring; // "none", "monitor only", "monitor and output"

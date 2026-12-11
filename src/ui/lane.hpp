@@ -8,8 +8,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// One fader (or Everything else) in Tools → Faders: a header with its number, name, how many
-// sources it has and how many are NEW, then its sources as chips. Long lanes show their first
+// One fader (or Everything else) in Tools → Faders: a header with its number, name and how many
+// sources it has, then the tracks on it as boxes ("Track 3" around the sources it brought), then
+// its own sources as chips. Long lanes show their first
 // chips and "Show all N" (expanding in place); past 20 sources a lane gets its own filter. F2 on
 // the header renames it in place. The split fader shows two slots, Twitch and YouTube, instead.
 #pragma once
@@ -39,6 +40,14 @@ class LaneHeader;
 // For QAccessible::installFactory (Window does it): a lane header as a button that opens and closes.
 QAccessibleInterface *laneHeaderAccessible(const QString &className, QObject *object);
 
+// A track on this fader, drawn as a box: its label chip ("Track 3", ✕ takes it off) and the sources
+// it brought, inside one border (placement.h: taking one out breaks the box).
+struct LaneBox {
+	int track = 0;
+	Chip *head = nullptr;
+	QVector<Chip *> members;
+};
+
 class Lane : public QFrame {
 	Q_OBJECT
 
@@ -52,9 +61,8 @@ public:
 	// What it is now. split: the split view when this is the split fader, else nullptr.
 	void setFader(const Fader &f, const SplitView *split, bool last = false);
 	void setEverythingElse();
-	// Its sources, in order (already reparented here by the window), and how many are NEW.
-	void setChips(const QVector<Chip *> &chips, int newCount);
-	// The split fader's chosen sources (nullptr = empty slot).
+	// The tracks' boxes on it, then its own sources, in order.
+	void setChips(const QVector<Chip *> &chips, const QVector<LaneBox> &boxes = {});
 	// The split fader's chosen sources (nullptr = empty slot), and anything else saved on it (only
 	// while it's locked: then nothing on it is split).
 	void setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others = {});
@@ -69,6 +77,7 @@ public:
 	QAbstractButton *showAllButton() const;
 	QLineEdit *filterField() const;
 	Chip *chip(const QString &uuid) const;
+	QFrame *trackBox(int track) const; // nullptr: that track isn't on this fader
 	bool isLocked() const { return locked_; }
 	bool isSplit() const { return split_; }
 	// The level of what this lane sends (0…1 on the meter scale): its fader's layer, or the rest.
@@ -100,7 +109,6 @@ signals:
 	void splitRequested(int index, bool on);
 	void upgradeRequested(const QString &plan); // Free's "Two sources…" offer: open that plan's page in the portal
 	void youtubeTrackPicked(int track);
-	void newTagClicked();
 	// A drop of sources here (platform: the split fader's slot, "" for the lane itself).
 	void dropRequested(int index, const QStringList &uuids, const QString &platform);
 	// Where a drag is over the lanes now (global), for auto-scroll.
@@ -124,17 +132,21 @@ private:
 	void updateHeader();
 	void finishRename(bool commit, bool takeFocus = true);
 	void openMenu(const QPoint &globalPos);
+	void layBoxes(const QVector<LaneBox> &boxes);
 
 	int index_;
 	Fader fader_;
 	bool locked_ = false, split_ = false, expanded_ = true, showAll_ = false, renaming_ = false;
-	int count_ = 0, new_ = 0;
+	int count_ = 0, boxChips_ = 0; // boxChips_: the first chips_ are in boxes
 	QVector<QPointer<Chip>> chips_;
+	QHash<int, QPointer<QFrame>> boxes_; // by track
+	QWidget *boxesBox_;
+	QVBoxLayout *boxesLayout_;
 	QStringList firstNames_;
 
 	LaneHeader *header_;
 	QLabel *twisty_;
-	QLabel *number_, *name_, *newTag_, *summary_, *summaryTail_, *lockTag_, *lockGlyph_, *renameProblem_, *renameHint_;
+	QLabel *number_, *name_, *summary_, *summaryTail_, *lockTag_, *lockGlyph_, *renameProblem_, *renameHint_;
 	QString note_;
 	QLineEdit *renameEdit_;
 	QToolButton *menuButton_;

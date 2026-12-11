@@ -15,16 +15,15 @@ transitions). Your Twitch stream is not touched.
   - **The window:**
     - Its own window, not a dock. Parented to OBS's main window, never modal, with Close and no OK or Cancel: every change applies at once.
     - At least 880 × 600. It remembers where it was.
-    - On the first start after installing, with nothing placed, it opens once on **Place your sources**: the NEW sources grouped by kind, each with **Move to…** and **Keep here**. Settings is open while there's no key.
+    - On the first start after installing it opens once, on the faders: every source starts in Everything else. Settings is open while there's no key.
   - **Top to bottom:**
     - A one-line status bar: connected as which channel, LIVE, how many viewers are mixing, the plan, faders used. Or what's wrong and how to fix it.
     - **Settings** opens **Send audio to Faders** (on/off), **Plugin key** (with a link to the portal) and **Only connect while I'm live**.
     - A thin callout for each problem with the stream, and for an available update.
-    - A banner with **Review N…** while sources are NEW (it opens Place your sources).
   - **Sources and lanes:**
-    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6; open one to see the sources ticked for it, with the stream's track marked, or Twitch's and YouTube's when a fader is split) or **All** (sources first, then the tracks), or narrows the sources to New, On faders or Everything else. A track moves like a source (number key, Move to…, drag) and the **track** goes on the fader: the sources ticked for it that you haven't placed yourself play there, as OBS ticks them now. A source you placed stays where you put it. A source a track brings is NEW (OBS ticks every track for a new source) until you keep it (Keep here pins it to that fader) or move it. The fader's lane shows the track as a chip (✕ takes it off) and its sources tagged "Track 3"; one Undo per move. Not onto a locked fader or one split per platform. A source under a track moves like anywhere else. Sources, Tracks or All is kept with the window, across OBS restarts; a status filter is for now.
+    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6; open one to see the sources ticked for it, with the stream's track marked, or Twitch's and YouTube's when a fader is split) or **All** (sources first, then the tracks), or narrows the sources to On faders or Everything else. A track moves like a source (number key, Move to…, drag) and the **track** goes on the fader as a box: a border labelled "Track 3" (✕ takes it off) around every source ticked for it, as OBS ticks them now (where you put each is kept underneath, for when the track comes off). When the box would take sources from another fader, you're asked first. Move one source out of the box and the box breaks: the track comes off, and its other sources stay on that fader on their own. One Undo per move. Not onto a locked fader or one split per platform. A source under a track moves like anywhere else. Sources, Tracks or All is kept with the window, across OBS restarts; a status filter is for now.
     - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
-    - **Everything else** sits below the faders, with NEW sources marked.
+    - **Everything else** sits below the faders.
     - Faders past the plan are grouped as locked, with the plan that opens them.
   - **Moving sources:**
     - Drag chips or Sources rows onto a lane.
@@ -41,7 +40,7 @@ transitions). Your Twitch stream is not touched.
     - The window follows OBS's theme (Yami, Grey, Light) and keeps its colours readable in each. It works on HiDPI screens.
   - **Meters:** polled about 16 times a second while the window is visible and not minimized. A lane's meter shows what its layer sends; a chip's shows its source, for the chips on screen.
 - **Placement** (`src/placement.h`):
-  - Sources start in Everything else, marked NEW, until placed. Nothing is guessed: only you place a source, or put an OBS track on a fader (below).
+  - Sources start in Everything else until placed. Nothing is guessed: only you place a source, or put an OBS track on a fader (below).
   - A move is checked against the faders as they are now: one to a fader that is gone or past the plan is refused, and the window says why.
   - A duplicated source keeps the original's fader (OBS copies its private settings).
   - The window reads the plugin again after each change (at most once a frame) and when audio inputs are created, renamed or removed (at most every 250 ms).

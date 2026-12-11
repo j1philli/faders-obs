@@ -39,9 +39,9 @@ void SourcesView::startDrag(Qt::DropActions supported)
 	emit dragFinished();
 }
 
-enum Role { UuidRole = Qt::UserRole + 1, NewRole, LaneRole, ScenesRole, TrackRole, RowIdRole };
+enum Role { UuidRole = Qt::UserRole + 1, LaneRole, ScenesRole, TrackRole, RowIdRole };
 // Show: Sources, Tracks or All (kept with the window), then the status filters, which list sources.
-enum Show { ShowSources, ShowTracks, ShowAll, ShowNew, ShowOnFaders, ShowRest };
+enum Show { ShowSources, ShowTracks, ShowAll, ShowOnFaders, ShowRest };
 constexpr int TRACKS = 6;
 
 // The rows: OBS's audio tracks 1–6, each opening to the sources ticked for it, then every source
@@ -97,11 +97,10 @@ public:
 		const bool heard = !notInStream_.contains(s.uuid);
 		if (s.lane >= 0 && s.lane < faders_.size())
 			return QStringLiteral("%1 %2%3%4%5").arg(s.lane + 1).arg(faders_[s.lane].name, faders_[s.lane].locked ? QStringLiteral(" (locked)") : QString(),
-									       s.viaTrack > 0 ? QStringLiteral(" · Track %1 · NEW").arg(s.viaTrack) : QString(),
+									       s.viaTrack > 0 ? QStringLiteral(" · in Track %1's box").arg(s.viaTrack) : QString(),
 									       heard ? QString() : QStringLiteral(" · not in stream"));
 		// Everything else is the stream's track minus the faders: a source the stream doesn't carry isn't in it.
-		const QString where = heard ? QStringLiteral("Everything else") : QStringLiteral("Not in your stream");
-		return s.isNew() ? where + QStringLiteral(" · NEW") : where;
+		return heard ? QStringLiteral("Everything else") : QStringLiteral("Not in your stream");
 	}
 	const Source *find(const QString &uuid) const
 	{
@@ -179,7 +178,7 @@ public:
 		switch (role) {
 		case Qt::DisplayRole:
 			if (index.column() == 0)
-				return s.isNew() ? QStringLiteral("%1  NEW").arg(s.name) : s.name;
+				return s.name;
 			return faderText(s);
 		case Qt::ToolTipRole:
 			return QStringLiteral("%1\n%2%3").arg(s.name, s.kindName, s.scenes.isEmpty() ? QString() : QStringLiteral(" · in ") + s.scenes.join(QStringLiteral(", ")));
@@ -189,8 +188,6 @@ public:
 			return s.uuid;
 		case RowIdRole:
 			return top ? s.uuid : QStringLiteral("track:%1/%2").arg(index.internalId()).arg(s.uuid);
-		case NewRole:
-			return s.isNew();
 		case LaneRole:
 			return s.lane;
 		case ScenesRole:
@@ -244,7 +241,7 @@ private:
 				return QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text); // nothing on it
 			return {};
 		case Qt::ToolTipRole:
-			return QStringLiteral("OBS Track %1: %2.\nMove it onto a fader and the track goes there: sources ticked for it that you haven't placed play on that fader (NEW until you look at them). A source you placed stays put.")
+			return QStringLiteral("OBS Track %1: %2.\nMove it onto a fader and it goes there as a box: every source ticked for it plays on that fader (where you put them is kept underneath). Take one out and the box breaks.")
 				.arg(t)
 				.arg(k.members.isEmpty() ? QStringLiteral("no source is ticked for it") : names.join(QStringLiteral(", ")));
 		case Qt::AccessibleTextRole:
@@ -262,8 +259,6 @@ private:
 			return names.join(QLatin1Char('\n')); // search finds a track by its sources
 		case LaneRole:
 			return -2;
-		case NewRole:
-			return false;
 		default:
 			return {};
 		}
@@ -330,8 +325,6 @@ protected:
 		if (show == ShowTracks)
 			return false; // Tracks lists tracks; Sources, All and the status filters list sources
 		const int lane = i.data(LaneRole).toInt();
-		if (show == ShowNew && !i.data(NewRole).toBool())
-			return false;
 		if (show == ShowOnFaders && lane < 0)
 			return false;
 		if (show == ShowRest && lane >= 0)
@@ -363,7 +356,7 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	show_ = new QComboBox(this);
 	show_->setObjectName(QStringLiteral("show"));
 	show_->setAccessibleName(QStringLiteral("Show"));
-	show_->setToolTip(QStringLiteral("Sources: your audio sources.\nTracks: OBS's audio tracks 1–6; open one to see the sources ticked for it.\nAll: both.\nNew, On faders and Everything else narrow the sources."));
+	show_->setToolTip(QStringLiteral("Sources: your audio sources.\nTracks: OBS's audio tracks 1–6; open one to see the sources ticked for it.\nAll: both.\nOn faders and Everything else narrow the sources."));
 	connect(show_, &QComboBox::currentIndexChanged, this, [this](int index) {
 		if (index < 0)
 			return;
@@ -454,7 +447,6 @@ void SourcesPalette::setSnapshot(const Snapshot &s)
 	const QString current = view_->currentIndex().data(RowIdRole).toString();
 	model_->set(s);
 	all_ = int(s.sources.size());
-	newCount_ = s.newCount();
 	onFaders_ = all_ - s.countIn(-1);
 	rest_ = s.countIn(-1);
 	const QSignalBlocker block(show_);
@@ -463,7 +455,6 @@ void SourcesPalette::setSnapshot(const Snapshot &s)
 	show_->addItem(QStringLiteral("Tracks"), ShowTracks);
 	show_->addItem(QStringLiteral("All"), ShowAll);
 	show_->insertSeparator(show_->count());
-	show_->addItem(QStringLiteral("New (%1)").arg(newCount_), ShowNew);
 	show_->addItem(QStringLiteral("On faders (%1)").arg(onFaders_), ShowOnFaders);
 	show_->addItem(QStringLiteral("Everything else (%1)").arg(rest_), ShowRest);
 	show_->setCurrentIndex(std::max(0, show_->findData(showMode_)));

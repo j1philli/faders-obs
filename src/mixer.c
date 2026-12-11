@@ -712,22 +712,23 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 
 // ── Main thread: assignments ────────────────────────────────────────────────────────────
 
-// Where a source plays: the fader it was put on (see placement.h), the fader a track it's
-// ticked for was put on (only if it was never placed itself), or REST: NEW, placed in Everything
-// else, or on a fader that is locked by the plan or no longer exists. Nothing is guessed from the
+// Where a source plays: the fader a track it's ticked for was put on (its box, see
+// placement.h), else the fader it was put on, or REST: in Everything else, or on a fader that is
+// locked by the plan or no longer exists. Nothing is guessed from the
 // kind of source; tracks count only where the streamer put one on a fader.
 static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], int stream, obs_source_t *src, enum fdr_state *state)
 {
 	obs_data_t *priv = obs_source_get_private_settings(src);
-	bool has = obs_data_has_user_value(priv, FDR_FADER_SETTING);
 	const char *name = obs_data_get_string(priv, FDR_FADER_SETTING);
-	enum fdr_saved saved = !has ? FDR_SAVED_NEW : *name ? FDR_SAVED_FADER : FDR_SAVED_REST;
+	enum fdr_saved saved = *name ? FDR_SAVED_FADER : FDR_SAVED_REST;
+	// A split fader's source is never in a track's box (placement.h): no tracks for it.
+	const bool split_held = *obs_data_get_string(priv, FDR_PLATFORM_SETTING);
 	struct fdr_track_map tracks;
 	for (int t = 0; t < FDR_TRACKS; t++)
 		tracks.fader[t] = mapped[t];
 	tracks.stream = stream;
-	// A track on a fader brings the never-placed sources ticked for it, as OBS ticks them now.
-	int idx = fdr_place_resolve(list, &tracks, saved, name, obs_source_get_audio_mixers(src), false, state, NULL);
+	// A track on a fader takes every source ticked for it, as OBS ticks them now (its box).
+	int idx = fdr_place_resolve(list, &tracks, saved, name, split_held ? 0 : obs_source_get_audio_mixers(src), false, state, NULL);
 	obs_data_release(priv);
 	// The split fader's YouTube source (and anything else on it but its Twitch source) is never
 	// in these lanes: splitmix.c mixes it, or it plays in Everything else.

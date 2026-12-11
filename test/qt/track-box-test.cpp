@@ -18,46 +18,15 @@
 #include <QLabel>
 #include <QMenu>
 
+#include "dialog-answer.hpp"
 #include "fake-backend.hpp"
 #include "ui/chip.hpp"
 #include "ui/lane.hpp"
 #include "ui/palette.hpp"
 #include "ui/window.hpp"
 
+using fdr::test::DialogAnswer;
 using fdr::test::FakeBackend;
-
-// Answers the next modal dialog as a person would: notes its text, clicks the button named.
-class DialogAnswer : public QObject {
-	Q_OBJECT
-public:
-	QString text;
-	bool shown = false;
-	explicit DialogAnswer(const QString &button) : button_(button) { QTimer::singleShot(0, this, &DialogAnswer::answer); }
-private slots:
-	void answer()
-	{
-		QWidget *w = QApplication::activeModalWidget();
-		if (!w) {
-			if (++tries_ < 50)
-				QTimer::singleShot(10, this, &DialogAnswer::answer);
-			return;
-		}
-		shown = true;
-		for (QLabel *l : w->findChildren<QLabel *>())
-			text += l->text() + QLatin1Char('\n');
-		for (QAbstractButton *b : w->findChildren<QAbstractButton *>())
-			if (b->text().remove(QLatin1Char('&')) == button_) {
-				b->click();
-				return;
-			}
-		if (auto *d = qobject_cast<QDialog *>(w))
-			d->reject();
-	}
-
-private:
-	QString button_;
-	int tries_ = 0;
-};
 
 class TrackBoxTest : public QObject {
 	Q_OBJECT
@@ -68,11 +37,11 @@ class TrackBoxTest : public QObject {
 	{
 		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
 		b.add(QStringLiteral("Spotify"), QStringLiteral("ffmpeg_source"));
-		b.add(QStringLiteral("BRB music"), QStringLiteral("ffmpeg_source"), QString(), true);
+		b.add(QStringLiteral("BRB music"), QStringLiteral("ffmpeg_source"));
 		b.add(QStringLiteral("Cam mic"), QStringLiteral("ffmpeg_source"));
 		b.byName(QStringLiteral("Mic"))->tracks = 0x5;
-		b.byName(QStringLiteral("Spotify"))->tracks = 0x4;
-		b.byName(QStringLiteral("BRB music"))->tracks = 0x4;
+		b.byName(QStringLiteral("Spotify"))->tracks = 0x5; // the stream's Track 1 too: heard
+		b.byName(QStringLiteral("BRB music"))->tracks = 0x5;
 		b.byName(QStringLiteral("Cam mic"))->tracks = 0x1;
 	}
 	static QString uuid(FakeBackend &b, const char *name) { return b.byName(QString::fromUtf8(name))->uuid; }
@@ -190,6 +159,23 @@ private slots:
 			QVERIFY(!none.shown);
 			QCOMPARE(b.trackFaders[4], QStringLiteral("Game"));
 		}
+	}
+
+	// A split fader's two sources stay in their slots: no box takes one, so a track one of them is
+	// ticked for can't go on a fader (plugin-main.c's place_track; the stand-in does the same).
+	void aSplitSourceKeepsItsSlot()
+	{
+		FakeBackend b;
+		basic(b);
+		b.add(QStringLiteral("Duet (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("twitch"));
+		b.byName(QStringLiteral("Duet (Twitch)"))->tracks = 0x5;
+		b.splitFader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Game")));
+		QVERIFY(b.trackFaders[2].isEmpty());
+		const QString why = w.findChild<QLabel *>(QStringLiteral("feedback"))->text();
+		QVERIFY2(why.contains(QStringLiteral("Duet (Twitch)")) && why.contains(QStringLiteral("Untick Track 3")), qPrintable(why));
 	}
 
 	void thereIsNoNew()

@@ -36,10 +36,6 @@ static const char *kind_name(enum fdr_value k)
 		return "fader";
 	case FDR_VALUE_REST:
 		return "rest";
-	case FDR_VALUE_NEW:
-		return "new";
-	case FDR_VALUE_KEEP:
-		return "keep";
 	default:
 		return "invalid";
 	}
@@ -62,7 +58,7 @@ static void codec(void)
 		enum fdr_value want;
 		const char *name;
 	} cases[] = {
-		{"x:rest", FDR_VALUE_REST, ""}, {"x:new", FDR_VALUE_NEW, ""}, {"x:keep", FDR_VALUE_KEEP, ""},
+		{"x:rest", FDR_VALUE_REST, ""}, {"x:new", FDR_VALUE_INVALID, ""}, {"x:keep", FDR_VALUE_INVALID, ""}, // no NEW, no Keep (Dec 11)
 		{"f:x:rest", FDR_VALUE_FADER, "x:rest"}, {"f:~new", FDR_VALUE_FADER, "~new"},
 		{"", FDR_VALUE_INVALID, ""}, {"f:", FDR_VALUE_INVALID, ""}, {"~new", FDR_VALUE_INVALID, ""}, {"~rest", FDR_VALUE_INVALID, ""},
 		{"Voice", FDR_VALUE_INVALID, ""}, {"x:", FDR_VALUE_INVALID, ""}, {"x:REST", FDR_VALUE_INVALID, ""}, {"x:other", FDR_VALUE_INVALID, ""},
@@ -96,8 +92,7 @@ static void model(void)
 		enum fdr_state want;
 		const char *why;
 	} cases[] = {
-		{FDR_SAVED_NEW, NULL, false, -1, FDR_STATE_NEW, "never placed: NEW, Everything else"},
-		{FDR_SAVED_REST, NULL, false, -1, FDR_STATE_REST, "placed in Everything else"},
+		{FDR_SAVED_REST, NULL, false, -1, FDR_STATE_REST, "Everything else (never placed, or put there)"},
 		{FDR_SAVED_FADER, "Voice", false, 0, FDR_STATE_ON_FADER, "on Voice"},
 		{FDR_SAVED_FADER, "voice", false, 0, FDR_STATE_ON_FADER, "stored in another case"},
 		{FDR_SAVED_FADER, "~new", false, 2, FDR_STATE_ON_FADER, "a fader named ~new is a fader"},
@@ -118,8 +113,8 @@ static void model(void)
 	result(idx == 3 && st == FDR_STATE_ON_FADER, "effective: unknown plan locks nothing", "index %d state %s", idx, fdr_state_name(st));
 }
 
-// A track on a fader (Josh, Dec 8): a source never placed follows the lowest-numbered assigned
-// OBS track it's ticked for; a source's own placement always wins.
+// A track on a fader (Josh, Dec 8): a source follows the lowest-numbered assigned OBS track it's
+// ticked for, the stream's track last; its own placement counts only when no box takes it.
 static void tracks(void)
 {
 	const char *const names[] = {"Voice", "Game", "Music", "Alerts"};
@@ -136,14 +131,13 @@ static void tracks(void)
 		int want_track;
 		const char *why;
 	} cases[] = {
-		{FDR_SAVED_NEW, NULL, 0x4, false, 2, FDR_STATE_TRACK, 3, "never placed, on Track 3: plays on Music through it"},
-		{FDR_SAVED_NEW, NULL, 0x6, false, 1, FDR_STATE_TRACK, 2, "on Tracks 2 and 3: the lowest-numbered wins"},
-		{FDR_SAVED_NEW, NULL, 0x9, false, -1, FDR_STATE_NEW, 0, "on Tracks 1 and 4, neither assigned: NEW"},
-		{FDR_SAVED_REST, NULL, 0x4, false, -1, FDR_STATE_REST, 0, "placed in Everything else: its own placement wins"},
-		{FDR_SAVED_FADER, "Voice", 0x4, false, 0, FDR_STATE_ON_FADER, 0, "placed on Voice: its own placement wins"},
-		{FDR_SAVED_NEW, NULL, 0x10, false, -1, FDR_STATE_LOCKED, 5, "Track 5's fader is past the plan: locked"},
-		{FDR_SAVED_NEW, NULL, 0x20, false, -1, FDR_STATE_DELETED, 6, "Track 6's fader is gone: deleted"},
-		{FDR_SAVED_NEW, NULL, 0x4, true, -1, FDR_STATE_DROPPED, 3, "dropped by the oracle, still through Track 3"},
+		{FDR_SAVED_REST, NULL, 0x4, false, 2, FDR_STATE_TRACK, 3, "on Track 3: plays on Music through it"},
+		{FDR_SAVED_REST, NULL, 0x6, false, 1, FDR_STATE_TRACK, 2, "on Tracks 2 and 3: the lowest-numbered wins"},
+		{FDR_SAVED_REST, NULL, 0x9, false, -1, FDR_STATE_REST, 0, "on Tracks 1 and 4, neither assigned: Everything else"},
+		{FDR_SAVED_FADER, "Voice", 0x9, false, 0, FDR_STATE_ON_FADER, 0, "placed on Voice, on no assigned track: Voice"},
+		{FDR_SAVED_REST, NULL, 0x10, false, -1, FDR_STATE_LOCKED, 5, "Track 5's fader is past the plan: locked"},
+		{FDR_SAVED_REST, NULL, 0x20, false, -1, FDR_STATE_DELETED, 6, "Track 6's fader is gone: deleted"},
+		{FDR_SAVED_REST, NULL, 0x4, true, -1, FDR_STATE_DROPPED, 3, "dropped by the oracle, still through Track 3"},
 	};
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
 		enum fdr_state st;
@@ -156,39 +150,34 @@ static void tracks(void)
 	}
 	enum fdr_state st;
 	int track = -1;
-	int idx = fdr_place_resolve(&l, NULL, FDR_SAVED_NEW, NULL, 0x3f, false, &st, &track);
-	result(idx == -1 && st == FDR_STATE_NEW && track == 0, "tracks: no map, no track rule", "index %d state %s track %d", idx, fdr_state_name(st), track);
-	result(!strcmp(fdr_state_name(FDR_STATE_TRACK), "track"), "tracks: the state's name", "\"%s\"", fdr_state_name(FDR_STATE_TRACK));
+	int idx = fdr_place_resolve(&l, NULL, FDR_SAVED_REST, NULL, 0x3f, false, &st, &track);
+	result(idx == -1 && st == FDR_STATE_REST && track == 0, "tracks: no map, no track rule", "index %d state %s track %d", idx, fdr_state_name(st), track);
+	result(!strcmp(fdr_state_name(FDR_STATE_TRACK), "track") && !strcmp(fdr_state_name(FDR_STATE_REST), "rest"), "tracks: the states' names", "\"%s\"", fdr_state_name(FDR_STATE_TRACK));
 	result(fdr_place_track_of(&map, 0x6) == 2 && fdr_place_track_of(&map, 0x9) == 0 && fdr_place_track_of(NULL, 0x4) == 0, "tracks: which track a source follows", "%d %d",
 	       fdr_place_track_of(&map, 0x6), fdr_place_track_of(&map, 0x9));
 	// Track 1 (OBS ticks every track for a new source): with it on a fader, it catches every source
-	// never placed; the lowest assigned track wins even when its fader is locked (no fall-through to
-	// the next); a source's own locked fader stays locked (no fall-through to a track).
+	// ticked for it; the lowest assigned track wins even when its fader is locked (no fall-through
+	// to the next).
 	struct fdr_track_map one = {{"Voice", "Game", NULL, NULL, NULL, NULL}};
-	idx = fdr_place_resolve(&l, &one, FDR_SAVED_NEW, NULL, 0x3f, false, &st, &track);
+	idx = fdr_place_resolve(&l, &one, FDR_SAVED_REST, NULL, 0x3f, false, &st, &track);
 	result(idx == 0 && st == FDR_STATE_TRACK && track == 1, "tracks: Track 1 on Voice catches an untouched source (all six ticked)", "index %d state %s track %d", idx, fdr_state_name(st), track);
 	struct fdr_track_map lowlocked = {{NULL, "Alerts", "Music", NULL, NULL, NULL}};
-	idx = fdr_place_resolve(&l, &lowlocked, FDR_SAVED_NEW, NULL, 0x6, false, &st, &track);
+	idx = fdr_place_resolve(&l, &lowlocked, FDR_SAVED_REST, NULL, 0x6, false, &st, &track);
 	result(idx == -1 && st == FDR_STATE_LOCKED && track == 2, "tracks: the lowest track decides even when its fader is locked", "index %d state %s track %d", idx, fdr_state_name(st), track);
-	idx = fdr_place_resolve(&l, &map, FDR_SAVED_FADER, "Alerts", 0x4, false, &st, &track);
-	result(idx == -1 && st == FDR_STATE_LOCKED && track == 0, "tracks: its own locked fader isn't overruled by a track", "index %d state %s track %d", idx, fdr_state_name(st), track);
 	// The stream's track (OBS ticks it for everything streamed) is the catch-all: a more specific
 	// assigned track wins over it (Argon, #40 review); unknown stream (0): the lowest wins.
 	struct fdr_track_map catchall = {{"Voice", NULL, "Music", NULL, NULL, NULL}, 1};
-	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_NEW, NULL, 0x5, false, &st, &track);
+	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_REST, NULL, 0x5, false, &st, &track);
 	result(idx == 2 && track == 3, "tracks: Track 3 wins over the stream's Track 1", "index %d track %d", idx, track);
-	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_NEW, NULL, 0x1, false, &st, &track);
+	idx = fdr_place_resolve(&l, &catchall, FDR_SAVED_REST, NULL, 0x1, false, &st, &track);
 	result(idx == 0 && track == 1, "tracks: the stream's track catches the rest", "index %d track %d", idx, track);
-	// Where the window lists it, and what Keep here writes.
+	// Where the window lists it.
 	result(fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, NULL, 5) == 3 && fdr_place_listed(&l, &map, -1, FDR_STATE_LOCKED, "Alerts", 0) == 3 &&
 		       fdr_place_listed(&l, &map, 2, FDR_STATE_TRACK, NULL, 3) == 2 && fdr_place_listed(&l, &map, -1, FDR_STATE_DELETED, NULL, 6) == -1,
 	       "tracks: listed under its track's fader when that's locked", "");
-	result(fdr_place_keep(FDR_SAVED_NEW, 2) == FDR_VALUE_FADER && fdr_place_keep(FDR_SAVED_NEW, -1) == FDR_VALUE_REST && fdr_place_keep(FDR_SAVED_FADER, 0) == FDR_VALUE_KEEP &&
-		       fdr_place_keep(FDR_SAVED_REST, -1) == FDR_VALUE_KEEP,
-	       "tracks: Keep here places a NEW source where it plays, and leaves a placed one", "");
 	// The same rule through fdr_place_effective (no tracks): unchanged.
-	idx = fdr_place_effective(&l, FDR_SAVED_NEW, NULL, false, &st);
-	result(idx == -1 && st == FDR_STATE_NEW, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);
+	idx = fdr_place_effective(&l, FDR_SAVED_REST, NULL, false, &st);
+	result(idx == -1 && st == FDR_STATE_REST, "tracks: fdr_place_effective is the no-tracks case", "index %d", idx);
 }
 
 // A track's box (Josh, Dec 11): while a track is on a fader, every source ticked for it plays
@@ -223,6 +212,10 @@ static void boxes(void)
 		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,
 		       cases[i].want_idx, fdr_state_name(cases[i].want), cases[i].want_track);
 	}
+	// Taking one out of the box breaks it; onto the box's own fader (any case) it stays.
+	result(fdr_place_leaves_box(&map, 3, FDR_VALUE_REST, "") && fdr_place_leaves_box(&map, 3, FDR_VALUE_FADER, "Voice") && !fdr_place_leaves_box(&map, 3, FDR_VALUE_FADER, "music") &&
+		       !fdr_place_leaves_box(&map, 0, FDR_VALUE_REST, "") && !fdr_place_leaves_box(&map, 2, FDR_VALUE_REST, "") && !fdr_place_leaves_box(NULL, 3, FDR_VALUE_REST, ""),
+	       "boxes: what takes a source out of its box", "");
 }
 
 static void validate(void)
@@ -239,8 +232,8 @@ static void validate(void)
 		{"f:game", FDR_OK, FDR_VALUE_FADER, 1},
 		{"f:~new", FDR_OK, FDR_VALUE_FADER, 2},
 		{"x:rest", FDR_OK, FDR_VALUE_REST, -1},
-		{"x:new", FDR_OK, FDR_VALUE_NEW, -1},
-		{"x:keep", FDR_OK, FDR_VALUE_KEEP, -1},
+		{"x:new", FDR_REJECT_BAD_VALUE, FDR_VALUE_INVALID, -1},
+		{"x:keep", FDR_REJECT_BAD_VALUE, FDR_VALUE_INVALID, -1},
 		{"f:Alerts", FDR_REJECT_LOCKED, FDR_VALUE_FADER, -1},
 		{"f:Music", FDR_REJECT_MISSING, FDR_VALUE_FADER, -1},
 		{"f:Everything else", FDR_REJECT_MISSING, FDR_VALUE_FADER, -1},

@@ -42,18 +42,15 @@ struct Fader {
 
 struct Source {
 	QString uuid, name, kind, kindName;
-	QString saved;     // "new", "rest", or the fader it was put on
-	QString savedKind; // "new", "rest" or "fader" (a fader may be called "new")
-	QString state;    // new, rest, ok, locked, deleted, dropped, parked, extra, unmixed
+	QString saved;     // "rest", or the fader it was put on (its own placement, kept under a box)
+	QString savedKind; // "rest" or "fader" (a fader may be called "rest")
+	QString state;    // rest, ok, track, locked, deleted, dropped, parked, extra, unmixed
 	QString platform; // on the split fader: "twitch" / "youtube"
 	int lane = -1;    // the fader it's listed under, -1 = Everything else
 	QStringList scenes;
 	int tracks = 0;   // the OBS tracks it's ticked for (bit 0 = Track 1)
-	int viaTrack = 0; // never placed, it plays through this track on a fader (0 = no)
+	int viaTrack = 0; // in this track's box on a fader (0 = no): see placement.h
 	bool monitorOnly = false; // Audio Monitoring is Monitor Only: not in the stream
-	// Never placed by the streamer: NEW in Everything else, or NEW on the fader a track of its
-	// brought it to (until it's looked at: OBS ticks every track for a new source).
-	bool isNew() const { return state == QLatin1String("new") || viaTrack > 0; }
 };
 
 struct SplitView {
@@ -66,8 +63,9 @@ struct SplitView {
 	QString infoHtml, warningsHtml;
 };
 
-// A track on a fader (the plugin's track_faders): OBS's Track `track` brings the never-placed
-// sources ticked for it to `fader`.
+// A track on a fader (the plugin's track_faders): a box on `fader` holding every source ticked for
+// OBS's Track `track` (placement.h). Taking one out breaks the box: the track comes off, the rest
+// stay on `fader` on their own.
 struct TrackFader {
 	int track = 0;
 	QString fader;
@@ -99,12 +97,20 @@ struct Snapshot {
 	QString notInStreamWhy(const Source &s) const;
 
 	static Snapshot fromJson(const QByteArray &json);
-	int newCount() const;
 	int countIn(int lane) const; // -1 = Everything else
+	int laneOf(const QString &fader) const; // -1: no such fader
 	const Source *find(const QString &uuid) const;
-	// The value that puts a source back where it is now (for Undo): x:new, x:rest, f:/tw:/yt:<fader>.
-	// For "track:N", the track's fader (f:<fader>) or x:new (on none).
+	// A source's own placement, for Undo: x:rest or f:/tw:/yt:<fader> (in a box, what's underneath).
+	// For "track:N", the track's fader (f:<fader>) or x:rest (on none).
 	QString placementValue(const QString &uuid) const;
+	// Putting these tracks on the fader at `lane` would take these sources from another fader
+	// (placement.c's rule, run on the snapshot): the confirm before it happens. None when the
+	// plugin would refuse the move.
+	struct Taken {
+		const Source *source;
+		QString from; // "on Game", "in Track 2's box on Game"
+	};
+	QVector<Taken> tracksWouldTake(const QVector<int> &tracks, int lane) const;
 };
 
 } // namespace fdr

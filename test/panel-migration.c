@@ -68,7 +68,7 @@ static bool check_save(obs_module_t *module, obs_source_t *cable)
 
 // Settings from earlier versions: 0.3.1's track_voice, 0.4.0's track:5 → Voice, and the cable placed
 // directly ("legacy": never placed; "track-only": in Everything else; "map-and-track": on Voice).
-// Tracks place nothing now: the mic and an unplaced cable are NEW in Everything else, and only a
+// Tracks place nothing now: the mic and an unplaced cable are in Everything else, and only a
 // direct placement puts the cable on Voice.
 int test_panel_migration(const char *config_dir, const char *scenario)
 {
@@ -116,12 +116,11 @@ int test_panel_migration(const char *config_dir, const char *scenario)
 	const char *mic_state = panel_state_of(mic), *cable_state = panel_state_of(cable);
 	bool cable_on_voice = json && panel_lane_of(cable) == panel_fader("Voice") && !strcmp(cable_state, "ok");
 	bool any_track = json && (strstr(json, "OBS Track") || strstr(json, "From OBS tracks"));
-	bool mic_new = json && !strcmp(mic_state, "new") && panel_lane_of(mic) == -1;
+	bool mic_rest = json && !strcmp(mic_state, "rest") && panel_lane_of(mic) == -1;
 	bool cable_rest = json && !strcmp(cable_state, "rest") && panel_lane_of(cable) == -1;
-	bool cable_new = json && !strcmp(cable_state, "new") && panel_lane_of(cable) == -1;
-	bool pass = json && !any_track && mic_new && (both ? cable_on_voice : legacy ? cable_new : cable_rest);
-	printf("%s panel-migration-%s: mic NEW=%d, cable on Voice=%d / placed in Everything else=%d / NEW=%d, OBS track rows=%d\n", pass ? "PASS" : "FAIL", scenario, mic_new,
-	       cable_on_voice, cable_rest, cable_new, any_track);
+	bool pass = json && !any_track && mic_rest && (both ? cable_on_voice : cable_rest);
+	printf("%s panel-migration-%s: mic in Everything else=%d, cable on Voice=%d / in Everything else=%d, OBS track rows=%d\n", pass ? "PASS" : "FAIL", scenario, mic_rest,
+	       cable_on_voice, cable_rest, any_track);
 	if (!pass && json)
 		puts(json);
 	if (pass && !legacy && !both)

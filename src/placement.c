@@ -15,8 +15,6 @@
 
 #define PREFIX_FADER "f:"
 #define VALUE_REST "x:rest"
-#define VALUE_NEW "x:new"
-#define VALUE_KEEP "x:keep"
 
 static int lower(int c)
 {
@@ -83,13 +81,11 @@ int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map
 		      int *track)
 {
 	enum fdr_state st;
-	int idx = -1, via = 0;
-	if (saved == FDR_SAVED_NEW) {
-		via = fdr_place_track_of(tracks, mixers);
-		if (via)
-			idx = on_fader(l, tracks->fader[via - 1], dropped, FDR_STATE_TRACK, &st);
-		else
-			st = FDR_STATE_NEW;
+	int idx = -1;
+	// A track's box takes it first, whatever its own placement (kept underneath).
+	const int via = fdr_place_track_of(tracks, mixers);
+	if (via) {
+		idx = on_fader(l, tracks->fader[via - 1], dropped, FDR_STATE_TRACK, &st);
 	} else if (saved == FDR_SAVED_REST || !name || !*name) {
 		st = FDR_STATE_REST;
 	} else {
@@ -109,11 +105,11 @@ int fdr_place_listed(const struct fdr_fader_list *l, const struct fdr_track_map 
 	return fdr_place_find(l, track > 0 && tracks ? tracks->fader[track - 1] : name);
 }
 
-enum fdr_value fdr_place_keep(enum fdr_saved saved, int effective)
+bool fdr_place_leaves_box(const struct fdr_track_map *tracks, int via, enum fdr_value kind, const char *fader)
 {
-	if (saved != FDR_SAVED_NEW)
-		return FDR_VALUE_KEEP;
-	return effective >= 0 ? FDR_VALUE_FADER : FDR_VALUE_REST;
+	if (!tracks || via < 1 || via > FDR_TRACKS || !tracks->fader[via - 1] || !*tracks->fader[via - 1])
+		return false;
+	return kind != FDR_VALUE_FADER || !fader || casecmp(fader, tracks->fader[via - 1]) != 0;
 }
 
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
@@ -124,8 +120,6 @@ int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, co
 const char *fdr_state_name(enum fdr_state s)
 {
 	switch (s) {
-	case FDR_STATE_NEW:
-		return "new";
 	case FDR_STATE_REST:
 		return "rest";
 	case FDR_STATE_ON_FADER:
@@ -157,12 +151,6 @@ bool fdr_value_encode(enum fdr_value kind, const char *fader, char *out, size_t 
 	case FDR_VALUE_REST:
 		n = snprintf(out, size, VALUE_REST);
 		break;
-	case FDR_VALUE_NEW:
-		n = snprintf(out, size, VALUE_NEW);
-		break;
-	case FDR_VALUE_KEEP:
-		n = snprintf(out, size, VALUE_KEEP);
-		break;
 	default:
 		return false;
 	}
@@ -189,10 +177,6 @@ enum fdr_value fdr_value_decode(const char *value, char *fader, size_t size)
 	}
 	if (strcmp(value, VALUE_REST) == 0)
 		return FDR_VALUE_REST;
-	if (strcmp(value, VALUE_NEW) == 0)
-		return FDR_VALUE_NEW;
-	if (strcmp(value, VALUE_KEEP) == 0)
-		return FDR_VALUE_KEEP;
 	return FDR_VALUE_INVALID;
 }
 

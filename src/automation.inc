@@ -12,11 +12,10 @@
 // ── Scripting / automation procedures (also used by the headless tests) ─────────────────
 // faders_configure(server, key, faders, only_live): faders = comma list ("Voice,Game,Music").
 // faders_assign(source, fader → ok, error): fader name, "" = Everything else. Checked like a pick.
-// faders_place(source, value → ok, error): a placement value (placement.h): "f:<fader>", "x:rest",
-//   "x:new" (back to not placed), "x:keep".
-// faders_placement(source → saved, effective, state, platform): saved = "new" / "rest" / the
-//   fader's name; effective = the fader it plays on ("" = Everything else); state = "new", "rest",
-//   "ok", "locked", "deleted", "dropped", or on the split fader "parked" (its YouTube source while
+// faders_place(source, value → ok, error): a placement value (placement.h): "f:<fader>", "x:rest".
+// faders_placement(source → saved, effective, state, platform): saved = "rest" / the fader's
+//   name; effective = the fader it plays on ("" = Everything else); state = "rest", "ok",
+//   "locked", "deleted", "dropped", "track" (in a track's box), or on the split fader "parked" (its YouTube source while
 //   the split is off) or "extra" (anything else saved on it); platform = "twitch", "youtube", "".
 // faders_place also takes "tw:<fader>" / "yt:<fader>": the split fader's Twitch / YouTube source.
 // faders_watch_stream_track(track) · faders_status(out status) · faders_mixer_stats(out json)
@@ -91,8 +90,8 @@ static void proc_placement(void *unused, calldata_t *cd)
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct fader_set f;
 	current_faders(settings, &f);
-	enum fdr_saved saved = FDR_SAVED_NEW;
-	enum fdr_state state = FDR_STATE_NEW;
+	enum fdr_saved saved = FDR_SAVED_REST;
+	enum fdr_state state = FDR_STATE_REST;
 	char name[FDR_STEM_NAME_MAX] = "";
 	int idx = src ? effective_placement(&f, src, &saved, name, &state) : -1;
 	// On the split fader: the YouTube source while it's off ("parked") and anything else saved on
@@ -108,7 +107,7 @@ static void proc_placement(void *unused, calldata_t *cd)
 		}
 		split_view_free(&v);
 	}
-	calldata_set_string(cd, "saved", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : name);
+	calldata_set_string(cd, "saved", saved == FDR_SAVED_REST ? "rest" : name);
 	calldata_set_string(cd, "effective", idx >= 0 ? f.names[idx] : "");
 	calldata_set_string(cd, "state", state_name);
 	calldata_set_string(cd, "platform", src ? fdr_platform_name(platform_of(src)) : "");

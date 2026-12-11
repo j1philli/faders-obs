@@ -51,8 +51,8 @@ static const struct fdr_report_source sources[] = {
 	{"Discord", "wasapi_process_output_capture", "Discord", "Discord", "ok", false, "monitor and output", 0x3, true},
 	{"Alert Box (browser)", "browser_source", "Alerts", "", "locked", false, "none", 0x1, true},
 	{"Jordan's mic", "coreaudio_input_capture", "rest", "", "rest", true, "none", 0x0, false},
-	{"Tip jar (jordan.lee+obs@gmail.com)", "browser_source", "new", "", "new", false, "none", 0x1, true},
-	{"Say \"hi\" \\ now\tplease", "ffmpeg_source", "new", "", "new", false, "monitor only", 0x1, true},
+	{"Tip jar (jordan.lee+obs@gmail.com)", "browser_source", "rest", "", "rest", false, "none", 0x1, true},
+	{"Say \"hi\" \\ now\tplease", "ffmpeg_source", "rest", "", "rest", false, "monitor only", 0x1, true},
 	{"Key test " STREAM_KEY, "ffmpeg_source", "Old fader", "", "deleted", false, "none", 0x1, true},
 	{"Música 🎵", "ffmpeg_source", "Music", "", "dropped", false, "none", 0x1, true},
 	{"YT Music", "browser_source", "Music", "Music", "ok", false, "none", 0x4, false},
@@ -302,7 +302,7 @@ int main(int argc, char **argv)
 	static char many_names[1000][32];
 	for (int i = 0; i < 1000; i++) {
 		snprintf(many_names[i], sizeof(many_names[i]), "Overlay %d", i + 1);
-		many[i] = (struct fdr_report_source){many_names[i], "browser_source", "new", "", "new", false, "none", 1, true};
+		many[i] = (struct fdr_report_source){many_names[i], "browser_source", "rest", "", "rest", false, "none", 1, true};
 	}
 	struct fdr_report_input big = fixture(true);
 	big.sources = many;

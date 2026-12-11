@@ -27,9 +27,9 @@ class NotInStreamTest : public QObject {
 	static void basic(FakeBackend &b)
 	{
 		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
-		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"));                   // NEW, on Track 1
-		b.add(QStringLiteral("Desk mic"), QStringLiteral("coreaudio_input_capture"));           // NEW
-		b.add(QStringLiteral("Headphones cue"), QStringLiteral("ffmpeg_source"), QString(), true); // kept in Everything else
+		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"));                   // on Track 1
+		b.add(QStringLiteral("Desk mic"), QStringLiteral("coreaudio_input_capture"));
+		b.add(QStringLiteral("Headphones cue"), QStringLiteral("ffmpeg_source")); // kept in Everything else
 		b.byName(QStringLiteral("Desk mic"))->tracks = 0x2;                                     // Track 2 only
 		b.byName(QStringLiteral("Headphones cue"))->monitorOnly = true;
 	}
@@ -61,12 +61,12 @@ private slots:
 		QVERIFY2(desk->text().contains(QStringLiteral("not in stream")), qPrintable(desk->text()));
 		QVERIFY2(desk->accessibleName().contains(QStringLiteral("not in your stream: it isn't on Track 1")), qPrintable(desk->accessibleName()));
 		QVERIFY2(desk->toolTip().contains(QStringLiteral("tick Track 1 in Advanced Audio Properties")), qPrintable(desk->toolTip()));
-		QCOMPARE(faderColumn(w, "Desk mic"), QStringLiteral("Not in your stream · NEW"));
+		QCOMPARE(faderColumn(w, "Desk mic"), QStringLiteral("Not in your stream"));
 		// A source the stream carries says nothing of the kind.
 		fdr::Chip *alerts = w.lane(-1)->chip(uuid(b, "Alert Box"));
 		QCOMPARE(alerts->text(), QStringLiteral("Alert Box"));
 		QVERIFY2(!alerts->accessibleName().contains(QStringLiteral("not in")), qPrintable(alerts->accessibleName()));
-		QCOMPARE(faderColumn(w, "Alert Box"), QStringLiteral("Everything else · NEW"));
+		QCOMPARE(faderColumn(w, "Alert Box"), QStringLiteral("Everything else"));
 	}
 
 	void monitorOnlyIsSaid()
@@ -118,8 +118,8 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), true, QStringLiteral("twitch"));
-		b.add(QStringLiteral("Music (YouTube)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), true, QStringLiteral("youtube"));
+		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("twitch"));
+		b.add(QStringLiteral("Music (YouTube)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("youtube"));
 		b.byName(QStringLiteral("Music (YouTube)"))->tracks = 0x4;
 		b.splitFader = QStringLiteral("Music");
 		b.youtubeTrack = 3;

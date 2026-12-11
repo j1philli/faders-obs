@@ -11,15 +11,15 @@
 // Where a source goes: the placement model, without OBS (so it is unit-tested on its own).
 //
 // Nothing is placed for the streamer. A source's saved placement is its private setting
-// "faders_fader": absent = NEW (never placed; it plays in Everything else), "" = placed in
-// Everything else, a name = that fader. What it plays on (its effective placement) can differ:
+// "faders_fader": absent or "" = Everything else (never placed is the same as put there), a name
+// = that fader. A track on a fader (below) takes every source ticked for it, over that. What a
+// source plays on (its effective placement) can differ:
 // a fader past the plan's allowance is locked and plays in Everything else, a fader that no
 // longer exists is deleted and plays in Everything else (the saved name is kept, so renaming it
 // back restores it), and the mixer's oracle can drop a source for the stream.
 //
 // Moves are written as values that can't collide with a fader name, whatever it is:
 //   "f:<name>"  that fader         "x:rest"  Everything else
-//   "x:new"     back to NEW        "x:keep"  keep it where it plays now (fdr_place_keep)
 // A move is checked against the faders as they are now: a fader that is gone or locked is refused.
 #pragma once
 #include <stdbool.h>
@@ -30,19 +30,17 @@
 #define FDR_REST_NAME "Everything else"
 
 enum fdr_saved {
-	FDR_SAVED_NEW,   // never placed
-	FDR_SAVED_REST,  // placed in Everything else
+	FDR_SAVED_REST,  // Everything else (never placed, or put there)
 	FDR_SAVED_FADER, // placed on a fader, by name
 };
 
 enum fdr_state {
-	FDR_STATE_NEW,      // never placed: plays in Everything else
-	FDR_STATE_REST,     // placed in Everything else
+	FDR_STATE_REST,     // in Everything else
 	FDR_STATE_ON_FADER, // plays on its fader
 	FDR_STATE_LOCKED,   // its fader is past the plan's allowance: plays in Everything else
 	FDR_STATE_DELETED,  // its fader no longer exists: plays in Everything else
 	FDR_STATE_DROPPED,  // the mixer dropped it for this stream: plays in Everything else
-	FDR_STATE_TRACK,    // never placed, but ticked for a track that's on a fader: plays there
+	FDR_STATE_TRACK,    // in a track's box: ticked for a track that's on a fader, it plays there
 };
 
 // The faders as configured, in order. `open` faders (the plan's allowance) are sent; the rest
@@ -55,19 +53,22 @@ struct fdr_fader_list {
 
 // The fader called `name` (ASCII case-insensitive), or -1.
 int fdr_place_find(const struct fdr_fader_list *l, const char *name);
-// A track on a fader (the streamer's own rule, Dec 8): OBS's audio track t (1–6) put on a fader,
-// by name; fader[t - 1] NULL or "" = that track is on no fader. A source's own placement always
-// wins. A source never placed (NEW) that is ticked for an assigned track plays on that track's
-// fader, live: whatever OBS ticks now. Ticked for several, the lowest-numbered assigned track
-// decides, except the stream's track: OBS ticks it for everything streamed, so it only catches
-// what no other assigned track does.
+// A track on a fader (Josh, Dec 8; a box, Dec 11): OBS's audio track t (1–6) put on a fader, by
+// name; fader[t - 1] NULL or "" = that track is on no fader. The window shows it as a "Track t" box
+// on that fader. While it's there, every source ticked for the track plays on that fader, whatever
+// its own placement says (kept underneath), live: whatever OBS ticks now, so one ticked later
+// joins. Ticked for several, the lowest-numbered assigned track decides, except the stream's
+// track: OBS ticks it for everything streamed, so it only catches what no other assigned track
+// does. A split fader's two sources are never in a box: callers pass them with no tracks (mixers
+// 0), and a track one of them is ticked for can't go on a fader (plugin-main.c's place_track).
+// Taking a source out of its box breaks the box (fdr_place_leaves_box): the track comes off the
+// fader, and the box's other sources are placed on that fader, one by one.
 #define FDR_TRACKS 6
 struct fdr_track_map {
 	const char *fader[FDR_TRACKS];
 	int stream; // the track the stream carries (1–6, 0 = not known): the catch-all, after the others
 };
-// The track (1–6) a never-placed source ticked for `mixers` (OBS's bits, bit 0 = Track 1)
-// follows, or 0.
+// The track (1–6) whose box takes a source ticked for `mixers` (OBS's bits, bit 0 = Track 1), or 0.
 int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers);
 
 // Where a source plays: the fader's index, or -1 for Everything else; *state says why, *track
@@ -79,13 +80,13 @@ int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map
 int fdr_place_listed(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, int effective, enum fdr_state state, const char *name, int track);
 // The same without tracks.
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state);
-const char *fdr_state_name(enum fdr_state s); // "new", "rest", "ok", "locked", "deleted", "dropped", "track"
+const char *fdr_state_name(enum fdr_state s); // "rest", "ok", "locked", "deleted", "dropped", "track"
 
-enum fdr_value { FDR_VALUE_INVALID, FDR_VALUE_FADER, FDR_VALUE_REST, FDR_VALUE_NEW, FDR_VALUE_KEEP };
-// Keep here (x:keep): a source never placed is placed where it plays now, on the fader a track
-// brought it to (effective >= 0: FDR_VALUE_FADER) or else in Everything else (FDR_VALUE_REST). A
-// source already placed stays as it is (FDR_VALUE_KEEP: nothing to write).
-enum fdr_value fdr_place_keep(enum fdr_saved saved, int effective);
+enum fdr_value { FDR_VALUE_INVALID, FDR_VALUE_FADER, FDR_VALUE_REST };
+// Whether a move takes a source out of the box of the track it plays through (`via`, from
+// fdr_place_resolve; 0 = in none): anywhere but that track's own fader. Then the box breaks.
+// A move to a split fader's slot is a move to that fader (kind FDR_VALUE_FADER, its name).
+bool fdr_place_leaves_box(const struct fdr_track_map *tracks, int via, enum fdr_value kind, const char *fader);
 
 // Write a value; false (and out = "") if it can't be: an empty fader name, or no room.
 bool fdr_value_encode(enum fdr_value kind, const char *fader, char *out, size_t size);

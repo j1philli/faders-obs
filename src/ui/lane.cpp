@@ -326,14 +326,6 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	summary_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
 	summary_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
 	h->addWidget(summary_, 1);
-	newTag_ = new QLabel(header_);
-	newTag_->setObjectName(QStringLiteral("newTag"));
-	newTag_->setTextFormat(Qt::PlainText);
-	newTag_->installEventFilter(this); // Everything else's tag opens Place your sources
-	newTag_->setProperty("tag", QStringLiteral("new"));
-	newTag_->setFont(smaller(newTag_->font(), 0.8, true));
-	newTag_->hide();
-	h->addWidget(newTag_);
 	summaryTail_ = new ElideLabel(header_);
 	summaryTail_->setProperty("muted", true);
 	summaryTail_->setFont(smaller(summaryTail_->font(), 0.92));
@@ -381,6 +373,12 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	connect(filter_, &QLineEdit::textChanged, this, [this] { applyVisibility(); });
 	bv->addWidget(filterRow_);
 
+	boxesBox_ = new QWidget(body_);
+	boxesLayout_ = new QVBoxLayout(boxesBox_);
+	boxesLayout_->setContentsMargins(0, 0, 0, 0);
+	boxesLayout_->setSpacing(6);
+	boxesBox_->hide();
+	bv->addWidget(boxesBox_);
 	chipsBox_ = new QWidget(body_);
 	flow_ = new FlowLayout(chipsBox_, 5);
 	auto *more = new QPushButton(chipsBox_);
@@ -472,13 +470,64 @@ void Lane::setEverythingElse()
 	updateHeader();
 }
 
-void Lane::setChips(const QVector<Chip *> &chips, int newCount)
+void Lane::layBoxes(const QVector<LaneBox> &boxes)
+{
+	// One frame per track, kept while the track stays here (focus inside it stays put).
+	QHash<int, QPointer<QFrame>> keep;
+	while (boxesLayout_->count() > 0)
+		delete boxesLayout_->takeAt(0);
+	for (const auto &b : boxes) {
+		QFrame *f = boxes_.value(b.track);
+		if (!f) {
+			f = new QFrame(boxesBox_);
+			f->setObjectName(QStringLiteral("trackBox"));
+			f->setProperty("track", b.track);
+			auto *fl = new FlowLayout(f, 5);
+			fl->setContentsMargins(6, 5, 6, 6);
+		}
+		auto *fl = static_cast<FlowLayout *>(f->layout());
+		while (fl->count() > 0)
+			delete fl->takeAt(0);
+		fl->addWidget(b.head);
+		chips_.push_back(b.head);
+		for (Chip *c : b.members) {
+			fl->addWidget(c);
+			chips_.push_back(c);
+			if (firstNames_.size() < 3)
+				firstNames_ << c->text();
+		}
+		const int n = int(b.members.size());
+		f->setAccessibleName(QStringLiteral("Track %1's box: %2").arg(b.track).arg(n == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(n)));
+		f->setToolTip(QStringLiteral("OBS Track %1 is on this fader: every source ticked for it plays here.\nTake one out and the box breaks: Track %1 comes off, the others stay here on their own.").arg(b.track));
+		boxesLayout_->addWidget(f);
+		f->show();
+		fl->invalidate();
+		keep.insert(b.track, f);
+	}
+	// A track that's left: hand back what's still in its frame (a chip going to another lane later
+	// in this refresh), then the frame goes.
+	for (auto it = boxes_.begin(); it != boxes_.end(); ++it) {
+		if (!it.value() || keep.contains(it.key()))
+			continue;
+		for (Chip *c : it.value()->findChildren<Chip *>(Qt::FindDirectChildrenOnly)) {
+			c->hide();
+			c->setParent(chipsBox_);
+		}
+		delete it.value().data();
+	}
+	boxes_ = keep;
+	boxChips_ = int(chips_.size());
+	boxesBox_->setVisible(!boxes.isEmpty());
+}
+
+void Lane::setChips(const QVector<Chip *> &chips, const QVector<LaneBox> &boxes)
 {
 	// Take out what's no longer here (the window reparents moved chips), then lay out in order.
 	while (flow_->count() > 0)
 		delete flow_->takeAt(0);
 	chips_.clear();
 	firstNames_.clear();
+	layBoxes(boxes);
 	for (Chip *c : chips) {
 		flow_->addWidget(c);
 		chips_.push_back(c);
@@ -487,12 +536,11 @@ void Lane::setChips(const QVector<Chip *> &chips, int newCount)
 	}
 	flow_->addWidget(showAll_btn_);
 	// Sources, not the tracks on this fader (a track's chip is no source).
-	count_ = int(std::count_if(chips.begin(), chips.end(), [](const Chip *c) { return !c->uuid().startsWith(QLatin1String("track:")); }));
-	new_ = newCount;
+	count_ = int(std::count_if(chips_.begin(), chips_.end(), [](const QPointer<Chip> &c) { return c && !c->uuid().startsWith(QLatin1String("track:")); }));
 	// A filter in use stays (moving the 21st source out mustn't wipe what you typed).
 	filterRow_->setVisible(count_ > FILTER_ABOVE || !filter_->text().isEmpty());
 	empty_->setText(index_ >= 0 ? QStringLiteral("No sources yet. Right-click any source (or press M on it) and pick this fader.")
-				    : QStringLiteral("Every source is on a fader. Alerts and transitions still play here."));
+				    : QStringLiteral("Every source is on a fader. Transition sounds still play here."));
 	flow_->invalidate();
 	updateHeader();
 	applyVisibility();
@@ -523,13 +571,14 @@ void Lane::setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others)
 	// Anything else saved on it (a locked split) is listed under the slots, never lost.
 	while (flow_->count() > 0)
 		delete flow_->takeAt(0);
+	chips_.clear();
+	firstNames_.clear();
+	layBoxes({});
 	for (Chip *c : others)
 		flow_->addWidget(c);
 	flow_->addWidget(showAll_btn_);
 	chipsBox_->setVisible(!others.isEmpty());
 	empty_->hide(); // the slots say what's missing
-	chips_.clear();
-	firstNames_.clear();
 	for (Chip *c : {twitch, youtube})
 		if (c) {
 			chips_.push_back(c);
@@ -540,7 +589,6 @@ void Lane::setSlots(Chip *twitch, Chip *youtube, const QVector<Chip *> &others)
 		c->show();
 	}
 	count_ = int(chips_.size());
-	new_ = 0;
 	flow_->invalidate();
 	updateHeader();
 }
@@ -551,8 +599,6 @@ QString Lane::headerText() const
 	if (locked_)
 		parts << lockTag_->text();
 	parts << summary_->text();
-	if (new_ > 0)
-		parts << QStringLiteral("%1 NEW").arg(new_);
 	if (!summaryTail_->text().isEmpty())
 		parts << summaryTail_->text();
 	return parts.join(QLatin1Char(' '));
@@ -561,23 +607,14 @@ QString Lane::headerText() const
 void Lane::updateHeader()
 {
 	twisty_->setText(expanded_ ? QStringLiteral("▾") : QStringLiteral("▸"));
-	newTag_->setText(QStringLiteral("%1 NEW").arg(new_));
-	newTag_->setCursor(index_ < 0 ? Qt::PointingHandCursor : Qt::ArrowCursor);
-	newTag_->setToolTip(index_ < 0 ? QStringLiteral("Place your sources") : QString());
-	newTag_->setVisible(new_ > 0);
 	QString summary = count_ == 1 ? QStringLiteral("1 source") : QStringLiteral("%1 sources").arg(count_);
 	QString tail;
 	if (split_)
 		summary = QStringLiteral("Twitch and YouTube · %1").arg(summary);
 	if (index_ < 0) {
-		// c-refined-1: "84 sources, [3 NEW] among them · plus transition sounds"
+		// "84 sources · plus transition sounds"
 		const QString note = note_.isEmpty() ? QStringLiteral("plus transition sounds") : note_;
-		if (new_ > 0) {
-			summary += QLatin1Char(',');
-			tail = QStringLiteral("among them · ") + note;
-		} else {
-			summary += QStringLiteral(" · ") + note;
-		}
+		summary += QStringLiteral(" · ") + note;
 	} else if (!expanded_ && !firstNames_.isEmpty()) {
 		summary += QStringLiteral(": ") + firstNames_.join(QStringLiteral(", ")) + (count_ > firstNames_.size() ? QStringLiteral("…") : QString());
 	}
@@ -613,8 +650,7 @@ void Lane::updateHeader()
 		return QString();
 #endif
 	};
-	header_->setAccessibleName(QStringLiteral("%1, %2%3%4%5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
-								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), stateWords()));
+	header_->setAccessibleName(QStringLiteral("%1, %2%3%4").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary, stateWords()));
 }
 
 int Lane::chipCount() const
@@ -674,27 +710,46 @@ void Lane::applyVisibility()
 {
 	const QString f = filter_->text().trimmed();
 	const bool filtering = !f.isEmpty() && !filterRow_->isHidden();
-	int shown = 0, matches = 0;
+	int shown = 0, matches = 0, at = 0, loose = 0;
 	for (const auto &c : chips_) {
+		const bool inBox = at++ < boxChips_; // a box shows whole: Show all cuts only the loose ones
 		if (!c)
 			continue;
+		const bool track = c->uuid().startsWith(QLatin1String("track:"));
 		bool show;
 		if (filtering) {
 			show = c->text().contains(f, Qt::CaseInsensitive);
-			matches += show ? 1 : 0;
+			matches += show && !track ? 1 : 0;
 		} else {
-			show = showAll_ || shown < PREVIEW;
+			show = inBox || showAll_ || shown < PREVIEW;
 		}
 		c->setHighlight(filtering ? f : QString());
 		c->setVisible(show);
-		shown += show ? 1 : 0;
+		shown += show && !inBox ? 1 : 0;
+		loose += inBox ? 0 : 1;
+	}
+	// Filtering: a box shows while anything in it matches, with its label.
+	for (auto it = boxes_.begin(); it != boxes_.end(); ++it) {
+		if (!it.value())
+			continue;
+		bool any = !filtering;
+		Chip *head = nullptr;
+		for (Chip *c : it.value()->findChildren<Chip *>(Qt::FindDirectChildrenOnly)) {
+			if (c->uuid().startsWith(QLatin1String("track:")))
+				head = c;
+			else
+				any = any || !c->isHidden();
+		}
+		if (filtering && head && head->isHidden() && any)
+			head->show();
+		it.value()->setVisible(any || (head && !head->isHidden()));
 	}
 	filterCount_->setText(filtering ? QStringLiteral("%1 of %2").arg(matches).arg(count_) : QString());
 	filter_->setPlaceholderText(QStringLiteral("Filter %1 sources").arg(count_));
-	const bool more = !split_ && !filtering && count_ > PREVIEW;
+	const bool more = !split_ && !filtering && loose > PREVIEW;
 	showAll_btn_->setVisible(more);
-	showAll_btn_->setText(showAll_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(count_));
-	empty_->setVisible(!split_ && count_ == 0);
+	showAll_btn_->setText(showAll_ ? QStringLiteral("Show fewer") : QStringLiteral("Show all %1").arg(loose));
+	empty_->setVisible(!split_ && count_ == 0 && boxes_.isEmpty());
 	chipsBox_->updateGeometry();
 	emit visibilityChanged(); // the window meters only the chips on screen
 }
@@ -707,6 +762,11 @@ QAbstractButton *Lane::showAllButton() const
 QLineEdit *Lane::filterField() const
 {
 	return count_ > FILTER_ABOVE ? filter_ : nullptr;
+}
+
+QFrame *Lane::trackBox(int track) const
+{
+	return boxes_.value(track).data();
 }
 
 Chip *Lane::chip(const QString &uuid) const
@@ -908,10 +968,6 @@ void Lane::dropped(QDropEvent *e, const QString &platform)
 
 bool Lane::eventFilter(QObject *watched, QEvent *event)
 {
-	if (watched == newTag_ && index_ < 0 && event->type() == QEvent::MouseButtonRelease) {
-		emit newTagClicked();
-		return true;
-	}
 	if (watched == renameEdit_ && event->type() == QEvent::KeyPress && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape) {
 		finishRename(false);
 		return true;

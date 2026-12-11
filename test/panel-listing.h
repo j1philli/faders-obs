@@ -12,7 +12,7 @@
 // headless (the window's model, test/panel-model.h). Real libobs and the real plugin, no hub (the
 // model is built from the settings alone, so nothing connects). Sources are silent stand-ins registered under real source ids
 // (wasapi_input_capture: an Audio Input Capture, e.g. of a virtual cable; browser_source), so the
-// streamer's placements are all that put them anywhere (a source never placed is NEW). Each test prints one PASS/FAIL line per case and exits non-zero
+// streamer's placements are all that put them anywhere (a source never placed is in Everything else). Each test prints one PASS/FAIL line per case and exits non-zero
 // if any fails.
 #pragma once
 #include <obs.h>

@@ -5,7 +5,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 // Moving sources in Tools → Faders without a mouse and with one (src/ui/): the Sources palette,
-// selecting several, number keys, Undo (NEW comes back), and drag and drop with auto-scroll and
+// selecting several, number keys, Undo, and drag and drop with auto-scroll and
 // collapsed lanes that open. Every move works without dragging. Against the stand-in plugin.
 #include <QtTest/QtTest>
 #include <QAbstractButton>
@@ -41,7 +41,7 @@ class InteractionTest : public QObject {
 		b.add(QStringLiteral("Game Capture"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
 		b.add(QStringLiteral("Capture card"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
 		b.add(QStringLiteral("Arena crowd"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
-		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"), QString(), true);
+		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"));
 		b.add(QStringLiteral("Spotify"), QStringLiteral("ffmpeg_source"));
 		b.add(QStringLiteral("Raid alert"), QStringLiteral("browser_source"));
 		b.byName(QStringLiteral("Raid alert"))->scenes = {QStringLiteral("Alerts"), QStringLiteral("BRB")};
@@ -51,7 +51,7 @@ class InteractionTest : public QObject {
 	static QString fader(FakeBackend &b, const char *name)
 	{
 		auto *s = b.byName(QString::fromUtf8(name));
-		return !s->placed ? QStringLiteral("(new)") : s->fader.isEmpty() ? QStringLiteral("(rest)") : s->fader;
+		return s->fader.isEmpty() ? QStringLiteral("(rest)") : s->fader;
 	}
 	static void show(fdr::Window &w)
 	{
@@ -145,17 +145,17 @@ private slots:
 		QLineEdit *search = p->findChild<QLineEdit *>(QStringLiteral("search"));
 		search->setFocus();
 		QTest::keyClicks(search, QStringLiteral("2"));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 		QCOMPARE(search->text(), QStringLiteral("2"));
 		// Even a key that reaches the window itself while a field has focus (the field didn't take
 		// it) moves nothing.
 		QKeyEvent two(QEvent::KeyPress, Qt::Key_2, Qt::NoModifier, QStringLiteral("2"));
 		QApplication::sendEvent(&w, &two);
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 		// Nor in a lane's rename field.
 		w.lane(0)->startRename();
 		QTest::keyClicks(w.lane(0)->renameField(), QStringLiteral("1"));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 	}
 
 	void numberKeysToALockedFaderAreRefused()
@@ -266,9 +266,9 @@ private slots:
 		QAbstractButton *undo = w.findChild<QAbstractButton *>(QStringLiteral("lanesUndo"));
 		QVERIFY(undo && undo->isVisibleTo(&w));
 		undo->click();
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)")); // NEW again, not "placed in Everything else"
-		QCOMPARE(fader(b, "Raid alert"), QStringLiteral("(new)"));
-		QTRY_VERIFY(w.lane(-1)->headerText().contains(QStringLiteral("2 NEW")));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)")); // back in Everything else
+		QCOMPARE(fader(b, "Raid alert"), QStringLiteral("(rest)"));
+		QTRY_VERIFY(w.lane(-1)->chip(uuid(b, "Spotify")));
 		QVERIFY(!w.undo()); // nothing left
 	}
 
@@ -289,24 +289,7 @@ private slots:
 		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
 	}
 
-	// ── Next NEW, expand and collapse all ───────────────────────────────────────────────
-	void nGoesToTheNextNew()
-	{
-		FakeBackend b;
-		basic(b);
-		fdr::Window w(&b);
-		show(w);
-		w.lane(0)->chip(uuid(b, "Mic"))->setFocus();
-		QTest::keyClick(QApplication::focusWidget(), Qt::Key_N);
-		auto *chip = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
-		QVERIFY(chip && chip->isNew());
-		QVERIFY(w.lane(-1)->expanded()); // its lane opened to show it
-		const QString first = chip->uuid();
-		QTest::keyClick(chip, Qt::Key_N);
-		chip = qobject_cast<fdr::Chip *>(QApplication::focusWidget());
-		QVERIFY(chip && chip->isNew() && chip->uuid() != first);
-	}
-
+	// ── Expand and collapse all ─────────────────────────────────────────────────────────
 	void plusMinusExpandCollapseAll()
 	{
 		FakeBackend b;
@@ -346,7 +329,7 @@ private slots:
 		QCOMPARE(fader(b, "Mic"), QStringLiteral("Music"));
 		QTRY_COMPARE(w.lane(2)->count(), 3);
 		QVERIFY(w.undo()); // a drop is undone like any move
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 	}
 
 	void lockedLaneRefusesADropAndSaysWhy()
@@ -368,7 +351,7 @@ private slots:
 		QVERIFY(hint->isVisible());
 		QVERIFY(hint->text().contains(QStringLiteral("Pro")));
 		QVERIFY(!dropOn(effects, QPoint(5, 5), {uuid(b, "Spotify")}));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 	}
 
 	void collapsedLaneOpensAfterAHoverAndTakesTheDrop()
@@ -515,7 +498,7 @@ private slots:
 		QVERIFY(locked->isVisible());
 		QVERIFY(!w.lane(3)->isVisible()); // folded: the lane itself isn't on screen
 		QVERIFY(!dropOn(locked, QPoint(10, 10), {uuid(b, "Spotify")}));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 		std::unique_ptr<QMimeData> mime(sourcesMime({uuid(b, "Spotify")}));
 		QDragEnterEvent enter(QPoint(10, 10), Qt::MoveAction, mime.get(), Qt::LeftButton, Qt::NoModifier);
 		QApplication::sendEvent(locked, &enter);
@@ -565,13 +548,13 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), true, QStringLiteral("twitch"));
+		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("twitch"));
 		b.splitFader = QStringLiteral("Music");
 		fdr::Window w(&b);
 		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("tw:Music")));
 		QCOMPARE(fader(b, "Music (Twitch)"), QStringLiteral("(rest)")); // displaced
 		QVERIFY(w.undo());
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 		QCOMPARE(fader(b, "Music (Twitch)"), QStringLiteral("Music"));
 		QCOMPARE(b.byName(QStringLiteral("Music (Twitch)"))->platform, QStringLiteral("twitch"));
 	}
@@ -587,7 +570,7 @@ private slots:
 			if (a->text().contains(QStringLiteral("Music ·")))
 				QVERIFY2(!a->isEnabled(), qPrintable(a->text()));
 		QVERIFY(!w.moveSources({uuid(b, "Spotify"), uuid(b, "Raid alert")}, QStringLiteral("yt:Music")));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(new)"));
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
 	}
 
 	void undoFollowsARenameAndForgetsARemovedFader()

@@ -13,9 +13,9 @@
 // applies as it's made, and Close only closes. It's never smaller than the design; bigger is fine.
 //
 // Top to bottom: the status card and any problem with the stream, the settings (key, on/off, only
-// while live), a banner while sources are NEW, then the faders as lanes of chips, Everything else,
-// and the faders past the plan in one locked group. "Place your sources" (src/ui/review.hpp)
-// replaces the lanes while open. Pure Qt: it talks to the plugin through a Backend.
+// while live), then the faders as lanes of chips (a track on a fader as a box of its sources),
+// Everything else, and the faders past the plan in one locked group. Pure Qt: it talks to the
+// plugin through a Backend.
 #pragma once
 #include "model.hpp"
 #include "theme.hpp"
@@ -36,7 +36,6 @@ class QLineEdit;
 class QMenu;
 class QPushButton;
 class QScrollArea;
-class QStackedWidget;
 class QTimer;
 class QToolButton;
 class QVBoxLayout;
@@ -49,7 +48,6 @@ QPixmap lockPixmap(const QColor &color, qreal dpr);
 class Backend;
 class Chip;
 class Lane;
-class Review;
 class SourcesPalette;
 class DebugDialog;
 
@@ -74,16 +72,16 @@ public:
 	void refresh();
 	// The lane of fader `index` (0-based), -1 for Everything else; nullptr if there's none.
 	Lane *lane(int index) const;
-	Review *review() const { return review_; }
-	void showReview();
-	void showLanes();
+	void showLanes(); // just shown (Tools → Faders): meter what's on screen now
 	// Move to… for these sources: faders by number with their counts, Everything else, and the
 	// locked faders (disabled, with the plan that opens them). Nothing is highlighted.
 	QMenu *moveMenu(const QStringList &uuids);
 	QMenu *trackMenu(const QString &id); // moveMenu for "track:N"
 	// Move sources (a placement value). False if any was refused; the window says why.
+	// Before tracks go on a fader: ask when their boxes would take sources from other faders.
+	bool confirmTracksOn(const QVector<int> &tracks, const QString &value);
 	bool moveSources(const QStringList &uuids, const QString &value);
-	// Undo the last move (or set of moves): each source goes back where it was, NEW included.
+	// Undo the last move (or set of moves): each source goes back where it was, a track's box too.
 	bool undo();
 	const Snapshot &snapshot() const { return snap_; }
 	// The chips selected in the lanes (Ctrl/⌘ or Shift click, Space, Ctrl+A), in the order picked.
@@ -118,7 +116,7 @@ private:
 	void keepOnScreen();
 	void applyTheme();
 	void announce(const QString &text, bool urgent = false);
-	// The keyboard map (c-refined-4): 1–8 move, 0 / Del to Everything else, M menu, N next NEW,
+	// The keyboard map (c-refined-4): 1–8 move, 0 / Del to Everything else, M menu,
 	// + / − all lanes, Ctrl+Z undo, Esc clears, Ctrl+F or / search. False: not ours (typing).
 	bool handleKey(QKeyEvent *event, bool fromPalette);
 	QStringList keyTargets(bool fromPalette) const;
@@ -126,7 +124,6 @@ private:
 	void selectChip(const QString &uuid, Qt::KeyboardModifiers mods);
 	void setSelection(const QStringList &uuids);
 	void navigateFrom(const QString &uuid, int dx, int dy, bool extend);
-	void nextNew();
 	void startDrag(const QStringList &uuids);
 	void beginDrag();
 	void endDrag();
@@ -160,8 +157,6 @@ private:
 	bool settingsShown_ = false, settingsNeeded_ = false;
 	QScrollArea *lanesScroll_ = nullptr;
 
-	QStackedWidget *pages_;
-	Review *review_;
 	QFrame *statusCard_;
 	QLabel *statusDot_, *statusTitle_, *statusLive_, *statusDetail_, *statusMeta_, *statusFine_;
 	QWidget *callouts_;
@@ -170,9 +165,6 @@ private:
 	QWidget *settingsBody_;
 	QCheckBox *enabled_, *onlyLive_;
 	QLineEdit *key_;
-	QFrame *banner_;
-	QLabel *bannerText_;
-	QPushButton *bannerReview_;
 	QFrame *feedbackBar_;
 	QLabel *feedback_;
 	QVBoxLayout *lanesLayout_;

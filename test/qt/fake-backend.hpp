@@ -24,8 +24,7 @@ namespace fdr::test {
 
 struct FakeSource {
 	QString uuid, name, kind, kindName;
-	bool placed = false; // false: NEW
-	QString fader;       // when placed: "" = Everything else
+	QString fader;       // "" = Everything else
 	QString platform;    // "twitch" / "youtube" / ""
 	QStringList scenes;
 	int tracks = 1; // the OBS tracks it's ticked for (bit 0 = Track 1)
@@ -48,7 +47,7 @@ public:
 	QString trackFaders[6]; // OBS Track 1–6 → the fader it's on ("" = none): a track on a fader
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
-	int moves = 0, refusals = 0, snapshots = 0;
+	int moves = 0, refusals = 0, snapshots = 0, boxBreaks = 0;
 	// Meters: each fader's peak then Everything else's (linear), each watched source's peak.
 	QVector<float> lanes;
 	QHash<QString, float> sourcePeaks;
@@ -60,8 +59,7 @@ public:
 	bool lastNames = true, lastLog = true;
 	QString removedLine = QStringLiteral("Nothing was uploaded. Removed before you saw this: your plugin key, 2 folder paths (your user name).");
 
-	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), bool placed = false,
-		 const QString &platform = QString())
+	void add(const QString &name, const QString &kind = QStringLiteral("ffmpeg_source"), const QString &fader = QString(), const QString &platform = QString())
 	{
 		FakeSource s;
 		s.uuid = QStringLiteral("uuid-%1").arg(sources.size() + 1);
@@ -71,7 +69,6 @@ public:
 			     : kind == QLatin1String("browser_source")        ? QStringLiteral("Browser")
 			     : kind == QLatin1String("coreaudio_input_capture") ? QStringLiteral("Audio Input Capture")
 										: kind;
-		s.placed = placed || !fader.isEmpty();
 		s.fader = fader;
 		s.platform = platform;
 		s.scenes = {QStringLiteral("Gameplay")};
@@ -88,6 +85,7 @@ public:
 	Snapshot snapshot() override;
 	bool move(const QString &uuid, const QString &value, QString *error) override;
 	bool moveTrack(int track, const QString &value, QString *error);
+	int boxOf(const FakeSource &s) const;
 	bool setFaders(const QStringList &names, QString *error) override;
 	bool setSplit(const QString &fader, bool on, QString *error) override;
 	void setYoutubeTrack(int track) override
@@ -112,6 +110,13 @@ public:
 	}
 	void notify() { emit changed(); }
 
+private:
+	uint32_t boxMixers(const FakeSource &s) const;
+	void trackMap(fdr_track_map *map, QByteArray bytes[6]) const;
+	void breakBox(int track, const FakeSource *leaving);
+
+public:
+
 	QVector<float> laneLevels() override
 	{
 		levelReads++;
@@ -133,7 +138,7 @@ public:
 		r.logLines = 14; // what the switch adds, on or off
 		QStringList lines{QStringLiteral("## Faders debug info"), QString(), removedLine, QString()};
 		for (const auto &s : sources)
-			lines << QStringLiteral("- %1: %2").arg(names ? s.name : QStringLiteral("Source %1").arg(&s - sources.data() + 1), s.placed ? s.fader : QStringLiteral("new"));
+			lines << QStringLiteral("- %1: %2").arg(names ? s.name : QStringLiteral("Source %1").arg(&s - sources.data() + 1), s.fader.isEmpty() ? QStringLiteral("rest") : s.fader);
 		if (withLog)
 			lines << QString() << QStringLiteral("**Recent plugin log** (last 14 of 14, UTC)") << QStringLiteral("é ✓ ünïcode line");
 		r.text = lines.join(QLatin1Char('\n')) + QLatin1Char('\n');

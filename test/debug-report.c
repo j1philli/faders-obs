@@ -160,7 +160,7 @@ int main(void)
 	if (getenv("FADERS_DUMP_REPORT"))
 		printf("%s\n", report);
 	obs_data_t *json = json_block();
-	result(report_ok && has("## Faders debug info") && has("Nothing was uploaded") && has("**Voice**: Podcast Mic") && has("Spotify Premium (new)") && has("\"Podcast Mic\" → Voice") &&
+	result(report_ok && has("## Faders debug info") && has("Nothing was uploaded") && has("**Voice**: Podcast Mic") && has("Everything else**: 1 source — Spotify Premium") && has("\"Podcast Mic\" → Voice") &&
 		       has("loaded (version ") && !has(FAKE_KEY) && json && obs_data_get_int(json, "schema") >= 1,
 	       "names on: sources, faders and the plugin's log; no key; valid JSON", "ok %d, %zu bytes, JSON %s; error \"%s\"", report_ok, strlen(report), json ? "valid" : "INVALID", report_error);
 	obs_data_release(json);

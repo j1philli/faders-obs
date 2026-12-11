@@ -50,6 +50,54 @@ struct List {
 };
 } // namespace
 
+// The tracks a box sees a source ticked for: none for a split fader's source (plugin-main.c's
+// box_mixers).
+uint32_t FakeBackend::boxMixers(const FakeSource &s) const
+{
+	return s.platform.isEmpty() ? uint32_t(s.tracks) : 0;
+}
+
+// The map placement.c resolves with: the plugin's track_faders (the split fader carries none).
+void FakeBackend::trackMap(fdr_track_map *map, QByteArray bytes[6]) const
+{
+	*map = {};
+	map->stream = streamTrack;
+	for (int t = 0; t < 6; t++) {
+		bytes[t] = trackFaders[t].toUtf8();
+		map->fader[t] = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader) ? nullptr : bytes[t].constData();
+	}
+}
+
+// The track whose box a source is in now (0 = none): plugin-main.c's box_of.
+int FakeBackend::boxOf(const FakeSource &s) const
+{
+	List l(faders, allowance);
+	QByteArray tb[6];
+	fdr_track_map tmap;
+	trackMap(&tmap, tb);
+	const QByteArray own = s.fader.toUtf8();
+	int via = 0;
+	fdr_place_resolve(&l.list, &tmap, s.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER, own.constData(), boxMixers(s), false, nullptr, &via);
+	return via;
+}
+
+// Taking `leaving` out of Track t's box: the others are placed on its fader, the track comes off
+// (plugin-main.c's break_box).
+void FakeBackend::breakBox(int t, const FakeSource *leaving)
+{
+	const QString fader = trackFaders[t - 1];
+	QVector<FakeSource *> members;
+	for (auto &o : sources)
+		if (&o != leaving && boxOf(o) == t)
+			members << &o;
+	for (FakeSource *o : members) {
+		o->fader = fader;
+		o->platform.clear();
+	}
+	trackFaders[t - 1].clear();
+	boxBreaks++;
+}
+
 Snapshot FakeBackend::snapshot()
 {
 	snapshots++;
@@ -71,7 +119,7 @@ Snapshot FakeBackend::snapshot()
 	// The split fader's chosen sources: the first of each platform saved on it.
 	QString tw, yt;
 	for (const auto &src : sources)
-		if (src.placed && !splitFader.isEmpty() && asciiSame(src.fader, splitFader)) {
+		if (!splitFader.isEmpty() && asciiSame(src.fader, splitFader)) {
 			if (src.platform == QLatin1String("twitch") && tw.isEmpty())
 				tw = src.uuid;
 			if (src.platform == QLatin1String("youtube") && yt.isEmpty())
@@ -131,13 +179,13 @@ Snapshot FakeBackend::snapshot()
 		o.scenes = src.scenes;
 		o.tracks = src.tracks;
 		o.monitorOnly = src.monitorOnly;
-		const fdr_saved saved = !src.placed ? FDR_SAVED_NEW : src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
-		o.saved = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
-		o.savedKind = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");
+		const fdr_saved saved = src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
+		o.saved = saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
+		o.savedKind = saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");
 		const QByteArray fname = src.fader.toUtf8();
 		fdr_state state;
 		int via = 0;
-		int lane = fdr_place_resolve(&l.list, &tmap, saved, fname.constData(), uint32_t(src.tracks), false, &state, &via);
+		int lane = fdr_place_resolve(&l.list, &tmap, saved, fname.constData(), boxMixers(src), false, &state, &via);
 		o.viaTrack = via;
 		lane = fdr_place_listed(&l.list, &tmap, lane, state, fname.constData(), via); // the plugin's own rule
 		o.state = QString::fromUtf8(fdr_state_name(state));
@@ -179,12 +227,13 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 		if (r != FDR_SPLIT_OK || !src)
 			return refuse(QStringLiteral("only a fader with \"Two sources: one per platform\" takes a source per platform."));
 		const QString plat = QString::fromUtf8(fdr_platform_name(p));
+		if (const int box = boxOf(*src)) // a split fader carries no track: out of its box
+			breakBox(box, src);
 		for (auto &o : sources)
-			if (&o != src && o.placed && asciiSame(o.fader, QString::fromUtf8(fader)) && o.platform == plat) {
+			if (&o != src && asciiSame(o.fader, QString::fromUtf8(fader)) && o.platform == plat) {
 				o.fader.clear();
 				o.platform.clear();
 			}
-		src->placed = true;
 		src->fader = QString::fromUtf8(fader);
 		src->platform = plat;
 		moves++;
@@ -202,25 +251,16 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 		return refuse(QStringLiteral("\"%1\" takes one Twitch source and one YouTube source.").arg(QString::fromUtf8(fader)));
 	if (!src)
 		return refuse(QStringLiteral("it no longer exists."));
-	if (kind == FDR_VALUE_KEEP) {
-		// Keep here: placed where it plays now (placement.c's fdr_place_keep, as the plugin does).
+	// In a track's box: onto the box's own fader it's there already; anywhere else breaks the box.
+	const int box = boxOf(*src);
+	if (box) {
 		QByteArray tb[6];
-		fdr_track_map tmap{};
-		tmap.stream = streamTrack;
-		for (int t = 0; t < 6; t++) {
-			tb[t] = trackFaders[t].toUtf8();
-			tmap.fader[t] = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader) ? nullptr : tb[t].constData();
-		}
-		const fdr_saved saved = !src->placed ? FDR_SAVED_NEW : src->fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
-		const QByteArray own = src->fader.toUtf8();
-		const int idx = fdr_place_resolve(&l.list, &tmap, saved, own.constData(), uint32_t(src->tracks), false, nullptr, nullptr);
-		kind = fdr_place_keep(saved, idx);
-		if (kind == FDR_VALUE_KEEP)
+		fdr_track_map tmap;
+		trackMap(&tmap, tb);
+		if (!fdr_place_leaves_box(&tmap, box, kind, fader))
 			return true;
-		if (kind == FDR_VALUE_FADER)
-			snprintf(fader, sizeof(fader), "%s", l.ptrs[size_t(idx)]);
+		breakBox(box, src);
 	}
-	src->placed = kind != FDR_VALUE_NEW;
 	src->fader = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	src->platform.clear();
 	moves++;
@@ -253,8 +293,14 @@ bool FakeBackend::moveTrack(int t, const QString &value, QString *error)
 		return refuse(QStringLiteral("Couldn't put Track %1 there: that isn't a place a track can go.").arg(t));
 	if (kind == FDR_VALUE_FADER && fdr_split_check_move(split.constData(), fader) == FDR_SPLIT_REJECT_ONLY_TWO)
 		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": it takes one Twitch source and one YouTube source, not a track.").arg(t).arg(QString::fromUtf8(fader)));
-	if (kind == FDR_VALUE_KEEP)
-		return true;
+	// A split fader's two sources stay where the split has them (placement.h): a track one of them is
+	// ticked for can't go on a fader.
+	if (kind == FDR_VALUE_FADER)
+		for (const auto &o : sources)
+			if (!o.platform.isEmpty() && (o.tracks & (1 << (t - 1))))
+				return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": \"%3\" is ticked for it, and it's %4's %5 source. Untick Track %1 for it in OBS (Edit → Advanced Audio Properties) first.")
+						      .arg(t)
+						      .arg(QString::fromUtf8(fader), o.name, o.fader, o.platform == QLatin1String("youtube") ? QStringLiteral("YouTube") : QStringLiteral("Twitch")));
 	trackFaders[t - 1] = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	moves++;
 	emit changed();
@@ -284,7 +330,7 @@ bool FakeBackend::setFaders(const QStringList &names, QString *error)
 		for (int i = 0; i < names.size(); i++)
 			if (names[i] != faders[i] && !asciiContains(faders, names[i]) && !asciiContains(names, faders[i])) {
 				for (auto &s : sources)
-					if (s.placed && asciiSame(s.fader, faders[i]))
+					if (asciiSame(s.fader, faders[i]))
 						s.fader = names[i];
 				if (asciiSame(splitFader, faders[i]))
 					splitFader = names[i];
@@ -302,7 +348,7 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 	if (!on) {
 		if (asciiSame(splitFader, fader)) {
 			for (auto &s : sources)
-				if (s.placed && asciiSame(s.fader, fader) && s.platform == QLatin1String("youtube"))
+				if (asciiSame(s.fader, fader) && s.platform == QLatin1String("youtube"))
 					s.fader.clear();
 			for (auto &s : sources)
 				s.platform.clear();
@@ -323,7 +369,7 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 	int on_fader = 0;
 	FakeSource *only = nullptr;
 	for (auto &s : sources)
-		if (s.placed && asciiSame(s.fader, fader)) {
+		if (asciiSame(s.fader, fader)) {
 			on_fader++;
 			only = &s;
 		}

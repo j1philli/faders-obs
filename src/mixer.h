@@ -27,7 +27,7 @@
 typedef struct fdr_mixer fdr_mixer_t;
 
 // Private setting on an audio source: which fader it belongs to, by name. "" = placed in
-// Everything else; absent = NEW: never placed, it plays in Everything else (see placement.h).
+// Everything else; absent = never placed, also Everything else (see placement.h).
 // Nothing is ever placed for the streamer: not by kind of source, not by OBS track.
 #define FDR_FADER_SETTING "faders_fader"
 // Test hook (private setting, bool): include the source even if the gate says no. Used to
@@ -65,7 +65,7 @@ const char *fdr_mixer_fader_name(fdr_mixer_t *m, int i);
 const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src);
 // Whether the oracle dropped this source for the stream (it then plays in Everything else).
 bool fdr_mixer_is_dropped(fdr_mixer_t *m, obs_source_t *src);
-// Set a source's saved placement (fader name, "" for Everything else, NULL for NEW) and rebuild.
+// Set a source's saved placement (fader name, "" for Everything else; NULL erases it, the same) and rebuild.
 // Unchecked: callers check the move first (fdr_place_check).
 void fdr_mixer_assign(fdr_mixer_t *m, obs_source_t *src, const char *fader);
 

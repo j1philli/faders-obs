@@ -35,8 +35,10 @@ public:
 	~Backend() override = default;
 
 	virtual Snapshot snapshot() = 0;
-	// value: "f:<fader>", "x:rest", "x:new", "x:keep", "tw:<fader>", "yt:<fader>" (placement.h,
-	// split.h). False: refused, nothing changed, *error says why.
+	// value: "f:<fader>", "x:rest", "tw:<fader>", "yt:<fader>" (placement.h, split.h); uuid
+	// "track:N" puts OBS's Track N on a fader ("f:") or takes it off ("x:rest"). A source moved out
+	// of its track's box breaks the box, in this one call. False: refused, nothing changed, *error
+	// says why.
 	virtual bool move(const QString &uuid, const QString &value, QString *error) = 0;
 	// The whole fader list in order; a name changed in place keeps its sources.
 	virtual bool setFaders(const QStringList &names, QString *error) = 0;

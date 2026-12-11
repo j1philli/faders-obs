@@ -9,6 +9,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "model.hpp"
+extern "C" {
+#include "../placement.h"
+}
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -104,20 +107,54 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 	return s;
 }
 
-int Snapshot::newCount() const
-{
-	int n = 0;
-	for (const auto &s : sources)
-		n += s.isNew() ? 1 : 0;
-	return n;
-}
-
 int Snapshot::countIn(int lane) const
 {
 	int n = 0;
 	for (const auto &s : sources)
 		n += s.lane == lane ? 1 : 0;
 	return n;
+}
+
+int Snapshot::laneOf(const QString &fader) const
+{
+	for (int i = 0; i < faders.size(); i++)
+		if (faders[i].name.compare(fader, Qt::CaseInsensitive) == 0)
+			return i;
+	return -1;
+}
+
+QVector<Snapshot::Taken> Snapshot::tracksWouldTake(const QVector<int> &tracks, int lane) const
+{
+	QVector<Taken> out;
+	// A move the plugin refuses takes nothing (so nothing is asked): a fader that's gone, locked or
+	// split, or a track a split fader's source is ticked for (plugin-main.c's place_track).
+	if (lane < 0 || lane >= faders.size() || faders[lane].locked || (lane == split.lane && !split.fader.isEmpty()))
+		return out;
+	for (const auto &s : sources)
+		for (int t : tracks)
+			if (!s.platform.isEmpty() && t >= 1 && t <= FDR_TRACKS && (s.tracks & (1 << (t - 1))))
+				return out;
+	// The tracks on faders after the move, as placement.c sees them (lowest-numbered box first).
+	QByteArray names[FDR_TRACKS];
+	struct fdr_track_map map = {};
+	map.stream = streamTrack;
+	for (const auto &t : trackFaders)
+		if (t.track >= 1 && t.track <= FDR_TRACKS && t.lane >= 0)
+			names[t.track - 1] = t.fader.toUtf8();
+	for (int t : tracks)
+		if (t >= 1 && t <= FDR_TRACKS)
+			names[t - 1] = faders[lane].name.toUtf8();
+	for (int i = 0; i < FDR_TRACKS; i++)
+		map.fader[i] = names[i].isEmpty() ? nullptr : names[i].constData();
+	for (const auto &s : sources) {
+		if (s.uuid.startsWith(QLatin1String("track:")) || !s.platform.isEmpty())
+			continue; // a split fader's slot keeps its source: no box takes it
+		if (!tracks.contains(fdr_place_track_of(&map, uint32_t(s.tracks))) || s.lane < 0 || s.lane == lane)
+			continue;
+		const QString on = faders.value(s.lane).name;
+		out.push_back({&s, s.viaTrack > 0 ? QStringLiteral("in Track %1's box on %2").arg(s.viaTrack).arg(on) : QStringLiteral("on %1").arg(on)});
+	}
+	return out;
 }
 
 const Source *Snapshot::find(const QString &uuid) const
@@ -163,12 +200,10 @@ QString Snapshot::placementValue(const QString &uuid) const
 	if (uuid.startsWith(QLatin1String("track:"))) {
 		const TrackFader *t = trackFader(uuid.mid(6).toInt());
 		// On a fader that's gone: nothing a move could restore (it would be refused), so off.
-		return t && t->lane >= 0 ? QStringLiteral("f:") + t->fader : QStringLiteral("x:new");
+		return t && t->lane >= 0 ? QStringLiteral("f:") + t->fader : QStringLiteral("x:rest");
 	}
 	const Source *s = find(uuid);
-	if (!s || s->savedKind == QLatin1String("new"))
-		return QStringLiteral("x:new");
-	if (s->savedKind == QLatin1String("rest"))
+	if (!s || s->savedKind != QLatin1String("fader"))
 		return QStringLiteral("x:rest");
 	if (s->platform == QLatin1String("twitch"))
 		return QStringLiteral("tw:") + s->saved;

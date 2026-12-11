@@ -169,11 +169,11 @@ events; the audio thread takes a strong reference per source per tick):
    their audio is the transition's own and lands in Everything else. A source on both sides, or
    appearing twice in the tree, gets gain 1 (libobs mixes it once). `faders-mixtest` case 7
    holds < −40 dBFS during a 300 ms fade.
-3. Sum into its fader (`faders_fader` private setting by name; absent = Everything else
-   (NEW, never placed); "" = Everything else; a name that is no longer a fader = Everything
-   else; faders past the plan's `maxStems` fold into Everything else). Nothing is placed by
-   kind of source; an OBS track counts only where the streamer put it on a fader (a source never
-   placed, ticked for that track, plays there: see "Tracks on faders" below).
+3. Sum into its fader (`faders_fader` private setting by name; absent or "" = Everything else;
+   a name that is no longer a fader = Everything else; faders past the plan's `maxStems` fold
+   into Everything else). Nothing is placed by kind of source; an OBS track counts only where the
+   streamer put it on a fader (every source ticked for that track plays there: see "Tracks on
+   faders" below).
 4. Everything else = unclamped track − Σ faders. Σ(all stems) == the streamed track exactly.
 5. Oracle: per ~0.5 s window, the residual correlated with each included source's
    contribution; |r| > 0.5 three windows in a row. r < 0: the source isn't in the stream the
@@ -190,18 +190,23 @@ aligned; a duplicated source counted once; two dozen sources p50 42–52 µs, p9
 plan cap folds faders (hub `maxStems` 2 → 2 + Everything else on the wire); an injected
 mismatch dropped after 1.3 s; a 2.5 s Fade to Color to a silent scene and back drops nothing; the same audio from a second source warned about and left on its fader.
 
-Placement (`src/placement.c`): sources start in Everything else, marked NEW, until placed.
-Nothing is guessed: only the streamer places a source, or puts a track on a fader (below). A move is checked against the faders as they are
-then: one to a fader that is gone or past the plan is refused and changes nothing. In Tools → Faders a NEW source sits in the Everything else lane with a NEW tag, and on
-**Place your sources**; moving it to a fader, or **Keep here** (`x:rest`, stored as ""),
-clears the tag. The window's placement values are the ones `faders_place` takes.
+Placement (`src/placement.c`): sources start in Everything else until placed. Nothing is
+guessed: only the streamer places a source, or puts a track on a fader (below). A move is checked
+against the faders as they are then: one to a fader that is gone or past the plan is refused and
+changes nothing. The window's placement values (`f:<fader>`, `x:rest`, `tw:`/`yt:<fader>`) are
+the ones `faders_place` takes.
 
 Tracks on faders (`placement.h`, `track_faders` in the plugin's settings): the streamer can put
 an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`; `x:rest` takes
-it off). A source's own placement always wins; a source never placed that is ticked for an
-assigned track plays on that track's fader (state `track`, `via_track` in the snapshot), live as
-OBS ticks change, the lowest-numbered assigned track first. Such a source stays NEW until the
-streamer keeps or moves it (OBS ticks every track for a new source). The mixer, the window and the
+it off). It's a box on that fader: every source ticked for the track plays there (state `track`,
+`via_track` in the snapshot), whatever its own placement, live as OBS ticks change (one ticked
+later joins). Own placements are kept underneath: taking the track off puts each source back
+where it was put. Ticked for several assigned tracks, the lowest-numbered decides, the stream's
+track last (OBS ticks it for everything streamed). Moving a source out of its box (anywhere but
+the box's fader) breaks the box in the same move: the track comes off, and the box's other
+sources are placed on that fader one by one. The window asks before putting a track on a fader
+when its box would take sources from another fader. A split fader's two sources are never in a
+box, and a track one of them is ticked for can't go on a fader. The mixer, the window and the
 debug report resolve placement with the same function (`fdr_place_resolve`). Not onto a locked
 fader (refused), nor onto the split fader (one source per platform); a fader carrying a track
 can't be split. Renames follow; a removed fader keeps the name (`deleted`), as for sources.
