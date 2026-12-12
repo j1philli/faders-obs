@@ -219,6 +219,15 @@ static void boxes(void)
 		result(idx == cases[i].want_idx && st == cases[i].want && track == cases[i].want_track, name, "index %d state %s track %d (want %d %s %d)", idx, fdr_state_name(st), track,
 		       cases[i].want_idx, fdr_state_name(cases[i].want), cases[i].want_track);
 	}
+	// The loser must come off even if it had other members or the winner shares its fader.
+	struct fdr_track_map shared = {{"Voice", "Music", "Music", "Gone"}, {5, 6, 7, 8}};
+	struct fdr_place_source input = {FDR_SAVED_REST, "", 0, 0xf, false, {0}};
+	uint32_t broken = 0;
+	int owner = fdr_place_plan_member(&l, &shared, &input, false, &broken);
+	result(owner == 3 && broken == 3, "boxes: every losing track dissolves, except a missing fader", "owner %d broken %u", owner, broken);
+	owner = fdr_place_plan_member(&l, &shared, &input, true, &broken);
+	result(!owner && broken == 7, "boxes: no label when a member is beyond the mixer limit", "owner %d broken %u", owner, broken);
+
 	// Taking one out of the box breaks it; onto the box's own fader (any case) it stays.
 	result(fdr_place_leaves_box(&map, 3, FDR_VALUE_REST, "") && fdr_place_leaves_box(&map, 3, FDR_VALUE_FADER, "Voice") && !fdr_place_leaves_box(&map, 3, FDR_VALUE_FADER, "music") &&
 		       !fdr_place_leaves_box(&map, 0, FDR_VALUE_REST, "") && !fdr_place_leaves_box(&map, 2, FDR_VALUE_REST, "") && !fdr_place_leaves_box(NULL, 3, FDR_VALUE_REST, ""),

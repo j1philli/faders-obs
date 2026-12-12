@@ -197,7 +197,7 @@ struct hammer {
 static void *hammer_run(void *param)
 {
 	struct hammer *h = param;
-	for (long long i = 1; !h->stop; i++, h->writes++) {
+	for (long long i = 1; !os_atomic_load_bool(&h->stop); i++, h->writes++) {
 		fdr_place_begin();
 		if (i & 1)
 			write_place(h->s, "Music", 100 + i); // a name of another length: the item is reallocated
@@ -322,6 +322,7 @@ int main(void)
 	{
 		struct fdr_mixer *m = new_mixer();
 		obs_source_t *a = input("mic", "", 1, 6);
+		fdr_mixer_rebuild(m);
 		fdr_place_begin();
 		fdr_place_begin();
 		write_place(a, "Music", 50);
@@ -340,6 +341,24 @@ int main(void)
 		gone(a);
 	}
 
+	// A lane index means nothing without its name. During a reorder the old snapshot must
+	// still point at the old names, then both switch on the same rebuild.
+	{
+		struct fdr_mixer *m = new_mixer();
+		obs_source_t *a = input("song", "Music", 10, 0);
+		fdr_mixer_rebuild(m);
+		fdr_place_begin();
+		const char *names[] = {"Voice", "Music"};
+		fdr_mixer_set_faders(m, names, 2, FDR_MAX_FADERS);
+		bool before = lane(m, a) == 0 && !strcmp(m->names[0], "Music");
+		if (fdr_place_end())
+			fdr_mixer_rebuild(m);
+		bool after = lane(m, a) == 1 && !strcmp(m->names[1], "Music");
+		result(before && after, "4b reorder publishes names and source lanes together", "before %d after %d", before, after);
+		free_mixer(m);
+		gone(a);
+	}
+
 	// ── 5: hammered: writes and rebuilds on two threads, every read whole ─────────────────
 	// Two placements a source flips between, each consistent: on Music since a stamp later than its
 	// tick, or never placed since it was ticked (Track 1's box, Voice). Read halfway, it would be in
@@ -347,6 +366,7 @@ int main(void)
 	{
 		struct fdr_mixer *m = new_mixer();
 		struct hammer h = {input("mic", "", 0, 6), false, 0};
+		fdr_mixer_rebuild(m);
 		pthread_t t;
 		pthread_create(&t, NULL, hammer_run, &h);
 		int torn = 0, rebuilds = 0;
@@ -358,7 +378,7 @@ int main(void)
 			if (f != 0 && f != 1)
 				torn++;
 		}
-		h.stop = true;
+		os_atomic_set_bool(&h.stop, true);
 		pthread_join(t, NULL);
 		result(!torn, "5 writes and rebuilds hammered on two threads: every read whole", "%d of %d rebuild(s) read a torn placement (%d write(s))", torn, rebuilds,
 		       h.writes);
