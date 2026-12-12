@@ -360,6 +360,22 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
 	}
 
+	void aDeferredDropCannotRecreateABrokenBox()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		DialogAnswer yes(QStringLiteral("Move"));
+		emit w.lane(1)->dropRequested(1, {QStringLiteral("track:3")}, QString());
+		QVERIFY(b.move(uuid(b, "Mic"), QStringLiteral("x:rest"), nullptr));
+		w.refresh();
+		QTest::qWait(50);
+		QVERIFY(!yes.shown && b.trackFaders[2].isEmpty());
+		QVERIFY(w.lane(-1)->chip(uuid(b, "Mic")));
+	}
+
 	void changedMembershipDuringConfirmationCancelsMove()
 	{
 		FakeBackend b;
