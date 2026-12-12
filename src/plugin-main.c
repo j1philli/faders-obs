@@ -13,8 +13,8 @@
 // Each fader is a set of OBS sources, mixed by the plugin from per-source audio (mixer.c),
 // plus "Everything else"; no OBS tracks are involved.
 //
-// UI without Qt code: a private "Faders" source holds the settings, and Tools → Faders opens
-// OBS's own properties window for it. Settings persist in the plugin's config folder.
+// Tools → Faders opens a Qt window of its own (src/ui/); a private "Faders" source holds the
+// settings, which persist in the plugin's config folder. OBS 32.2 or newer (src/obs-version.h).
 #include <obs-module.h>
 #include <obs-frontend-api.h>
 #include <util/platform.h>
@@ -33,6 +33,8 @@
 #include "logring.h"
 #include "report.h"
 #include "sysinfo.h"
+#include "obs-version.h"
+#include "ui/frontend.h"
 
 OBS_DECLARE_MODULE()
 OBS_MODULE_USE_DEFAULT_LOCALE("faders", "en-US")
@@ -56,6 +58,8 @@ MODULE_EXPORT const char *obs_module_description(void)
 #define LEGACY_TRACK_PREFIX "track:"
 // Set once Tools → Faders has been opened on a first start (see open_on_first_start).
 #define S_FIRST_START "first_start_done"
+// Where Tools → Faders' window was and how big (base64, src/ui/window.hpp).
+#define S_WINDOW "window_geometry"
 
 static obs_source_t *settings_source; // private, never shown in a scene
 static fdr_uplink_t *uplink;
@@ -82,7 +86,7 @@ static char *config_file(void)
 // same settings.json.
 static obs_data_t *plugin_state;
 static const char *const STATE_KEYS[] = {"account", "account_key", "account_plan", "account_platforms", "account_faders", "account_split_max_faders",
-					 "update_available", "update_announced", S_FIRST_START, NULL};
+					 "update_available", "update_announced", S_FIRST_START, S_WINDOW, NULL};
 
 // Move any of those found in `settings` (a settings.json from before, a script) into plugin_state.
 static bool adopt_state(obs_data_t *settings)
@@ -1874,12 +1878,47 @@ static struct obs_source_info settings_source_info = {
 // ── Frontend glue ───────────────────────────────────────────────────────────────────────
 
 static long dialog_opens; // test hook: times Tools → Faders was opened by the plugin or the menu
+static bool have_window;  // OBS has a main window to open Tools → Faders' window from
+
+static void open_classic(void)
+{
+	obs_frontend_open_source_properties(settings_source);
+}
+
+static const char *window_state(void)
+{
+	return obs_data_get_string(plugin_state, S_WINDOW);
+}
+
+static void remember_window_state(const char *state)
+{
+	if (!settings_source || !strcmp(window_state(), state))
+		return;
+	obs_data_set_string(plugin_state, S_WINDOW, state);
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	save_settings(settings);
+	obs_data_release(settings);
+}
+
+static const struct fdr_window_host window_host = {open_classic, window_state, remember_window_state};
 
 static void open_settings(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	os_atomic_inc_long(&dialog_opens);
-	obs_frontend_open_source_properties(settings_source);
+	if (have_window)
+		fdr_window_show();
+	else
+		open_classic();
+}
+
+// At startup (first start, or a release to announce): straight to where the NEW sources and the
+// update notice are shown, which is still the settings window until the lanes reach the window.
+static void open_settings_at_start(void *unused)
+{
+	UNUSED_PARAMETER(unused);
+	os_atomic_inc_long(&dialog_opens);
+	open_classic();
 }
 
 // Once per release: open Tools → Faders at startup so the update notice is seen without a stream.
@@ -1926,7 +1965,7 @@ static void on_finished_loading(void)
 	if (first || update || !obs_data_has_user_value(plugin_state, S_FIRST_START))
 		save_settings(settings);
 	if (first || update)
-		obs_queue_task(OBS_TASK_UI, open_settings, NULL, false);
+		obs_queue_task(OBS_TASK_UI, open_settings_at_start, NULL, false);
 	obs_data_release(settings);
 }
 
@@ -1972,6 +2011,7 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 		apply_current();
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		fdr_window_shutdown();
 		apply(NULL);
 		break;
 	default:
@@ -2218,6 +2258,11 @@ bool obs_module_load(void)
 {
 	loaded_ns = os_gettime_ns();
 	fdr_log_set_sink(log_to_obs);
+	// Tools → Faders' window is built against OBS 32.2's Qt; an older OBS can't run it.
+	if (!fdr_obs_supported(obs_get_version())) {
+		fdr_log(LOG_ERROR, "needs OBS " FDR_OBS_MIN_STR " or newer, and this is OBS %s: not loaded", obs_get_version_string());
+		return false;
+	}
 	obs_register_source(&settings_source_info);
 
 	char *path = config_file();
@@ -2253,16 +2298,19 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_transition_duration(in int ms)", proc_transition_duration, NULL);
 
 	// No-ops when there's no OBS frontend (e.g. the headless test host).
+	have_window = fdr_window_init(&window_host);
 	obs_frontend_add_tools_menu_item("Faders", open_settings, NULL);
 	obs_frontend_add_event_callback(on_frontend_event, NULL);
 	connect_source_signals(true);
 	obs_add_tick_callback(watch_status, NULL);
-	fdr_log(LOG_INFO, "loaded (version %s)", FDR_VERSION_STR);
+	fdr_log(LOG_INFO, "loaded (version %s%s)", FDR_VERSION_STR, have_window ? ", Tools → Faders window ready" : "");
 	return true;
 }
 
 void obs_module_unload(void)
 {
+	fdr_window_shutdown(); // normally already done on OBS_FRONTEND_EVENT_EXIT
+	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	obs_remove_tick_callback(watch_status, NULL);
 	connect_source_signals(false);
 	if (settings_source)

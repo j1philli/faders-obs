@@ -82,7 +82,8 @@ runs headless with synthetic tone sources and fails the build if any check fails
 - **Unclamped track.** A raw audio callback (`obs_add_raw_audio_callback`) registered with
   `audio_convert_info.allow_clipping = true` receives the track before clamping (peak 1.6 with
   two 0.8 tones), so `track − Σ layers` is exact. Needs libobs ≥ 30.0 (`allow_clipping` was
-  added for OBS 30); the plugin's minimum OBS version becomes 30.
+  added for OBS 30). The plugin needs OBS 32.2 or newer anyway: Tools → Faders is a Qt window built
+  against the Qt 6.11 OBS 32.2 ships (`src/obs-version.h`; older OBS ships Qt 6.8 and won't load it).
 - **Per-source buffers from the raw callback.** `obs_source_get_audio_mix()` returns a source's
   `audio_output_buf` pointers; inside a track-1 raw callback the buffers hold exactly what the
   mixer just summed (volume, mute, push-to-talk, sync offset, balance, track bits already

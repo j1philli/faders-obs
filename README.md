@@ -11,7 +11,10 @@ transitions). Your Twitch stream is not touched.
 [latest release](https://github.com/j1philli/faders-obs/releases/latest), and get your key from the
 [Faders portal](https://faders.tv/portal/). Setup guide: [faders.tv/docs/streamer-setup](https://faders.tv/docs/streamer-setup/).
 
-- **Tools → Faders** opens the settings (OBS's own properties window, no custom UI code). Top to
+- **Tools → Faders** opens the Faders window (Qt Widgets, `src/ui/`): a window of its own, not a
+  dock, parented to OBS's main window and never modal, with a Close button and no OK or Cancel.
+  It remembers where it was. For now it holds **Open settings…**, which opens the settings
+  (OBS's own properties window, described next); the lanes replace that next. Top to
   bottom: a status card (connected as which channel, plan, how many viewers are mixing, or what's
   wrong and how to fix it, in the theme's colours; it redraws itself when the state changes),
   a callout for each problem with the stream and for an available update, **Send audio to
@@ -38,7 +41,7 @@ transitions). Your Twitch stream is not touched.
   itself from the sources' own audio (what OBS already applied: volume, mute, push-to-talk,
   sync offset, scene visibility, transitions) and sends Everything else = the streamed track
   minus the faders, so what viewers hear adds up to the stream exactly. Needs stereo 48 kHz
-  OBS audio (else the plugin doesn't run and says so) and OBS 30+. Assignments live with each
+  OBS audio (else the plugin doesn't run and says so). Assignments live with each
   source (private setting `faders_fader`), so they travel with the scene collection. A source
   whose audio turns up in Everything else although it was included (an oracle on the residual)
   is moved there for the session and reported.
@@ -68,7 +71,8 @@ transitions). Your Twitch stream is not touched.
 
 ## One plugin, two platforms
 
-Everything is shared C except the WebSocket transport (`src/ws.h`):
+Everything is shared code except the WebSocket transport (`src/ws.h`): C for the plugin, and
+Qt/C++ for Tools → Faders' window (`src/ui/`, against the Qt inside OBS):
 
 | | macOS | Windows |
 |---|---|---|
@@ -79,7 +83,9 @@ Everything is shared C except the WebSocket transport (`src/ws.h`):
 
 ## Install
 
-Download the installer for your platform from the
+Needs OBS 32.2 or newer (Tools → Faders is a Qt window built against the Qt 6.11 that OBS 32.2
+ships). An older OBS can't load it: its log says the faders module failed to load (Qt 6.8 lacks
+what the plugin uses), or, if it gets that far, the plugin logs that it needs OBS 32.2. Download the installer for your platform from the
 [latest release](https://github.com/j1philli/faders-obs/releases/latest) and run it, then restart
 OBS and open **Tools → Faders**:
 
@@ -103,24 +109,40 @@ OBS and open **Tools → Faders**:
 ## Build (macOS)
 
 ```sh
-./scripts/fetch-deps.sh     # OBS 32.2.2 (Apple + Intel releases), matching headers, SIMDe, static libopus
+./scripts/fetch-deps.sh     # OBS 32.2.2 (Apple + Intel releases), matching headers, SIMDe, static libopus, OBS's Qt
 ./scripts/build-macos.sh    # universal build/faders.plugin (+ arm64 headless test host); FADERS_INTEL=0 for arm64 only
 ./scripts/install-macos.sh  # → ~/Library/Application Support/obs-studio/plugins
 ./scripts/package-macos.sh  # → faders-obs-<version>-macos.pkg (signs/notarizes when MACOS_* are set; see the script)
 ```
 
-## Build (Windows x64, MSVC)
+The window links OBS's own Qt (obs-deps `2026-07-15`, Qt 6.11.1, `.deps/qt6-mac`); the plugin
+never ships Qt, it resolves to the copy inside OBS.app. Its tests (`test/qt`, Qt Test on the
+offscreen platform) build against the official Qt 6.11.1 base in `.deps/qt6-test`, since OBS's
+Qt has no QtTest:
 
-From a "Developer PowerShell for VS 2022":
-
-```powershell
-.\scripts\fetch-deps-windows.ps1              # OBS 32.2.2 DLLs → .lib, headers, static opus
-cmake -S . -B build -A x64; cmake --build build --config Release
-.\scripts\install-windows.ps1                 # (as admin) → %ProgramData%\obs-studio\plugins\faders
+```sh
+cmake -S test/qt -B build-qt -DCMAKE_PREFIX_PATH="$PWD/.deps/qt6-test" && cmake --build build-qt
+ctest --test-dir build-qt --output-on-failure
 ```
 
-Cross-compiling from macOS or Linux (how releases are built): `./scripts/cross-windows.sh` (MinGW-w64)
-→ `build-win/faders.dll`; `scripts/ci/check-windows-dll.py` verifies its exports and imports.
+## Build (Windows x64)
+
+OBS's Qt is built with MSVC, so the plugin must be MSVC-ABI: MinGW can't link it.
+
+Cross-compiling from macOS or Linux (how releases are built): `./scripts/cross-windows.sh` builds
+`build-win/faders.dll` with clang-cl and lld-link against the MSVC CRT and Windows SDK fetched by
+[xwin](https://github.com/Jake-Shadle/xwin) (Microsoft's license, accepted by the script), OBS's
+Qt for Windows, and the official Qt base for the build machine's `moc`. Needs clang, lld and llvm
+(`brew install llvm lld xwin` on macOS). `scripts/ci/check-windows-dll.py` then checks its exports,
+that it's MSVC-ABI, and that every OBS and Qt symbol it imports exists in OBS 32.2.2's DLLs.
+
+Natively, from a "Developer PowerShell for VS 2022" (not run in CI):
+
+```powershell
+.\scripts\fetch-deps-windows.ps1              # OBS 32.2.2 DLLs → .lib, OBS's Qt, headers, static opus
+cmake -S . -B build -A x64; cmake --build build --config Release --target faders
+.\scripts\install-windows.ps1                 # (as admin) → %ProgramData%\obs-studio\plugins\faders
+```
 
 Installer: `makensis -DVERSION=0.5.3 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.5.3-windows.exe installer/windows/faders.nsi`
 (NSIS 3, on Windows or Linux). The installer art in `installer/` is generated from the Faders
@@ -129,7 +151,7 @@ brand kit.
 CI runs on TeamCity (`scripts/ci/`): `teamcity-macos.sh` builds natively, runs the end-to-end
 test below against `test/mock-hub.mjs` and packages (`.pkg` + zip; on `main` also Developer ID
 signed and notarized). `teamcity-linux-cross.sh` (in `ubuntu:24.04`) cross-builds the Windows
-release with MinGW, checks the DLL statically and builds the `.exe` installer and zip; on `main`
+release with clang-cl and xwin, checks the DLL statically and builds the `.exe` installer and zip; on `main`
 it signs the DLL, installer and uninstaller with Azure Trusted Signing (`scripts/sign-windows.sh`).
 The signed `main` builds become a draft GitHub release, which is published by hand.
 
