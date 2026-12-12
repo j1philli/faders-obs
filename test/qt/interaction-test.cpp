@@ -176,6 +176,101 @@ private slots:
 	}
 
 	// ── Selecting several chips ─────────────────────────────────────────────────────────
+	void actionTargetsStayPut()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		w.resize(fdr::Window::designSize());
+		show(w);
+		auto *scroll = w.findChild<QScrollArea *>("lanesScroll");
+		auto *move = w.findChild<QAbstractButton *>("selectionMoveTo");
+		auto *rest = w.findChild<QAbstractButton *>("selectionToRest");
+		auto *deselect = w.findChild<QAbstractButton *>("selectionClear");
+		auto *undo = w.findChild<QAbstractButton *>("lanesUndo");
+		QVERIFY(scroll && move && rest && deselect && undo);
+		auto positions = [&] {
+			QCoreApplication::processEvents();
+			QList<QRect> rects;
+			for (QWidget *widget : QList<QWidget *>{scroll->viewport(), move, rest, deselect, undo})
+				rects << QRect(widget->mapTo(&w, QPoint()), widget->size());
+			return rects;
+		};
+		const auto idle = positions();
+		auto *arena = w.lane(1)->chip(uuid(b, "Arena crowd"));
+		QTest::mouseClick(arena, Qt::LeftButton);
+		QCOMPARE(positions(), idle);
+		QVERIFY(move->isEnabled() && rest->isEnabled() && deselect->isEnabled());
+		QVERIFY(!undo->isEnabled());
+		QTest::keyClick(arena, Qt::Key_A, Qt::ControlModifier);
+		QCOMPARE(positions(), idle);
+		QVERIFY(!w.moveSources(w.selectedChips(), QStringLiteral("f:Missing")));
+		QCOMPARE(positions(), idle);
+		QVERIFY(w.findChild<QLabel *>("feedback")->isVisible());
+		rest->click();
+		QCOMPARE(positions(), idle);
+		QVERIFY(undo->isEnabled() && !move->isEnabled() && !rest->isEnabled() && !deselect->isEnabled());
+		QVERIFY(undo->accessibleDescription().contains(QStringLiteral("3 sources")));
+		QTest::mouseClick(w.lane(0)->chip(uuid(b, "Mic")), Qt::LeftButton);
+		QCOMPARE(positions(), idle);
+		QVERIFY(undo->isEnabled() && move->isEnabled());
+		deselect->setFocus();
+		deselect->click();
+		QCOMPARE(positions(), idle);
+		QVERIFY(w.selectedChips().isEmpty());
+		QCOMPARE(QApplication::focusWidget(), w.lane(0)->chip(uuid(b, "Mic")));
+		undo->click();
+		QCOMPARE(positions(), idle);
+		QVERIFY(!undo->isEnabled());
+		QCOMPARE(w.lane(1)->count(), 3);
+		for (auto *button : {move, rest, deselect, undo})
+			QVERIFY(button->isVisible() && !button->isEnabled());
+	}
+
+	void longMoveKeepsTheViewportAndUndoTarget()
+	{
+		FakeBackend b;
+		basic(b);
+		b.sources[0].name = QString(180, QLatin1Char('W')) + QStringLiteral(" Mic");
+		fdr::Window w(&b);
+		w.resize(fdr::Window::designSize());
+		show(w);
+		auto *scroll = w.findChild<QScrollArea *>("lanesScroll");
+		auto *undo = w.findChild<QAbstractButton *>("lanesUndo");
+		auto *last = w.findChild<QLabel *>("lastMove");
+		QVERIFY(undo && undo->isVisible() && !undo->isEnabled());
+		const auto area = scroll->geometry();
+		QVERIFY(w.moveSources({b.sources[0].uuid}, QStringLiteral("f:Game")));
+		QTRY_VERIFY(!last->toolTip().isEmpty());
+		QVERIFY(last->toolTip().contains(b.sources[0].name));
+		QVERIFY(undo->toolTip().contains(b.sources[0].name));
+		QCOMPARE(scroll->geometry(), area);
+		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("f:Voice")));
+		QVERIFY(undo->accessibleDescription().contains(QStringLiteral("Spotify")));
+		undo->setFocus();
+		QTest::keyClick(undo, Qt::Key_Z, Qt::ControlModifier);
+		QCOMPARE(fader(b, "Spotify"), QStringLiteral("(rest)"));
+		QVERIFY(undo->accessibleDescription().contains(b.sources[0].name));
+		QCOMPARE(scroll->geometry(), area);
+	}
+
+	void paletteSelectionKeepsItsViewport()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		auto *p = w.sourcesPalette();
+		auto *list = p->view()->viewport();
+		const QSize size = list->size();
+		p->select({uuid(b, "Mic"), uuid(b, "Spotify")});
+		QCoreApplication::processEvents();
+		QCOMPARE(list->size(), size);
+		p->clearSelection();
+		QCoreApplication::processEvents();
+		QCOMPARE(list->size(), size);
+	}
+
 	void chipSelection()
 	{
 		FakeBackend b;
