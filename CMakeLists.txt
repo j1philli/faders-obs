@@ -6,7 +6,7 @@
 # Windows, scripts/cross-windows.sh to cross-compile the Windows DLL with clang-cl from macOS or
 # Linux).
 cmake_minimum_required(VERSION 3.24)
-project(faders VERSION 0.5.3 LANGUAGES C CXX)
+project(faders VERSION 0.6.0 LANGUAGES C CXX)
 # Plugin Manager metadata (OBS 32+ reads data/manifest.json): written from the project version so
 # it can't drift; committed so the installers, which package data/, always include it.
 configure_file("${CMAKE_SOURCE_DIR}/cmake/manifest.json.in" "${CMAKE_SOURCE_DIR}/data/manifest.json" @ONLY NEWLINE_STYLE UNIX)

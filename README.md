@@ -157,7 +157,7 @@ cmake -S . -B build -A x64; cmake --build build --config Release --target faders
 .\scripts\install-windows.ps1                 # (as admin) → %ProgramData%\obs-studio\plugins\faders
 ```
 
-Installer: `makensis -DVERSION=0.5.3 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.5.3-windows.exe installer/windows/faders.nsi`
+Installer: `makensis -DVERSION=0.6.0 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.6.0-windows.exe installer/windows/faders.nsi`
 (NSIS 3, on Windows or Linux). The installer art in `installer/` is generated from the Faders
 brand kit.
 
