@@ -9,7 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 // Minimal WebSocket client used by the uplink. One implementation per platform:
-// ws-apple.m (NSURLSessionWebSocketTask). Windows (WinHTTP) and Linux (libcurl) are TODO.
+// ws-apple.m (NSURLSessionWebSocketTask) and ws-win.c (WinHTTP).
 #pragma once
 #include <stdbool.h>
 #include <stddef.h>
@@ -36,6 +36,8 @@ fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callb
 bool fdr_ws_send_binary(fdr_ws_t *ws, const uint8_t *data, size_t len);
 // Queues a text message (heartbeats). Same return contract as fdr_ws_send_binary.
 bool fdr_ws_send_text(fdr_ws_t *ws, const char *text);
+// Interrupt blocking I/O before joining the sender. Safe during a send. Does not free.
+void fdr_ws_cancel(fdr_ws_t *ws);
 // Closes (if needed) and frees. No callbacks fire after this returns.
 void fdr_ws_destroy(fdr_ws_t *ws);
 

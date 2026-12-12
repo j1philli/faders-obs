@@ -24,10 +24,15 @@ struct fdr_ws {
 	wchar_t *url;
 	wchar_t *headers;
 
-	CRITICAL_SECTION handle_lock; // guards the HINTERNET handles against destroy()
+	CRITICAL_SECTION callback_lock; // gates callbacks into the uplink
 	CRITICAL_SECTION send_lock;   // WinHTTP allows one send at a time
 	HINTERNET session, connection, request, socket;
-	HANDLE thread;
+	HANDLE thread, stop, received, written;
+	volatile LONG users; // caller and receive thread
+	volatile LONG refs;  // users together, plus one per async WinHTTP context
+	WINHTTP_WEB_SOCKET_STATUS read_status;
+	char *input;
+	void *output; // both buffers live until completion or HANDLE_CLOSING
 
 	volatile LONG open;
 	volatile LONG closed;    // on_close already delivered
@@ -37,36 +42,92 @@ struct fdr_ws {
 static wchar_t *widen(const char *s)
 {
 	int n = MultiByteToWideChar(CP_UTF8, 0, s, -1, NULL, 0);
-	wchar_t *w = malloc(n * sizeof(wchar_t));
+	wchar_t *w = n ? malloc(n * sizeof(wchar_t)) : NULL;
+	if (!w)
+		return NULL;
 	MultiByteToWideChar(CP_UTF8, 0, s, -1, w, n);
 	return w;
+}
+
+// Last release can be a WinHTTP callback after the caller and worker left.
+// The callback never enters the uplink or waits for another WinHTTP operation.
+static void release(struct fdr_ws *ws)
+{
+	if (InterlockedDecrement(&ws->refs))
+		return;
+	if (ws->received)
+		CloseHandle(ws->received);
+	if (ws->written)
+		CloseHandle(ws->written);
+	if (ws->stop)
+		CloseHandle(ws->stop);
+	DeleteCriticalSection(&ws->callback_lock);
+	DeleteCriticalSection(&ws->send_lock);
+	free(ws->input);
+	free(ws->output);
+	free(ws->url);
+	free(ws->headers);
+	free(ws);
+}
+
+static void leave(struct fdr_ws *ws)
+{
+	// Neither side can start an operation once both users have left. Outstanding
+	// async operations keep their buffers and events through HANDLE_CLOSING.
+	if (InterlockedDecrement(&ws->users))
+		return;
+	HINTERNET handles[] = {ws->socket, ws->request, ws->connection, ws->session};
+	for (int i = 0; i < 4; i++)
+		if (handles[i])
+			WinHttpCloseHandle(handles[i]);
+	release(ws);
+}
+
+static void CALLBACK completed(HINTERNET handle, DWORD_PTR context, DWORD status, LPVOID info, DWORD size)
+{
+	(void)handle;
+	struct fdr_ws *ws = (struct fdr_ws *)context;
+	if (!ws)
+		return;
+	switch (status) {
+	case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+		release(ws);
+		break;
+	case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+		SetEvent(ws->stop);
+		break;
+	case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+	case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+		SetEvent(ws->received);
+		break;
+	case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+		if (!info || size < sizeof(ws->read_status)) {
+			SetEvent(ws->stop);
+			break;
+		}
+		ws->read_status = *(WINHTTP_WEB_SOCKET_STATUS *)info;
+		SetEvent(ws->received);
+		break;
+	case WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE:
+		SetEvent(ws->written);
+		break;
+	}
+}
+
+static bool wait_io(struct fdr_ws *ws, HANDLE event, DWORD timeout)
+{
+	HANDLE events[] = {ws->stop, event};
+	return WaitForMultipleObjects(2, events, FALSE, timeout) == WAIT_OBJECT_0 + 1;
 }
 
 static void fire_close_status(struct fdr_ws *ws, int http_status, const char *reason)
 {
 	InterlockedExchange(&ws->open, 0);
-	if (InterlockedCompareExchange(&ws->closed, 1, 0) != 0)
-		return;
-	if (!ws->destroyed && ws->cb.on_close)
+	SetEvent(ws->stop);
+	EnterCriticalSection(&ws->callback_lock);
+	if (!InterlockedExchange(&ws->closed, 1) && !ws->destroyed && ws->cb.on_close)
 		ws->cb.on_close(ws->param, http_status, reason);
-}
-
-static void fire_close(struct fdr_ws *ws, const char *reason)
-{
-	fire_close_status(ws, 0, reason);
-}
-
-// Stores a freshly created handle unless destroy() already ran; then closes it instead.
-static bool keep_handle(struct fdr_ws *ws, HINTERNET *slot, HINTERNET h)
-{
-	EnterCriticalSection(&ws->handle_lock);
-	bool ok = h && !ws->destroyed;
-	if (ok)
-		*slot = h;
-	LeaveCriticalSection(&ws->handle_lock);
-	if (h && !ok)
-		WinHttpCloseHandle(h);
-	return ok;
+	LeaveCriticalSection(&ws->callback_lock);
 }
 
 static DWORD WINAPI run(LPVOID param)
@@ -83,8 +144,8 @@ static DWORD WINAPI run(LPVOID param)
 	uc.dwUrlPathLength = 2048;
 	uc.dwExtraInfoLength = (DWORD)-1; // query string, appended to the path below
 	if (!WinHttpCrackUrl(ws->url, 0, 0, &uc)) {
-		fire_close(ws, "invalid server URL");
-		return 0;
+		snprintf(reason, sizeof(reason), "invalid server URL");
+		goto done;
 	}
 	wchar_t target[4096];
 	_snwprintf(target, 4096, L"%s%.*s", path, (int)uc.dwExtraInfoLength, uc.lpszExtraInfo ? uc.lpszExtraInfo : L"");
@@ -93,22 +154,28 @@ static DWORD WINAPI run(LPVOID param)
 
 	wchar_t agent[64];
 	_snwprintf(agent, 64, L"faders-obs/%hs", FDR_VERSION_STR);
-	if (!keep_handle(ws, &ws->session, WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0)))
+	ws->session = WinHttpOpen(agent, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, WINHTTP_FLAG_ASYNC);
+	// Idle WebSockets have no receive deadline. Bound just the HTTP handshake
+	// with our cancellable waits, independent of timeout inheritance on upgrade.
+	if (!ws->session || !WinHttpSetTimeouts(ws->session, 10000, 10000, 10000, 0))
 		goto done;
-	// Connect/send/headers time out; WebSocket receives wait indefinitely (the hub is quiet).
-	WinHttpSetTimeouts(ws->session, 10000, 10000, 10000, 0);
-	if (!keep_handle(ws, &ws->connection, WinHttpConnect(ws->session, host, uc.nPort, 0)))
+	if (WinHttpSetStatusCallback(ws->session, completed, WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS | WINHTTP_CALLBACK_FLAG_HANDLES, 0) == WINHTTP_INVALID_STATUS_CALLBACK)
 		goto done;
-	if (!keep_handle(ws, &ws->request,
-			 WinHttpOpenRequest(ws->connection, L"GET", target, NULL, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
-					    secure ? WINHTTP_FLAG_SECURE : 0)))
+	ws->connection = WinHttpConnect(ws->session, host, uc.nPort, 0);
+	if (!ws->connection)
 		goto done;
+	ws->request = WinHttpOpenRequest(ws->connection, L"GET", target, NULL, WINHTTP_NO_REFERER,
+					 WINHTTP_DEFAULT_ACCEPT_TYPES, secure ? WINHTTP_FLAG_SECURE : 0);
+	DWORD_PTR context = (DWORD_PTR)ws;
+	if (!ws->request || !WinHttpSetOption(ws->request, WINHTTP_OPTION_CONTEXT_VALUE, &context, sizeof(context)))
+		goto done;
+	InterlockedIncrement(&ws->refs); // request
 	if (!WinHttpSetOption(ws->request, WINHTTP_OPTION_UPGRADE_TO_WEB_SOCKET, NULL, 0))
 		goto done;
 	if (!WinHttpSendRequest(ws->request, ws->headers ? ws->headers : WINHTTP_NO_ADDITIONAL_HEADERS, (DWORD)-1L,
-				WINHTTP_NO_REQUEST_DATA, 0, 0, 0) ||
-	    !WinHttpReceiveResponse(ws->request, NULL)) {
-		snprintf(reason, sizeof(reason), "could not reach server (WinHTTP error %lu)", GetLastError());
+				WINHTTP_NO_REQUEST_DATA, 0, 0, context) || !wait_io(ws, ws->received, 10000) ||
+	    !WinHttpReceiveResponse(ws->request, NULL) || !wait_io(ws, ws->received, 10000)) {
+		snprintf(reason, sizeof(reason), "could not reach server");
 		goto done;
 	}
 
@@ -121,26 +188,39 @@ static DWORD WINAPI run(LPVOID param)
 		rejected = status >= 400 && status < 600 ? (int)status : 0;
 		goto done;
 	}
-	if (!keep_handle(ws, &ws->socket, WinHttpWebSocketCompleteUpgrade(ws->request, 0)))
+	ws->socket = WinHttpWebSocketCompleteUpgrade(ws->request, context);
+	if (!ws->socket)
 		goto done;
+	InterlockedIncrement(&ws->refs); // upgraded WebSocket
 
-	InterlockedExchange(&ws->open, 1);
-	if (!ws->destroyed && ws->cb.on_open)
-		ws->cb.on_open(ws->param);
+	EnterCriticalSection(&ws->callback_lock);
+	if (!ws->destroyed) {
+		InterlockedExchange(&ws->open, 1);
+		if (ws->cb.on_open)
+			ws->cb.on_open(ws->param);
+	}
+	LeaveCriticalSection(&ws->callback_lock);
 
-	// Receive loop: the hub only sends small JSON text messages.
+	// The receive loop owns input between completions. On cancellation it
+	// stays allocated until WinHTTP lets go of the WebSocket.
 	size_t cap = 4096, len = 0;
-	char *buf = malloc(cap);
-	for (;;) {
-		DWORD read = 0;
-		WINHTTP_WEB_SOCKET_BUFFER_TYPE type;
-		if (len + 1024 > cap)
-			buf = realloc(buf, cap *= 2);
-		DWORD err = WinHttpWebSocketReceive(ws->socket, buf + len, (DWORD)(cap - len - 1), &read, &type);
-		if (err != NO_ERROR) {
-			snprintf(reason, sizeof(reason), "connection lost (WinHTTP error %lu)", err);
+	ws->input = malloc(cap);
+	while (ws->input && !ws->destroyed) {
+		if (len + 1024 > cap) {
+			if (cap >= (1 << 20))
+				break;
+			char *next = realloc(ws->input, cap * 2);
+			if (!next)
+				break;
+			ws->input = next;
+			cap *= 2;
+		}
+		if (WinHttpWebSocketReceive(ws->socket, ws->input + len, (DWORD)(cap - len - 1), NULL, NULL) != NO_ERROR ||
+		    !wait_io(ws, ws->received, INFINITE)) {
+			snprintf(reason, sizeof(reason), "connection lost");
 			break;
 		}
+		WINHTTP_WEB_SOCKET_BUFFER_TYPE type = ws->read_status.eBufferType;
 		if (type == WINHTTP_WEB_SOCKET_CLOSE_BUFFER_TYPE) {
 			USHORT code = 0;
 			DWORD rlen = 0;
@@ -148,21 +228,23 @@ static DWORD WINAPI run(LPVOID param)
 			snprintf(reason, sizeof(reason), "closed by server (%u)", code);
 			break;
 		}
-		len += read;
+		len += ws->read_status.dwBytesTransferred;
 		if (type == WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE) {
-			buf[len] = 0;
+			ws->input[len] = 0;
+			EnterCriticalSection(&ws->callback_lock);
 			if (!ws->destroyed && ws->cb.on_text)
-				ws->cb.on_text(ws->param, buf);
+				ws->cb.on_text(ws->param, ws->input);
+			LeaveCriticalSection(&ws->callback_lock);
 			len = 0;
 		} else if (type == WINHTTP_WEB_SOCKET_BINARY_MESSAGE_BUFFER_TYPE) {
 			len = 0; // not used by the protocol
 		}
 		// *_FRAGMENT_BUFFER_TYPE: keep accumulating.
 	}
-	free(buf);
 
 done:
 	fire_close_status(ws, rejected, reason);
+	leave(ws);
 	return 0;
 }
 
@@ -178,6 +260,8 @@ fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callb
 		return NULL;
 
 	struct fdr_ws *ws = calloc(1, sizeof(*ws));
+	if (!ws)
+		return NULL;
 	ws->cb = *cb;
 	ws->param = param;
 	ws->url = widen(http_url);
@@ -186,26 +270,44 @@ fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callb
 		snprintf(h, sizeof(h), "Authorization: Bearer %s\r\n", bearer);
 		ws->headers = widen(h);
 	}
-	InitializeCriticalSection(&ws->handle_lock);
+	InitializeCriticalSection(&ws->callback_lock);
 	InitializeCriticalSection(&ws->send_lock);
-	ws->thread = CreateThread(NULL, 0, run, ws, 0, NULL);
+	ws->users = 2;
+	ws->refs = 1;
+	ws->stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+	ws->received = CreateEventW(NULL, FALSE, FALSE, NULL);
+	ws->written = CreateEventW(NULL, FALSE, FALSE, NULL);
+	if (ws->stop && ws->received && ws->written && ws->url && (!bearer || !*bearer || ws->headers))
+		ws->thread = CreateThread(NULL, 0, run, ws, 0, NULL);
+	if (!ws->thread) {
+		release(ws);
+		return NULL;
+	}
 	return ws;
 }
 
 static bool ws_send(fdr_ws_t *ws, WINHTTP_WEB_SOCKET_BUFFER_TYPE type, const void *data, size_t len)
 {
-	if (!ws || !ws->open)
+	if (!ws || ws->destroyed || !ws->open || len > MAXDWORD)
 		return false;
 	EnterCriticalSection(&ws->send_lock);
-	DWORD err = WinHttpWebSocketSend(ws->socket, type, (PVOID)data, (DWORD)len);
-	LeaveCriticalSection(&ws->send_lock);
-	if (err != NO_ERROR) {
-		char reason[96];
-		snprintf(reason, sizeof(reason), "send failed (WinHTTP error %lu)", err);
-		fire_close(ws, reason);
-		return false;
+	bool ok = false;
+	if (!ws->destroyed && ws->open && !ws->output) {
+		ws->output = malloc(len ? len : 1);
+		if (ws->output) {
+			memcpy(ws->output, data, len);
+			ok = WinHttpWebSocketSend(ws->socket, type, ws->output, (DWORD)len) == NO_ERROR &&
+			     wait_io(ws, ws->written, 10000);
+			if (ok) {
+				free(ws->output);
+				ws->output = NULL;
+			}
+		}
 	}
-	return true;
+	LeaveCriticalSection(&ws->send_lock);
+	if (!ok)
+		fire_close_status(ws, 0, "send failed");
+	return ok;
 }
 
 bool fdr_ws_send_binary(fdr_ws_t *ws, const uint8_t *data, size_t len)
@@ -218,31 +320,24 @@ bool fdr_ws_send_text(fdr_ws_t *ws, const char *text)
 	return ws_send(ws, WINHTTP_WEB_SOCKET_UTF8_MESSAGE_BUFFER_TYPE, text, strlen(text));
 }
 
+void fdr_ws_cancel(fdr_ws_t *ws)
+{
+	if (!ws || InterlockedExchange(&ws->destroyed, 1))
+		return;
+	InterlockedExchange(&ws->open, 0);
+	SetEvent(ws->stop); // wakes both send and receive without closing a handle under either call
+}
+
 void fdr_ws_destroy(fdr_ws_t *ws)
 {
 	if (!ws)
 		return;
-	InterlockedExchange(&ws->destroyed, 1);
-	InterlockedExchange(&ws->open, 0);
-	// Closing the handles aborts a blocking connect or receive on the worker thread.
-	EnterCriticalSection(&ws->handle_lock);
-	HINTERNET handles[] = {ws->socket, ws->request, ws->connection, ws->session};
-	for (int i = 0; i < 4; i++)
-		if (handles[i])
-			WinHttpCloseHandle(handles[i]);
-	ws->socket = ws->request = ws->connection = ws->session = NULL;
-	LeaveCriticalSection(&ws->handle_lock);
-
-	if (WaitForSingleObject(ws->thread, 15000) != WAIT_OBJECT_0) {
-		// Thread still stuck in WinHTTP: leak rather than free memory it may touch.
-		return;
-	}
+	fdr_ws_cancel(ws);
+	// The uplink joins its sender before destroy. Drain callbacks, then bound
+	// the worker wait. A late worker owns its state and cannot enter the owner.
+	EnterCriticalSection(&ws->callback_lock);
+	LeaveCriticalSection(&ws->callback_lock);
+	WaitForSingleObject(ws->thread, 2000);
 	CloseHandle(ws->thread);
-	EnterCriticalSection(&ws->send_lock); // no send in flight
-	LeaveCriticalSection(&ws->send_lock);
-	DeleteCriticalSection(&ws->send_lock);
-	DeleteCriticalSection(&ws->handle_lock);
-	free(ws->url);
-	free(ws->headers);
-	free(ws);
+	leave(ws);
 }

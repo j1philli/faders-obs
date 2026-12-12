@@ -68,7 +68,9 @@ enum fdr_split_gate fdr_split_gate(const struct fdr_account *a, const struct fdr
 {
 	if (!a || !fdr_plan_has_split(a->plan))
 		return FDR_SPLIT_GATE_PLAN;
-	if (!a->twitch || !a->youtube)
+	if (!a->twitch && a->youtube)
+		return FDR_SPLIT_GATE_TWITCH;
+	if (!a->youtube)
 		return FDR_SPLIT_GATE_YOUTUBE;
 	// Another fader has it (only one that still exists counts).
 	if (has_split(split) && !same_name(split, fader) && fdr_place_find(faders, split) >= 0)
@@ -83,6 +85,8 @@ const char *fdr_split_gate_text(enum fdr_split_gate g)
 		return "";
 	case FDR_SPLIT_GATE_PLAN:
 		return "Needs Pro or Studio";
+	case FDR_SPLIT_GATE_TWITCH:
+		return "Connect Twitch to use this";
 	case FDR_SPLIT_GATE_YOUTUBE:
 		return "Connect YouTube to use this";
 	case FDR_SPLIT_GATE_OTHER:
@@ -99,6 +103,8 @@ enum fdr_split_reject fdr_split_check_tick(const struct fdr_account *a, const st
 	switch (fdr_split_gate(a, faders, split, fader)) {
 	case FDR_SPLIT_GATE_PLAN:
 		return FDR_SPLIT_REJECT_PLAN;
+	case FDR_SPLIT_GATE_TWITCH:
+		return FDR_SPLIT_REJECT_TWITCH;
 	case FDR_SPLIT_GATE_YOUTUBE:
 		return FDR_SPLIT_REJECT_YOUTUBE;
 	case FDR_SPLIT_GATE_OTHER:
@@ -179,6 +185,8 @@ const char *fdr_split_reject_name(enum fdr_split_reject r)
 		return "ok";
 	case FDR_SPLIT_REJECT_PLAN:
 		return "plan";
+	case FDR_SPLIT_REJECT_TWITCH:
+		return "twitch";
 	case FDR_SPLIT_REJECT_YOUTUBE:
 		return "youtube";
 	case FDR_SPLIT_REJECT_OTHER:
@@ -206,7 +214,9 @@ void fdr_split_evaluate(const struct fdr_split_input *in, struct fdr_split_state
 		out->why = FDR_SPLIT_LOCKED;
 	else if (!fdr_plan_has_split(in->account.plan))
 		out->why = FDR_SPLIT_PLAN;
-	else if (!in->account.twitch || !in->account.youtube)
+	else if (!in->account.twitch && in->account.youtube)
+		out->why = FDR_SPLIT_NO_TWITCH;
+	else if (!in->account.youtube)
 		out->why = FDR_SPLIT_NO_YOUTUBE;
 	else if (!in->twitch_source)
 		out->why = FDR_SPLIT_NO_TWITCH_SOURCE;
@@ -234,6 +244,8 @@ const char *fdr_split_why_name(enum fdr_split_why w)
 		return "locked";
 	case FDR_SPLIT_PLAN:
 		return "plan";
+	case FDR_SPLIT_NO_TWITCH:
+		return "no twitch";
 	case FDR_SPLIT_NO_YOUTUBE:
 		return "no youtube";
 	case FDR_SPLIT_NO_TWITCH_SOURCE:

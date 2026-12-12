@@ -27,29 +27,12 @@ npm ci --no-audit --no-fund
 ./scripts/fetch-deps.sh
 ./scripts/build-macos.sh # universal plugin (arm64 + x86_64) and the arm64 headless host
 
-ctest --test-dir build -R panel-enumeration --output-on-failure
-# Placement: nothing is placed for you; moves are checked; the window follows the sources
-# (test/placement-unit.c, test/placement.c: no hub, no audio).
-ctest --test-dir build -R '^placement-' --output-on-failure || { echo "##teamcity[buildProblem description='faders-placement: a source was placed wrongly']"; exit 1; }
-# The split fader: model, golden stems/status JSON, and Tools → Faders (test/split-unit.c, test/split.c).
-ctest --test-dir build -R '^split-' --output-on-failure || { echo "##teamcity[buildProblem description='split fader: a model, window or wire check failed']"; exit 1; }
-# Debug report: redaction table, log ring, golden reports, fail closed (no hub, never uploaded).
-ctest --test-dir build -R '^debug-' --output-on-failure || { echo "##teamcity[buildProblem description='debug report: a redaction, log ring or report check failed']"; exit 1; }
-# The duplicate warning's three-window rule, tick by tick (test/oracle-streak.c: no audio thread, no clock).
-ctest --test-dir build -R oracle-streak --output-on-failure
-# A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c: the uplink, no clock).
-ctest --test-dir build -R uplink-timeline --output-on-failure || { echo "##teamcity[buildProblem description='uplink: a layout change moved the stems in time']"; exit 1; }
+# Run all registered tests, including every settings migration and panel listing.
+ctest --test-dir build --output-on-failure --no-tests=error
 
 # libobs behaviour the virtual mixer relies on (PROTOCOL.md "Virtual mixer"): every check must pass.
 build/faders-mixcheck > mixcheck.log 2>&1 || { grep -E "^(PASS|FAIL|SKIP)" mixcheck.log; echo "##teamcity[buildProblem description='faders-mixcheck: a libobs mixer assumption failed']"; exit 1; }
 grep -E "^(PASS|FAIL|SKIP)" mixcheck.log
-
-# Tools → Faders lists every source on each fader (test/panel-listing-*.c: no hub, no audio).
-for t in build/faders-panel-listing-*; do "$t" 2>/dev/null | grep -E "^(PASS|FAIL)" || { echo "##teamcity[buildProblem description='$(basename "$t"): a fader's sources are listed wrongly']"; exit 1; }; done
-
-# Source identity: kinds, renames, duplicate/unicode/long names list once, where the mixer plays them (test/identity.c).
-build/faders-identity > identity.log 2>&1 || { grep -E "^(PASS|FAIL)" identity.log; echo "##teamcity[buildProblem description='faders-identity: the dialog and the mixer disagree about a source']"; exit 1; }
-grep -E "^(PASS|FAIL)" identity.log
 
 # The hub's update notice is kept in the settings (test/update-notice.mjs runs its own mock hub).
 node test/update-notice.mjs
@@ -57,11 +40,7 @@ node test/resume-backlog.mjs
 node test/status-name.mjs # a mismatched source's name reaches the hub as valid JSON and UTF-8
 
 # Transport shutdown: once fdr_ws_destroy() returns, no callback is running (test/wstest.c).
-node test/ws-flood.mjs --port "$((PORT + 4))" > ws-flood.log 2>&1 &
-FLOOD=$!
-for _ in $(seq 1 30); do curl -s "localhost:$((PORT + 4))/health" | grep -q ok && break; sleep 1; done
-build/faders-wstest "ws://127.0.0.1:$((PORT + 4))" 100 || { kill $FLOOD 2>/dev/null; echo "##teamcity[buildProblem description='faders-wstest: a callback ran after the socket was destroyed']"; exit 1; }
-kill $FLOOD 2>/dev/null || true
+node test/ws-flood.mjs --test build/faders-wstest
 
 node test/mock-hub.mjs --port "$PORT" > hub.log 2>&1 &
 HUB=$!
@@ -70,7 +49,7 @@ trap 'kill $HUB ${HOST:-} 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -s "localhost:$PORT/health" | grep -q ok && break; sleep 1; done
 
 M="$PWD/test/media"
-build/faders-headless "ws://127.0.0.1:$PORT/ingest/ci_channel" wrong-key "$M/voice.wav" "$M/game.wav" "$M/music.wav" 5 > host-badkey.log 2>&1 || true
+build/faders-headless "ws://127.0.0.1:$PORT/ingest/ci_channel" wrong-key "$M/voice.wav" "$M/game.wav" "$M/music.wav" 5 > host-badkey.log 2>&1
 grep -q "HTTP 401" host-badkey.log || { echo "##teamcity[buildProblem description='wrong key was not rejected with HTTP 401']"; exit 1; }
 grep -q "Plugin key not accepted" host-badkey.log || { echo "##teamcity[buildProblem description='the status did not say the key was not accepted']"; exit 1; }
 
@@ -80,7 +59,8 @@ build/faders-headless "ws://127.0.0.1:$PORT/ingest/ci_channel" dev-token "$M/voi
 HOST=$!
 sleep 6
 node test/plugin-listener.mjs --server "ws://127.0.0.1:$PORT" --channel ci_channel --seconds 15 --stems 4 --names "Voice,Game,Music,rest"
-wait $HOST || true
+wait "$HOST"
+HOST=""
 grep -q "Connected as ci_channel" host.log || { echo "##teamcity[buildProblem description='the status did not name the channel from the hub hello']"; exit 1; }
 
 # ...and carries a source that is in no fader.
@@ -88,7 +68,8 @@ FADERS_EXTRA_WAV="$M/voice.wav" build/faders-headless "ws://127.0.0.1:$PORT/inge
 HOST=$!
 sleep 6
 node test/plugin-listener.mjs --server "ws://127.0.0.1:$PORT" --channel ci_channel --seconds 15 --stems 4 --names "Voice,Game,Music,rest" --rest-audible
-wait $HOST || true
+wait "$HOST"
+HOST=""
 grep -q '"mixMismatch"' hub.log && { echo "##teamcity[buildProblem description='mixMismatch reported although every fader source is on the streamed track']"; exit 1; }
 
 # Every case of the mixing matrix through the real plugin (test/mixtest.c), then the wire with
@@ -103,17 +84,19 @@ build/faders-mixtest "ws://127.0.0.1:$PORT/ingest/mix_wire" dev-token wire > mix
 HOST=$!
 sleep 5
 node test/plugin-listener.mjs --server "ws://127.0.0.1:$PORT" --channel mix_wire --seconds 12 --stems 5 --names "Voice,Game,Music,Discord,rest" --rest-audible
-wait $HOST || true
+wait "$HOST"
+HOST=""
 
 # The plan's allowance folds extra faders into Everything else (mock hub: maxStems 2).
 F_PORT=$((PORT + 2))
 node test/mock-hub.mjs --port "$F_PORT" --kbps 128 --max-stems 2 > hub-fold.log 2>&1 &
 FHUB=$!
-trap 'kill $HUB $FHUB ${HOST:-} 2>/dev/null || true' EXIT
+trap 'kill $HUB ${FHUB:-} ${HOST:-} 2>/dev/null || true' EXIT
 for _ in $(seq 1 30); do curl -s "localhost:$F_PORT/health" | grep -q ok && break; sleep 1; done
 build/faders-mixtest "ws://127.0.0.1:$F_PORT/ingest/mix_fold" dev-token fold > mixtest-fold.log 2>&1 || { grep -E "^(PASS|FAIL|SKIP)" mixtest-fold.log; echo "##teamcity[buildProblem description='faders-mixtest: the plan cap did not fold faders']"; exit 1; }
 grep -E "^(PASS|FAIL|SKIP)" mixtest-fold.log
 kill $FHUB 2>/dev/null || true
+FHUB=""
 
 # The split fader's mixing and wire through the real plugin (test/split-mix.mjs runs its own mock hubs).
 node test/split-mix.mjs || { echo "##teamcity[buildProblem description='split fader: a mixing or wire check failed']"; exit 1; }
@@ -128,6 +111,8 @@ build/faders-headless "ws://127.0.0.1:$Q_PORT/ingest/ci_channel" dev-token "$M/v
 QHOST=$!
 sleep 6
 node test/plugin-listener.mjs --server "ws://127.0.0.1:$Q_PORT" --channel ci_channel --seconds 15 --kbps 256 --stems 4
+wait "$QHOST"
+QHOST=""
 
 rm -f faders-obs-*-macos.zip faders-obs-*-macos.pkg # earlier versions' installers stay in the checkout
 ./scripts/package-macos.sh

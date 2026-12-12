@@ -228,7 +228,7 @@ static bool find_cb(void *param, obs_source_t *src)
 	return true;
 }
 
-bool fdr_splitmix_refresh(fdr_splitmix_t *s)
+bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wire)
 {
 	if (!s)
 		return false;
@@ -262,10 +262,7 @@ bool fdr_splitmix_refresh(fdr_splitmix_t *s)
 	s->twitch = twitch;
 	s->youtube = youtube;
 	s->max_faders = max_faders;
-	const char *names[FDR_MAX_FADERS];
-	for (int i = 0; i < s->n_wire; i++)
-		names[i] = s->names[i];
-	struct fdr_fader_list list = {names, s->n_wire, s->n_wire};
+	struct fdr_fader_list list = {names, n_wire, n_wire};
 	struct fdr_split_input in = {&list, s->fader, s->youtube_track, {s->plan, twitch, youtube}, f.tw != NULL, f.yt != NULL, max_faders};
 	struct fdr_split_state state;
 	fdr_split_evaluate(&in, &state);
@@ -614,7 +611,7 @@ static void on_youtube(void *param, size_t mix_idx, struct audio_data *data)
 	release_all(rel, n_rel);
 }
 
-bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems, int n, const float *trk_l, const float *trk_r, float track_peak, bool fading, bool hold)
+bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems, int n, const float *trk_l, const float *trk_r, float track_peak, bool fading, bool hold, obs_source_t **held, int *n_held)
 {
 	if (!s)
 		return false;
@@ -630,10 +627,8 @@ bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems
 		if (s->pending)
 			finalize_pending(s, false);
 		finalize(s, ts, stems, n, trk_l, trk_r, track_peak, fading, hold, false);
-		obs_source_t *rel[2];
-		int n_rel = take_release(s, rel);
+		*n_held += take_release(s, held + *n_held);
 		pthread_mutex_unlock(&s->mu);
-		release_all(rel, n_rel);
 		return true;
 	}
 	// A tick still waiting means YouTube's track never came for it: send it without.
@@ -653,10 +648,8 @@ bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems
 		s->pend_hold = hold;
 		s->pending = true;
 	}
-	obs_source_t *rel[2];
-	int n_rel = take_release(s, rel);
+	*n_held += take_release(s, held + *n_held);
 	pthread_mutex_unlock(&s->mu);
-	release_all(rel, n_rel);
 	return true;
 }
 

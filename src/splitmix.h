@@ -38,7 +38,7 @@ void fdr_splitmix_set_stream_track(fdr_splitmix_t *s, int stream_track);
 // Rebuild, before the mixer collects its sources: finds the split fader's sources, reads the
 // account from the hub's hello, decides whether the split is on, taps or untaps the YouTube track.
 // True when the stem layout must be announced again.
-bool fdr_splitmix_refresh(fdr_splitmix_t *s);
+bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wire);
 // Whether the mixer leaves this source out of its faders (it then plays in Twitch's Everything
 // else): the split fader's YouTube source, and anything else saved on the split fader besides its
 // Twitch source. Mixer lock held.
@@ -53,7 +53,7 @@ bool fdr_splitmix_poll(fdr_splitmix_t *s);
 // else) from the streamed track (planar trk_l/trk_r). True: the split's layout is on the wire and
 // this pushes the tick (with F@youtube and EE@youtube); false: the mixer pushes as before.
 // fading: a transition is being modelled; hold: the oracle takes no evidence now.
-bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems, int n, const float *trk_l, const float *trk_r, float track_peak, bool fading, bool hold);
+bool fdr_splitmix_tick(fdr_splitmix_t *s, uint64_t ts, const float *const *stems, int n, const float *trk_l, const float *trk_r, float track_peak, bool fading, bool hold, obs_source_t **held, int *n_held);
 // Test hook: the split's state and, since the last call, each platform's layers (RMS), how much
 // of each platform's music leaked into the other's Everything else, and each platform's oracle
 // error (max |track − Σ its layers|). Resets the window.

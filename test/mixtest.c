@@ -955,12 +955,22 @@ int main(int argc, char **argv)
 		obs_transition_set(tr, obs_scene_get_source(many));
 	else
 		obs_set_output_source(0, obs_scene_get_source(many));
-	window(1500, 2000);
+	// Keep rebuilding a large scene while measuring the entire callback, including
+	// time blocked on the snapshot lock.
+	os_sleep_ms(1500);
+	reset_stats();
+	for (int i = 0; i < 100; i++) {
+		calldata_t cd = {0};
+		call("faders_rebuild", &cd);
+		calldata_free(&cd);
+		os_sleep_ms(20);
+	}
+	fetch_stats();
 	double p99 = num_after(stats, "\"p99\":"), p50 = num_after(stats, "\"p50\":"), mx = num_after(stats, "\"max\":");
 	// Budget per 21 ms tick with two dozen sources (gating, per-sample gains, summing, residual,
 	// oracle and the test's own level sums): p50 under 100 µs, p99 under 500 µs (2.4 % of the
 	// audio thread; the tail is scheduling noise on a shared CI machine).
-	result(p50 < 100.0 && p99 < 500.0 && rest_dbfs() < -60.0, "10 CPU: two dozen sources, per-tick work", "p50 %.0f µs, p99 %.0f µs, max %.0f µs; rest %.1f dBFS", p50, p99, mx, rest_dbfs());
+	result(p50 < 100.0 && p99 < 500.0 && rest_dbfs() < -60.0, "10 CPU: two dozen sources, per-tick work", "p50 %.0f µs, p99 %.0f µs, max %.0f µs, lock wait max %.0f µs; rest %.1f dBFS", p50, p99, mx, num_after(stats, "\"max_wait\":"), rest_dbfs());
 
 	// ── 11: the same audio from a second source: a warning, nothing moved ───────────────
 	// Two sources playing identical audio, one on a fader and one unassigned (a capture of the

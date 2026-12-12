@@ -72,6 +72,7 @@ struct chunk {
 struct pending_layout {
 	int n, n_rest;
 	char names[MAX_STEMS][FDR_STEM_NAME_MAX];
+	char carriers[MAX_STEMS][FDR_STEM_NAME_MAX]; // current assignment names, independent of wire labels
 	char ids[MAX_STEMS][8];
 	enum fdr_platform platforms[MAX_STEMS];
 	uint64_t from; // the first frame (pushed count) in this layout
@@ -92,12 +93,13 @@ struct fdr_uplink {
 	uint64_t consumed; // stereo frames the worker has taken out of them
 	// The layouts the mixer switched to that the wire hasn't yet, each from the frame it starts at
 	// (oldest first). The wire changes layout only between chunks: until then a new layout's audio
-	// fills the chunk in progress, each stem from the new stem with the same name, platform and role.
+	// fills the chunk in progress using assignment names, platforms and roles.
 	struct pending_layout pending[MAX_PENDING];
 	int n_pending;
 	int n_push, push_rest; // the newest layout: stems the mixer pushes, rest stems among them
 	int n_stems; // stems on the wire (the chunk being encoded and the last list announced)
 	char names[MAX_STEMS][FDR_STEM_NAME_MAX];
+	char carriers[MAX_STEMS][FDR_STEM_NAME_MAX]; // current assignment names, independent of wire labels
 	bool rest_last; // the last stem is "Everything else"
 	// The split fader (PROTOCOL-SPLIT.md §2): each stem's platform, the split group's id, and how
 	// many "Everything else" stems end the list (2 while split: Twitch's, then YouTube's).
@@ -115,6 +117,10 @@ struct fdr_uplink {
 	int16_t packet_len[MAX_STEMS][FRAMES_PER_CHUNK];
 	float chunk_peak[MAX_STEMS];
 	int frames_in_chunk;
+	bool chunk_failed;
+	// Encoder worker scratch. Keep this off the thread stack and private to this uplink.
+	float pcm[MAX_STEMS][FRAME_SAMPLES * CHANNELS];
+	float in[MAX_STEMS][FRAME_SAMPLES * CHANNELS];
 	uint32_t layout_gen; // bumped (locked) whenever the stem list changes; a chunk never mixes layouts
 	uint32_t announced_gen; // the layout the hub was last told (valid while !stems_dirty)
 	uint32_t chunk_gen;  // worker: the layout the chunk in progress was started with
@@ -152,6 +158,7 @@ struct fdr_uplink {
 	bool stream_status_dirty; // tell the hub (again): changed, or reconnected
 
 	pthread_t thread;
+	bool stopping;
 	os_event_t *stop_event;
 };
 
@@ -202,7 +209,7 @@ static int carrier(const struct fdr_uplink *u, int s, const struct pending_layou
 	int best = -1, best_score = 0;
 	bool rest = s >= u->n_stems - u->n_rest;
 	for (int j = 0; j < to->n; j++) {
-		if ((j >= to->n - to->n_rest) != rest || astrcmpi(to->names[j], u->names[s]) != 0)
+		if ((j >= to->n - to->n_rest) != rest || astrcmpi(to->carriers[j], u->carriers[s]) != 0)
 			continue;
 		enum fdr_platform a = u->platforms[s], b = to->platforms[j];
 		int score = a == b ? 3 : (a == FDR_PLATFORM_TWITCH || b == FDR_PLATFORM_TWITCH) && (a == FDR_PLATFORM_ALL || b == FDR_PLATFORM_ALL) ? 2 : (a == FDR_PLATFORM_ALL || b == FDR_PLATFORM_ALL) ? 1 : 0;
@@ -371,6 +378,7 @@ static void on_open(void *param)
 	u->status.failure[0] = 0;
 	u->status.rejected_status = 0;
 	u->status.ever_connected = true;
+	u->status.layout_rejected = false;
 	u->stream_status_dirty = true; // a (re)connected hub hasn't heard it
 	u->stems_dirty = true;
 	pthread_mutex_unlock(&u->mu);
@@ -400,6 +408,10 @@ static void on_text(void *param, const char *text)
 			if (u->update_available)
 				u->update_available(latest);
 		}
+	} else if (!strcmp(type, "stems-result")) {
+		pthread_mutex_lock(&u->mu);
+		u->status.layout_rejected = !obs_data_get_bool(message, "accepted");
+		pthread_mutex_unlock(&u->mu);
 	} else if (!strcmp(type, "quality")) {
 		long long kbps = obs_data_get_int(message, "kbps");
 		long long m = obs_data_get_int(message, "maxStems");
@@ -518,6 +530,12 @@ static void flush(struct fdr_uplink *u)
 static void maintain_connection(struct fdr_uplink *u, uint64_t now)
 {
 	pthread_mutex_lock(&u->mu);
+	// Once stopping is set, the stopping thread owns the published socket.
+	// Do not detach or destroy it while that thread cancels blocking I/O.
+	if (u->stopping) {
+		pthread_mutex_unlock(&u->mu);
+		return;
+	}
 	bool open = u->ws && u->connected;
 	bool ping_due = open && elapsed(now, u->last_ping_ns, PING_EVERY_NS);
 	if (open && elapsed(now, u->last_rx_ns, SILENCE_LIMIT_NS)) {
@@ -531,7 +549,9 @@ static void maintain_connection(struct fdr_uplink *u, uint64_t now)
 	}
 	if (ping_due)
 		u->last_ping_ns = now;
-	bool dead = u->ws && !u->connected && u->status.last_error[0];
+	fdr_ws_t *dead = !u->connected && u->status.last_error[0] ? u->ws : NULL;
+	if (dead)
+		u->ws = NULL;
 	// A key the hub doesn't know won't start working by itself: retry rarely (a new key restarts
 	// the uplink straight away), in case the refusal was the hub's mistake.
 	bool refused = u->status.rejected_status == 401 || u->status.rejected_status == 403;
@@ -539,8 +559,7 @@ static void maintain_connection(struct fdr_uplink *u, uint64_t now)
 	if (ping_due)
 		fdr_ws_send_text(u->ws, "ping");
 	if (dead) {
-		fdr_ws_destroy(u->ws);
-		u->ws = NULL;
+		fdr_ws_destroy(dead);
 		// Back off 1 s → 30 s so a wrong key doesn't hammer the hub.
 		u->backoff_ns = u->backoff_ns ? (u->backoff_ns * 2 > 30000000000ULL ? 30000000000ULL : u->backoff_ns * 2) : 1000000000ULL;
 		u->next_connect_ns = now + (refused ? 300000000000ULL : u->backoff_ns);
@@ -550,11 +569,17 @@ static void maintain_connection(struct fdr_uplink *u, uint64_t now)
 		pthread_mutex_lock(&u->mu);
 		u->status.last_error[0] = 0;
 		pthread_mutex_unlock(&u->mu);
-		u->ws = fdr_ws_connect(u->server, u->key, &cb, u);
+		fdr_ws_t *ws = fdr_ws_connect(u->server, u->key, &cb, u);
+		pthread_mutex_lock(&u->mu);
+		u->ws = ws;
+		bool stopping = u->stopping;
+		pthread_mutex_unlock(&u->mu);
+		if (stopping)
+			fdr_ws_cancel(ws);
 		if (!u->ws) {
 			pthread_mutex_lock(&u->mu);
-			set_error(u, "invalid server URL");
-			snprintf(u->status.failure, sizeof(u->status.failure), "invalid server URL");
+			set_error(u, "could not start connection; check the server URL");
+			snprintf(u->status.failure, sizeof(u->status.failure), "could not start connection; check the server URL");
 			pthread_mutex_unlock(&u->mu);
 			u->next_connect_ns = now + 5000000000ULL;
 		}
@@ -633,6 +658,7 @@ static bool switch_layout(struct fdr_uplink *u)
 	u->rest_last = l->n_rest > 0;
 	for (int s = 0; s < l->n; s++) {
 		memcpy(u->names[s], l->names[s], sizeof(u->names[s]));
+		memcpy(u->carriers[s], l->carriers[s], sizeof(u->carriers[s]));
 		memcpy(u->fader_ids[s], l->ids[s], sizeof(u->fader_ids[s]));
 		u->platforms[s] = l->platforms[s];
 	}
@@ -648,18 +674,45 @@ static bool switch_layout(struct fdr_uplink *u)
 	return true;
 }
 
+static OpusEncoder *make_encoder(int bitrate)
+{
+	int err;
+	OpusEncoder *e = opus_encoder_create(SAMPLE_RATE, CHANNELS, OPUS_APPLICATION_AUDIO, &err);
+	if (!e)
+		return NULL;
+	if (err != OPUS_OK || opus_encoder_ctl(e, OPUS_SET_BITRATE(bitrate)) != OPUS_OK ||
+	    opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(8)) != OPUS_OK) {
+		opus_encoder_destroy(e);
+		return NULL;
+	}
+	return e;
+}
+
+static void encoder_failure(struct fdr_uplink *u)
+{
+	pthread_mutex_lock(&u->mu);
+	bool first = !u->status.encoder_failed;
+	u->status.encoder_failed = true;
+	pthread_mutex_unlock(&u->mu);
+	if (first)
+		fdr_log(LOG_ERROR, "Opus encoding failed; substituting one silent frame");
+	u->chunk_failed = true;
+}
+
 // Encode every complete 20 ms frame that all stems have.
 static void encode_ready(struct fdr_uplink *u)
 {
-	static float pcm[MAX_STEMS][FRAME_SAMPLES * CHANNELS];
-	static float in[MAX_STEMS][FRAME_SAMPLES * CHANNELS];
+	float (*pcm)[FRAME_SAMPLES * CHANNELS] = u->pcm;
+	float (*in)[FRAME_SAMPLES * CHANNELS] = u->in;
 	pthread_mutex_lock(&u->mu);
 	int want = u->want_bitrate;
 	pthread_mutex_unlock(&u->mu);
 	if (want != u->bitrate) {
 		for (int s = 0; s < MAX_STEMS; s++)
-			if (u->enc[s])
-				opus_encoder_ctl(u->enc[s], OPUS_SET_BITRATE(want));
+			if (u->enc[s] && opus_encoder_ctl(u->enc[s], OPUS_SET_BITRATE(want)) != OPUS_OK) {
+				opus_encoder_destroy(u->enc[s]);
+				u->enc[s] = NULL;
+			}
 		fdr_log(LOG_INFO, "audio quality: %d kbps per layer", want / 1000);
 		u->bitrate = want;
 	}
@@ -718,14 +771,31 @@ static void encode_ready(struct fdr_uplink *u)
 		}
 		int f = u->frames_in_chunk;
 		for (int s = 0; s < n_stems; s++) {
+			if (!u->enc[s])
+				u->enc[s] = make_encoder(u->bitrate);
 			float peak = peak_of(pcm[s], FRAME_SAMPLES * CHANNELS);
 			if (peak > u->chunk_peak[s])
 				u->chunk_peak[s] = peak;
-			int n = opus_encode_float(u->enc[s], pcm[s], FRAME_SAMPLES, u->packets[s][f], MAX_PACKET);
-			u->packet_len[s][f] = (int16_t)(n > 0 ? n : 0);
+			int n = u->enc[s] ? opus_encode_float(u->enc[s], pcm[s], FRAME_SAMPLES, u->packets[s][f], MAX_PACKET) : -1;
+			if (n <= 0) {
+				if (u->enc[s])
+					opus_encoder_destroy(u->enc[s]);
+				u->enc[s] = NULL;
+				encoder_failure(u);
+				// The input is consumed. Preserve every other stem and the sample clock.
+				static const uint8_t silence[] = {0xfc, 0xff, 0xfe}; // 20 ms stereo Opus
+				memcpy(u->packets[s][f], silence, sizeof(silence));
+				n = sizeof(silence);
+			}
+			u->packet_len[s][f] = (int16_t)n;
 		}
-		if (++u->frames_in_chunk == FRAMES_PER_CHUNK)
+		if (++u->frames_in_chunk == FRAMES_PER_CHUNK) {
+			pthread_mutex_lock(&u->mu);
+			u->status.encoder_failed = u->chunk_failed;
+			u->chunk_failed = false;
+			pthread_mutex_unlock(&u->mu);
 			finish_chunk(u);
+		}
 	}
 }
 
@@ -753,15 +823,6 @@ static void *worker(void *param)
 
 // ── Lifecycle ───────────────────────────────────────────────────────────────────────────
 
-static OpusEncoder *make_encoder(int bitrate)
-{
-	int err;
-	OpusEncoder *e = opus_encoder_create(SAMPLE_RATE, CHANNELS, OPUS_APPLICATION_AUDIO, &err);
-	opus_encoder_ctl(e, OPUS_SET_BITRATE(bitrate));
-	opus_encoder_ctl(e, OPUS_SET_COMPLEXITY(8));
-	return e;
-}
-
 fdr_uplink_t *fdr_uplink_start(const fdr_uplink_config *cfg)
 {
 	if (!cfg->server || !*cfg->server || !cfg->key || !*cfg->key)
@@ -773,17 +834,30 @@ fdr_uplink_t *fdr_uplink_start(const fdr_uplink_config *cfg)
 	u->last_sent_seq = -1;
 	u->seq0 = (uint32_t)((uint64_t)time(NULL) * 1000 / CHUNK_MS);
 	u->window_start_ns = os_gettime_ns();
-	pthread_mutex_init(&u->mu, NULL);
-	os_event_init(&u->stop_event, OS_EVENT_TYPE_MANUAL);
+	if (pthread_mutex_init(&u->mu, NULL))
+		goto failed;
+	if (os_event_init(&u->stop_event, OS_EVENT_TYPE_MANUAL))
+		goto failed_event;
 
 	u->bitrate = u->want_bitrate = OPUS_BITRATE;
 	u->max_stems = MAX_STEMS;
 	u->chunk_gen = UINT32_MAX; // the first frame adopts the current layout
 	u->n_stems = 0;            // stems arrive with fdr_uplink_set_stems; nothing is encoded before that
 	u->status.running = true;
-	pthread_create(&u->thread, NULL, worker, u);
+	if (pthread_create(&u->thread, NULL, worker, u)) {
+		os_event_destroy(u->stop_event);
+		goto failed_event;
+	}
 	fdr_log(LOG_INFO, "uplink started → %s", u->server);
 	return u;
+failed_event:
+	pthread_mutex_destroy(&u->mu);
+failed:
+	fdr_log(LOG_ERROR, "could not start uplink worker");
+	bfree(u->server);
+	bfree(u->key);
+	bfree(u);
+	return NULL;
 }
 
 void fdr_uplink_set_stems(fdr_uplink_t *u, const char *const *names, int n, bool rest)
@@ -794,6 +868,25 @@ void fdr_uplink_set_stems(fdr_uplink_t *u, const char *const *names, int n, bool
 	for (int s = 0; s < n; s++)
 		stems[s] = (struct fdr_stem_desc){names[s], rest && s == n - 1, NULL, FDR_PLATFORM_ALL};
 	fdr_uplink_set_layout(u, stems, n);
+}
+
+// Update the lookup keys of buffered layouts together. This also handles a second
+// rename or a reorder before the first change has made it onto the wire.
+void fdr_uplink_rename(fdr_uplink_t *u, const char *from, const char *to)
+{
+	if (!u)
+		return;
+	pthread_mutex_lock(&u->mu);
+	for (int p = -1; p < u->n_pending; p++) {
+		struct pending_layout *l = p < 0 ? NULL : &u->pending[p];
+		char (*keys)[FDR_STEM_NAME_MAX] = l ? l->carriers : u->carriers;
+		int n = l ? l->n - l->n_rest : u->n_stems - u->n_rest;
+		for (int i = 0; i < n; i++)
+			if (!astrcmpi(keys[i], from))
+				snprintf(keys[i], FDR_STEM_NAME_MAX, "%s", to);
+	}
+	map_pending(u);
+	pthread_mutex_unlock(&u->mu);
 }
 
 void fdr_uplink_set_layout(fdr_uplink_t *u, const struct fdr_stem_desc *stems, int n)
@@ -812,21 +905,20 @@ void fdr_uplink_set_layout(fdr_uplink_t *u, const struct fdr_stem_desc *stems, i
 	bool split = false;
 	for (int i = 0; i < n; i++)
 		split = split || (stems[i].fader && *stems[i].fader);
-	// Rings and encoders for new indices are made before the count grows, so the worker never
-	// sees an index it has no encoder for. They stay for the life of the uplink.
+	// Ring count grows monotonically. Allocate outside the audio lock, then publish
+	// under the lock. Only the encoder worker touches Opus or its current bitrate.
 	struct ring *new_rings[MAX_STEMS] = {0};
-	OpusEncoder *new_enc[MAX_STEMS] = {0};
-	for (int s = 0; s < n; s++) {
-		if (!u->rings[s])
-			new_rings[s] = bzalloc(sizeof(struct ring));
-		if (!u->enc[s])
-			new_enc[s] = make_encoder(u->bitrate);
-	}
+	pthread_mutex_lock(&u->mu);
+	int have_rings = u->n_rings;
+	pthread_mutex_unlock(&u->mu);
+	for (int s = have_rings; s < n; s++)
+		new_rings[s] = bzalloc(sizeof(struct ring));
 	pthread_mutex_lock(&u->mu);
 	struct pending_layout next = {.n = n, .n_rest = n_rest, .from = u->pushed};
 	for (int s = 0; s < n; s++) {
 		snprintf(next.names[s], sizeof(next.names[s]), "%s", stems[s].name ? stems[s].name : "");
 		snprintf(next.ids[s], sizeof(next.ids[s]), "%s", stems[s].fader ? stems[s].fader : "");
+		memcpy(next.carriers[s], next.names[s], sizeof(next.names[s]));
 		next.platforms[s] = stems[s].platform;
 	}
 	// The same list again (any settings change re-applies it) changes nothing.
@@ -851,10 +943,6 @@ void fdr_uplink_set_layout(fdr_uplink_t *u, const struct fdr_stem_desc *stems, i
 				u->rings[s] = new_rings[s];
 				new_rings[s] = NULL;
 			}
-			if (new_enc[s] && !u->enc[s]) {
-				u->enc[s] = new_enc[s];
-				new_enc[s] = NULL;
-			}
 		}
 		if (n > u->n_rings)
 			u->n_rings = n;
@@ -872,8 +960,6 @@ void fdr_uplink_set_layout(fdr_uplink_t *u, const struct fdr_stem_desc *stems, i
 	for (int s = 0; s < MAX_STEMS; s++) {
 		if (new_rings[s])
 			bfree(new_rings[s]);
-		if (new_enc[s])
-			opus_encoder_destroy(new_enc[s]);
 	}
 	if (changed)
 		fdr_log(LOG_INFO, "stems: %d layer(s)%s%s", n, rest ? " incl. Everything else" : "", split ? ", one fader split per platform" : "");
@@ -934,6 +1020,11 @@ void fdr_uplink_stop(fdr_uplink_t *u)
 		return;
 	fdr_uplink_watch_stream_track(u, 0);
 	os_event_signal(u->stop_event);
+	pthread_mutex_lock(&u->mu);
+	u->stopping = true;
+	fdr_ws_t *ws = u->ws;
+	pthread_mutex_unlock(&u->mu);
+	fdr_ws_cancel(ws);
 	pthread_join(u->thread, NULL);
 	fdr_ws_destroy(u->ws);
 	for (int s = 0; s < MAX_STEMS; s++) {
