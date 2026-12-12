@@ -12,6 +12,7 @@
 #include <QAbstractButton>
 #include <QDialogButtonBox>
 #include <QDockWidget>
+#include <QFontDatabase>
 #include <QGuiApplication>
 #include <QPointer>
 #include <QScreen>
@@ -34,6 +35,14 @@ private:
 	}
 
 private slots:
+	void offscreenTestEnvironment()
+	{
+		if (QGuiApplication::platformName() != QStringLiteral("offscreen"))
+			QSKIP("Only the offscreen test runner sets up a virtual display");
+		QCOMPARE(QGuiApplication::primaryScreen()->size(), QSize(1920, 1080));
+		QVERIFY2(!QFontDatabase::families().isEmpty(), "No fonts available for text layout");
+	}
+
 	void isAWindowNotADock()
 	{
 		QWidget main;
