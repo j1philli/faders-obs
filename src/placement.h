@@ -58,9 +58,9 @@ int fdr_place_find(const struct fdr_fader_list *l, const char *name);
 bool fdr_place_same_name(const char *a, const char *b);
 // A track on a fader (Josh, Dec 8; a box, Dec 11): OBS's audio track t (1–6) put on a fader, by
 // name; fader[t - 1] NULL or "" = that track is on no fader. The window shows it as a "Track t" box
-// on that fader. While it's there, every source ticked for the track plays on that fader, whatever
-// its own placement says (kept underneath), live: whatever OBS ticks now, so one ticked later
-// joins.
+// on that fader. Every source ticked for the track joins it, including sources ticked
+// later. The group replaces each member's direct placement. Removing the whole track
+// sends its sources to Everything else.
 //
 // A label represents the whole track. A source can be ticked for several tracks, but
 // can belong to only one box. A placement or a new tick has a clock stamp to resolve

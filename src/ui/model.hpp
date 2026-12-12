@@ -42,7 +42,7 @@ struct Fader {
 
 struct Source {
 	QString uuid, name, kind, kindName;
-	QString saved;     // "rest", or the fader it was put on (its own placement, kept under a box)
+	QString saved;     // "rest", or the fader it was put on (group members have no separate fader)
 	QString savedKind; // "rest" or "fader" (a fader may be called "rest")
 	QString state;    // rest, ok, track, locked, deleted, dropped, parked, extra, unmixed
 	QString platform; // on the split fader: "twitch" / "youtube"
@@ -100,7 +100,7 @@ struct Snapshot {
 	int countIn(int lane) const; // -1 = Everything else
 	int laneOf(const QString &fader) const; // -1: no such fader
 	const Source *find(const QString &uuid) const;
-	// A source's own placement, for Undo: x:rest or f:/tw:/yt:<fader> (in a box, what's underneath).
+	// A source's own placement, for Undo: x:rest or f:/tw:/yt:<fader>.
 	// For "track:N", the track's fader (f:<fader>) or x:rest (on none).
 	QString placementValue(const QString &uuid) const;
 	// Putting these tracks on the fader at `lane` would take these sources from another fader

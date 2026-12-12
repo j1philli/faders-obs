@@ -713,7 +713,7 @@ Chip *Window::chipFor(const Source &s)
 	c->set(text, s.lane >= 0, where);
 	QString tip = s.name;
 	if (s.uuid.startsWith(QLatin1String("track:")))
-		tip = QStringLiteral("OBS %1 on %2: every source ticked for it plays here, in this box (where you put them is kept underneath).\nTake one out and the box breaks: %1 comes off %2, its other sources stay here on their own.").arg(QStringLiteral("Track ") + s.uuid.mid(6), snap_.faders.value(s.lane).name);
+		tip = QStringLiteral("OBS %1 on %2: every source ticked for it plays here. Remove the track to send them all to Everything else.\nTake one out and the box breaks: %1 comes off %2, its other sources stay here on their own.").arg(QStringLiteral("Track ") + s.uuid.mid(6), snap_.faders.value(s.lane).name);
 	else if (s.viaTrack > 0)
 		tip += QStringLiteral("\nIn Track %1's box: it's ticked for Track %1. Move it anywhere else and the box breaks (Track %1 comes off; the others stay on %2).").arg(s.viaTrack).arg(snap_.faders.value(s.lane).name);
 	if (s.uuid.startsWith(QLatin1String("track:")))
@@ -734,7 +734,7 @@ Chip *Window::chipFor(const Source &s)
 		tip += QStringLiteral("\n%1 takes one source per platform.").arg(snap_.split.fader);
 	else if (s.state == QLatin1String("unmixed"))
 		tip += QStringLiteral("\nPast the mixer's limit of 256 sources: always plays in Everything else.");
-	c->setToolTip(tip + (s.uuid.startsWith(QLatin1String("track:")) ? QStringLiteral("\nRight-click or M: Move to…  ·  ✕ or Delete: take it off this fader")
+	c->setToolTip(tip + (s.uuid.startsWith(QLatin1String("track:")) ? QStringLiteral("\nRight-click or M: Move to…  ·  ✕ or Delete: move all its sources to Everything else")
 			     : s.viaTrack > 0                         ? QStringLiteral("\nRight-click or M: Move to…  ·  ✕ or Delete: Everything else (breaks the box)")
 			     : s.lane >= 0                            ? QStringLiteral("\nRight-click or M: Move to…  ·  ✕ or Delete: Everything else")
 								      : QStringLiteral("\nRight-click or M: Move to…")));
@@ -1102,13 +1102,13 @@ QString Window::describe(const QStringList &uuids, const QString &value, const Q
 			nums << u.mid(6);
 		const QString tracks = QStringLiteral("Tracks %1 and %2").arg(nums.mid(0, nums.size() - 1).join(QStringLiteral(", ")), nums.last());
 		if (value == QLatin1String("x:rest"))
-			return QStringLiteral("Took %1 off their faders.").arg(tracks);
+			return QStringLiteral("Took %1 off their faders. Their sources are now in Everything else.").arg(tracks);
 		return QStringLiteral("Put %1 on %2.").arg(tracks, faderOf(value));
 	}
 	if (uuids.size() == 1 && uuids[0].startsWith(QLatin1String("track:"))) {
 		const QString track = QStringLiteral("Track %1").arg(uuids[0].mid(6));
 		if (value == QLatin1String("x:rest"))
-			return QStringLiteral("Took %1 off %2: its sources are back where you put them.").arg(track, faderOf(previous.value(0)));
+			return QStringLiteral("Took %1 off %2. Its sources are now in Everything else.").arg(track, faderOf(previous.value(0)));
 		return QStringLiteral("Put %1 on %2.").arg(track, faderOf(value));
 	} else if (uuids.size() == 1) {
 		const Source *s = snap_.find(uuids[0]);
@@ -1558,20 +1558,22 @@ void Window::setSelection(const QStringList &uuids)
 	const bool picked = !selected_.isEmpty();
 	selectionMove_->setEnabled(picked);
 	deselect_->setEnabled(picked);
-	// Taking a track off restores its members' own placements. Only sources can
-	// actually be sent to Everything else. The track menu names the correct action.
-	bool tracks = false, onFader = false;
+	// Both a whole track and individual sources can go to Everything else.
+	bool onFader = false, tracks = false, sources = false;
 	Lane *common = picked ? laneOf(selected_.first()) : nullptr;
 	for (const auto &u : selected_) {
 		Lane *lane = laneOf(u);
-		tracks |= u.startsWith(QLatin1String("track:"));
+		const bool track = u.startsWith(QLatin1String("track:"));
+		tracks |= track;
+		sources |= !track;
 		onFader |= lane && lane->index() >= 0;
 		if (lane != common)
 			common = nullptr;
 	}
-	selectionRest_->setEnabled(onFader && !tracks);
-	selectionRest_->setToolTip(tracks ? QStringLiteral("Use Move to… to take a track off its fader and restore its sources’ placements.")
-					  : QStringLiteral("Move the selected sources to Everything else (0)"));
+	selectionRest_->setEnabled(onFader && !(tracks && sources));
+	selectionRest_->setToolTip(tracks && sources ? QStringLiteral("Move tracks and individual sources separately.")
+				   : tracks ? QStringLiteral("Take the selected tracks off their faders and move their sources to Everything else (0)")
+					    : QStringLiteral("Move the selected sources to Everything else (0)"));
 	updateActionLine();
 	if (!picked)
 		return;

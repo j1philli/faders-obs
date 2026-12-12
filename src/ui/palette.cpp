@@ -243,7 +243,7 @@ private:
 				return QGuiApplication::palette().brush(QPalette::Disabled, QPalette::Text); // nothing on it
 			return {};
 		case Qt::ToolTipRole:
-			return QStringLiteral("OBS Track %1: %2.\nMove it onto a fader and it goes there as a box: every source ticked for it plays on that fader (where you put them is kept underneath). Take one out and the box breaks.")
+			return QStringLiteral("OBS Track %1: %2.\nMove the track onto a fader to group its sources there. Remove the track to move them all to Everything else. Move one source out to break the group.")
 				.arg(t)
 				.arg(k.members.isEmpty() ? QStringLiteral("no source is ticked for it") : names.join(QStringLiteral(", ")));
 		case Qt::AccessibleTextRole:

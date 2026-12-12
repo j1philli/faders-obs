@@ -982,6 +982,13 @@ static void scenario_trackreload(void)
 					 "\"faders\":[{\"value\":\"Voice\"},{\"value\":\"Game\"},{\"value\":\"Music\"}],\"track_faders\":[{\"track\":3,\"fader\":\"Music\"}]}"))
 		return;
 	result(!strcmp(track_fader(3), "Music"), "trackreload 1 a saved track is on its fader after a restart", "\"%s\"", track_fader(3));
+	// Before the next window snapshot, a saved group may still have legacy placements.
+	obs_source_t *mic = make("ffmpeg_source", "Mic");
+	place(mic, "Voice");
+	obs_source_set_audio_mixers(mic, 0x5);
+	bool ok = move_track(3, "x:rest");
+	result(ok && !*saved(mic) && !*track_fader(3), "trackreload 2 removing an older group immediately leaves no previous fader", "saved %s", saved(mic));
+	drop(mic);
 }
 
 // Not onto a fader past the plan.

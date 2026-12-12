@@ -104,7 +104,7 @@ int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map
 {
 	enum fdr_state st;
 	int idx = -1;
-	// A track's box takes it first, whatever its own placement (kept underneath).
+	// A track takes precedence while its members are being reconciled.
 	const int via = fdr_place_track_of(l, tracks, s);
 	if (via) {
 		idx = on_fader(l, tracks->fader[via - 1], dropped, FDR_STATE_TRACK, &st);

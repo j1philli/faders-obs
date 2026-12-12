@@ -199,9 +199,10 @@ the ones `faders_place` takes.
 Tracks on faders (`placement.h`, `track_faders` in the plugin's settings): the streamer can put
 an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`; `x:rest` takes
 it off). It's a box on that fader: every source ticked for the track plays there (state `track`,
-`via_track` in the snapshot), whatever its own placement, live as OBS ticks change (one ticked
-later joins). Own placements are kept underneath: taking the track off puts each source back
-where it was put.
+`via_track` in the snapshot). Joining a track clears each member’s individual fader and
+platform tag, including when OBS ticks a source later. Removing the whole track sends its
+members to Everything else. Only an explicit Undo of the original move restores the previous
+assignments from the window’s temporary journal.
 
 A track label requires the whole track. Moving a member out, unticking it or removing it
 from OBS dissolves the group. The other members stay on that fader as individual sources.
