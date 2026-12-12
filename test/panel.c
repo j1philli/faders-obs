@@ -594,8 +594,14 @@ static void scenario_trackfader(void)
 	bool mic_in = via == 3 && lane == 2 && !strcmp(state, "track");
 	result(mic_in && !*saved(mic) && !*saved(brb), "trackfader 3 the track replaces individual placements",
 	       "Mic via %d %s lane %d, saved Mic \"%s\" BRB \"%s\"", via, state, lane, saved(mic), saved(brb));
+	ok = move_track(3, "x:rest") && !*saved(mic) && !*track_fader(3);
+	ok = ok && restore(undo) && !strcmp(track_fader(3), "Music") && !*saved(mic);
+	ok = ok && restore(initial) && !*track_fader(3) && !strcmp(saved(mic), "Voice");
+	result(ok, "Undo of removal restores the group, then Undo of placement restores the old fader", "Mic %s", saved(mic));
+	ok = move_track(3, "f:Music");
+	snprintf(initial, sizeof(initial), "%s", undo);
 	// Clear includes loose sources and empty tracks too.
-	ok = move(cam, "f:Music") && move_track(6, "f:Music");
+	ok = ok && move(cam, "f:Music") && move_track(6, "f:Music");
 	ok = ok && clear_fader("Music");
 	pump_for(200);
 	result(ok && !*track_fader(3) && !*track_fader(6) && !*saved(mic) && !*saved(cam) && !*mixer_of("Mic") && !*mixer_of("Spotify") && !*mixer_of("Cam mic"),
@@ -680,12 +686,12 @@ static void scenario_trackrules(void)
 	result(ok, "trackrules 4 Track 1 takes its own sources", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
 	// The debug report says so.
 	result(report_has("Loose (in Track 1's box)"), "trackrules 5 the debug report lists it on Voice, in Track 1's box", "");
-	// A legacy individual placement is discarded when the active group is reconciled.
+	// A snapshot alone must not rewrite source settings from another collection.
 	place(loose, "Game");
 	obs_data_release(panel());
 	pump_for(300);
-	ok = !strcmp(mixer_of("Loose"), "Voice") && !*saved_of(loose);
-	result(ok, "trackrules 6 an older Game assignment is cleared in Track 1 on Voice", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
+	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(saved_of(loose), "Game");
+	result(ok, "trackrules 6 reading a saved track leaves source settings alone", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
 	// A removed fader keeps the track's name (deleted); naming it again brings it back.
 	ok = panel_move_uuid("track:3", "f:Music") && set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
 	obs_data_t *p = panel();
@@ -964,10 +970,18 @@ static void scenario_boxes(void)
 	call("faders_frontend_event", &event);
 	drop(b);
 	pump_for(300);
+	obs_source_t *incoming = make("ffmpeg_source", "Incoming");
+	obs_source_set_audio_mixers(incoming, 0x20);
+	place(incoming, "Voice");
 	calldata_set_int(&event, "event", OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED);
 	call("faders_frontend_event", &event);
 	calldata_free(&event);
 	result(ok && !strcmp(track_fader(6), "Music"), "boxes 26 collection teardown keeps track placements", "track %s", track_fader(6));
+	track_row(incoming, &via, &state, &lane);
+	result(via == 6 && !strcmp(saved(incoming), "Voice"), "switching collections leaves incoming source settings alone", "via %d saved %s", via, saved(incoming));
+	ok = move_track(6, "x:rest");
+	result(ok && !*saved(incoming), "explicit track removal clears a legacy assignment in the active collection", "saved %s", saved(incoming));
+	drop(incoming);
 	drop(duet);
 	drop(mic);
 	drop(spotify);
@@ -988,6 +1002,13 @@ static void scenario_trackreload(void)
 	obs_source_set_audio_mixers(mic, 0x5);
 	bool ok = move_track(3, "x:rest");
 	result(ok && !*saved(mic) && !*track_fader(3), "trackreload 2 removing an older group immediately leaves no previous fader", "saved %s", saved(mic));
+	obs_source_t *other = make("ffmpeg_source", "Other");
+	obs_source_set_audio_mixers(other, 0x4);
+	ok = move_track(3, "f:Music");
+	obs_source_set_audio_mixers(other, 0x1);
+	ok = ok && move_track(3, "x:rest");
+	result(ok && !*saved(mic) && !*track_fader(3), "explicit removal before the next OBS refresh sends remaining members to Everything else", "Mic %s", saved(mic));
+	drop(other);
 	drop(mic);
 }
 
