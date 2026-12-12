@@ -22,6 +22,7 @@ extern "C" {
 #include "../names.h"
 }
 
+#include <QAccessible>
 #include <QAction>
 #include <QApplication>
 #include <QCheckBox>
@@ -56,19 +57,6 @@ static constexpr int DESIGN_WIDTH = 880;
 static constexpr int DESIGN_HEIGHT = 600;
 
 namespace {
-// The tone colours the status card and callouts use (the same as the plugin's status, per theme).
-QColor edgeColor(Tone t, bool dark)
-{
-	static const char *const darkEdge[] = {"#8a91a3", "#3ccf7c", "#f0b232", "#ff5c6c", "#8f7bff"};
-	static const char *const lightEdge[] = {"#8a91a3", "#1f9d55", "#c98a00", "#d6303c", "#6a4cff"};
-	return QColor((dark ? darkEdge : lightEdge)[int(t)]);
-}
-QColor fillColor(Tone t, bool dark)
-{
-	static const char *const darkFill[] = {"#2a2d37", "#1d3329", "#3a3020", "#3e2026", "#272645"};
-	static const char *const lightFill[] = {"#eef0f4", "#e5f5eb", "#fcf1d9", "#fde6e8", "#ece8ff"};
-	return QColor((dark ? darkFill : lightFill)[int(t)]);
-}
 QLabel *mutedLabel(const QString &text, QWidget *parent)
 {
 	auto *l = new QLabel(text, parent);
@@ -121,6 +109,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 {
 	setWindowTitle(QStringLiteral("Faders"));
 	setObjectName(QStringLiteral("FadersWindow"));
+	installAccessibility(); // what chips and lane headers are, for screen readers
 	setWindowModality(Qt::NonModal);
 	setAttribute(Qt::WA_DeleteOnClose, false); // Close hides it; Tools → Faders shows it again
 	setMinimumSize(designSize());
@@ -469,6 +458,8 @@ void Window::changeEvent(QEvent *event)
 			watchTimer_->start();
 		}
 	}
+	if (event->type() == QEvent::DevicePixelRatioChange)
+		lockedGlyph_->setPixmap(lockPixmap(theme_.lock, devicePixelRatioF())); // sharp on the new screen
 	if (event->type() == QEvent::PaletteChange && !inThemeChange_) {
 		inThemeChange_ = true;
 		applyTheme();
@@ -623,7 +614,7 @@ void Window::refresh()
 void Window::applyStatus()
 {
 	const Status &st = snap_.status;
-	statusDot_->setStyleSheet(QStringLiteral("QLabel { color: %1; }").arg(edgeColor(st.tone, theme_.dark).name()));
+	statusDot_->setStyleSheet(QStringLiteral("QLabel { color: %1; }").arg(theme_.toneEdge[int(st.tone)].name()));
 	statusTitle_->setText(st.title);
 	statusTitle_->setAccessibleName(QStringLiteral("Status: %1").arg(st.title));
 	statusLive_->setVisible(st.live);
@@ -650,7 +641,7 @@ void Window::applyStatus()
 		const QString name = QStringLiteral("callout_") + c.id;
 		f->setObjectName(name);
 		f->setStyleSheet(QStringLiteral("QFrame#%1 { border-left: 4px solid %2; border-bottom: 1px solid %3; background: %4; }")
-					 .arg(name, edgeColor(c.tone, theme_.dark).name(), theme_.border.name(), fillColor(c.tone, theme_.dark).name()));
+					 .arg(name, theme_.toneEdge[int(c.tone)].name(), theme_.border.name(), theme_.toneFill[int(c.tone)].name()));
 		auto *v = new QHBoxLayout(f);
 		v->setContentsMargins(10, 6, 10, 6);
 		v->setSpacing(8);
@@ -1126,11 +1117,15 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 		selected_.clear(); // a move is done with what was selected
 		anchor_.clear();
 	}
-	if (!errors.isEmpty())
-		showFeedback(errors.size() == 1 ? errors[0] : QStringLiteral("%1 (and %2 more)").arg(errors[0]).arg(errors.size() - 1));
-	else
-		feedbackBar_->hide();
+	const QString refused = errors.isEmpty() ? QString() : errors.size() == 1 ? errors[0] : QStringLiteral("%1 (and %2 more)").arg(errors[0]).arg(errors.size() - 1);
+	feedback_->setText(refused);
+	feedbackBar_->setVisible(!refused.isEmpty());
 	refresh();
+	// Said once, after focus has moved with the source (a focus change would cut it short): what
+	// moved and what didn't, together, so a refusal doesn't drown out the part that worked.
+	const QString done = m.items.isEmpty() ? QString() : lastMove_->text();
+	if (!done.isEmpty() || !refused.isEmpty())
+		announce(done.isEmpty() ? refused : refused.isEmpty() ? done : QStringLiteral("%1. Not moved: %2").arg(done, refused), !refused.isEmpty());
 	return errors.isEmpty();
 }
 
@@ -1149,6 +1144,7 @@ bool Window::undo()
 	lanesUndo_->setVisible(!history_.isEmpty());
 	confirmBar_->show();
 	refresh();
+	announce(lastMove_->text(), !ok);
 	return ok;
 }
 
@@ -1156,6 +1152,47 @@ void Window::showFeedback(const QString &text)
 {
 	feedback_->setText(text);
 	feedbackBar_->setVisible(!text.isEmpty());
+	if (!text.isEmpty())
+		announce(text, true);
+}
+
+void Window::announce(const QString &text, bool urgent)
+{
+	// Said as the bar shows it: a screen reader hears every move, undo and refusal without
+	// having to find the bar (c-refined: "every move is confirmed in words").
+	QAccessibleAnnouncementEvent ev(this, text);
+	ev.setPoliteness(urgent ? QAccessible::AnnouncementPoliteness::Assertive : QAccessible::AnnouncementPoliteness::Polite);
+	QAccessible::updateAccessibility(&ev);
+}
+
+static bool accessibilityInstalled = false;
+
+void Window::installAccessibility()
+{
+	if (accessibilityInstalled)
+		return;
+	QAccessible::installFactory(chipAccessible);
+	QAccessible::installFactory(laneHeaderAccessible);
+	accessibilityInstalled = true;
+}
+
+void Window::uninstallAccessibility()
+{
+	// The factories are this plugin's code: gone with it, not left for Qt to call after unload.
+	if (!accessibilityInstalled)
+		return;
+	QAccessible::removeFactory(chipAccessible);
+	QAccessible::removeFactory(laneHeaderAccessible);
+	accessibilityInstalled = false;
+}
+
+void Window::themeChanged()
+{
+	inThemeChange_ = true;
+	applyTheme();
+	inThemeChange_ = false;
+	if (backend_)
+		refreshTimer_->start(); // chips and glyphs repaint in the new colours
 }
 
 QByteArray Window::saveState() const

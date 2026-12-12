@@ -33,6 +33,7 @@
 #include <string.h>
 #include <math.h>
 #include <stdarg.h>
+#include "panel-model.h"
 
 
 #define RATE 48000
@@ -149,17 +150,6 @@ static void assign(const char *source, const char *fader)
 	calldata_free(&cd);
 }
 
-// The settings dialog, built as the window builds it (faders_dialog): one line per row of
-// "What's on each fader", key<TAB>label<TAB>shown choice<TAB>choices.
-static char dialog_rows[32768];
-static const char *dialog(void)
-{
-	calldata_t cd = {0};
-	call("faders_dialog", &cd);
-	snprintf(dialog_rows, sizeof(dialog_rows), "%s", calldata_string(&cd, "rows") ? calldata_string(&cd, "rows") : "");
-	calldata_free(&cd);
-	return dialog_rows;
-}
 // OBS's UI task handler, as the real app has it (OBSApp.cpp ui_task_handler: a Qt AutoConnection):
 // a task queued from the UI thread (this test's main thread) runs right away; one from another
 // thread waits for the UI thread's next turn (pump_ui).
@@ -196,58 +186,17 @@ static void pump_ui(void)
 		t.task(t.param);
 	}
 }
-static long dialog_redraws(void)
-{
-	calldata_t cd = {0};
-	call("faders_dialog_redraws", &cd);
-	long n = (long)calldata_int(&cd, "n");
-	calldata_free(&cd);
-	return n;
-}
-// Times the window was rebuilt while OBS was still applying a dropdown change (the widget's own
-// signal): OBS 33 crashed on that. Summed over every dialog_pick.
-static long redraws_inside_update;
-// Pick a choice in one dropdown, by its visible text, like a click.
-static bool dialog_pick(const char *key, const char *choice)
-{
-	calldata_t cd = {0};
-	calldata_set_string(&cd, "key", key);
-	calldata_set_string(&cd, "choice", choice);
-	call("faders_dialog_set", &cd);
-	bool ok = calldata_bool(&cd, "ok");
-	redraws_inside_update += (long)calldata_int(&cd, "redraws_during_update");
-	calldata_free(&cd);
-	return ok;
-}
-// After a pick: wait (pumping the UI thread) up to 2 s for the window's redraw. Whether it came.
-static bool redrawn_since(long before)
+// After a change in the window: wait (pumping the UI thread) up to 2 s for the window to be told to
+// read the model again. Whether it was.
+static bool told_since(long before)
 {
 	for (int i = 0; i < 100; i++) {
 		pump_ui();
-		if (dialog_redraws() > before)
+		if (panel_changes() > before)
 			return true;
 		os_sleep_ms(20);
 	}
 	return false;
-}
-// The key of the row currently showing `shown` (from the last dialog()), or "".
-static const char *dialog_key_showing(const char *shown)
-{
-	static char key[32];
-	key[0] = 0;
-	for (const char *line = dialog_rows; *line;) {
-		const char *end = strchr(line, '\n');
-		if (!end)
-			break;
-		const char *t1 = memchr(line, '\t', (size_t)(end - line));
-		const char *t2 = t1 ? memchr(t1 + 1, '\t', (size_t)(end - t1 - 1)) : NULL;
-		if (t2 && strncmp(t2 + 1, shown, strlen(shown)) == 0 && t2[1 + strlen(shown)] == '\t') {
-			snprintf(key, sizeof(key), "%.*s", (int)(t1 - line), line);
-			return key;
-		}
-		line = end + 1;
-	}
-	return key;
 }
 
 static char stats[8192];
@@ -720,47 +669,48 @@ int main(int argc, char **argv)
 	obs_source_set_audio_mixers(game, 1);
 	os_sleep_ms(500);
 
-	// ── 6f-6h: the settings dialog, one block per fader ─────────────────────────────────
-	// Each fader's name is the label of its first row; its sources are dropdowns under it, then an
-	// "Add a source…" dropdown. Nothing is called Auto and no OBS track is offered: "extra", never
-	// placed, is NEW in Everything else.
-	const char *rows = dialog();
-	bool laid_out = strstr(rows, "\tVoice\tvoice\t") && strstr(rows, "\tGame\tgame\t") && strstr(rows, "\tMusic\tmusic\t") && strstr(rows, "\tDiscord\tdiscord\t") &&
-			strstr(rows, "add:0\t \tAdd a source…\t") && !strstr(rows, "OBS Track") && !strstr(rows, "Auto") && strstr(rows, "rest_info\tEverything else: extra (new)") &&
-			strstr(rows, "1 source isn't placed yet");
-	result(laid_out, "6f dialog: a block per fader, sources as dropdowns", "%s", laid_out ? "Voice/Game/Music/Discord each list their source and an Add row; extra is NEW under Everything else; no Auto, no tracks" : rows);
-	// Add a source to a fader, then take it off again, by picking in the dropdowns.
-	long redraws_before_add = dialog_redraws();
-	bool picked = dialog_pick("add:0", "extra");
-	bool redrawn_after_add = redrawn_since(redraws_before_add);
+	// ── 6f-6h: Tools → Faders, one lane per fader ───────────────────────────────────────
+	// Each fader is a lane, in order, with its source in it. Nothing is called Auto and no OBS
+	// track is offered: "extra", never placed, is NEW in Everything else.
+	panel_read();
+	bool laid_out = panel_fader("Voice") == 0 && panel_fader("Game") == 1 && panel_fader("Music") == 2 && panel_fader("Discord") == 3 && panel_in_lane("Voice", "voice") &&
+			panel_in_lane("Game", "game") && panel_in_lane("Music", "music") && panel_in_lane("Discord", "discord") && !strcmp(panel_state_of(extra), "new") &&
+			panel_lane_of(extra) == -1 && panel_count_state("new") == 1 && !strstr(panel_json, "OBS Track") && !strstr(panel_json, "Auto");
+	result(laid_out, "6f window: a lane per fader, each with its source", "Voice [%s] Game [%s] Music [%s] Discord [%s]; extra %s in lane %d; %d NEW; Auto %d, OBS Track %d", panel_lane("Voice"),
+	       panel_lane("Game"), panel_lane("Music"), panel_lane("Discord"), panel_state_of(extra), panel_lane_of(extra), panel_count_state("new"), strstr(panel_json, "Auto") != NULL,
+	       strstr(panel_json, "OBS Track") != NULL);
+	// Add a source to a fader, then take it off again, by moving it in the window.
+	long told_before_add = panel_changes();
+	bool picked = panel_move_to(extra, "Voice");
+	long told_by_add = panel_changes() - told_before_add;
+	bool told_after_add = told_since(told_before_add);
 	window(800, 600);
 	double voice_plus = fader_rms("Voice"), rest_added = rest_dbfs();
-	dialog();
-	char extra_key[32];
-	snprintf(extra_key, sizeof(extra_key), "%s", dialog_key_showing("extra"));
-	bool row_shown = strncmp(extra_key, "row:", 4) == 0 && !strstr(dialog_rows, "Everything else: extra");
-	long redraws_before_remove = dialog_redraws();
-	bool removed = dialog_pick(extra_key, "Remove from Voice");
-	bool redrawn_after_remove = redrawn_since(redraws_before_remove);
+	panel_read();
+	bool listed_on_voice = panel_in_lane("Voice", "extra") && !panel_in_rest("extra");
+	long told_before_remove = panel_changes();
+	bool removed = panel_move(extra, "x:rest");
+	long told_by_remove = panel_changes() - told_before_remove;
+	bool told_after_remove = told_since(told_before_remove);
 	window(800, 600);
 	// Taken off, it is placed in Everything else: no longer NEW.
-	result(picked && row_shown && removed && close_to(voice_plus, sqrt(R_VOICE * R_VOICE + R_EXTRA * R_EXTRA), 0.03) && rest_added < -60.0 && close_to(fader_rms("Voice"), R_VOICE, 0.03) && close_to(rest_rms(), R_EXTRA, 0.03) &&
-		       strstr(dialog(), "Everything else: extra.") && !strstr(dialog_rows, "new_info"),
-	       "6g dialog: add a source to a fader, then remove it", "added: Voice %.4f (want %.4f), rest %.1f dBFS, row %s; removed: Voice %.4f, rest %.4f (want %.4f)", voice_plus, sqrt(R_VOICE * R_VOICE + R_EXTRA * R_EXTRA), rest_added,
-	       extra_key, fader_rms("Voice"), rest_rms(), R_EXTRA);
-	// OBS applies a dropdown change by calling the plugin from inside the dropdown's own signal. A
-	// window rebuilt right there deletes that dropdown under OBS, which then crashes (OBS 33,
-	// "Remove from …"). The rebuild must come after, on the UI thread's next turn.
-	result(redraws_inside_update == 0 && redrawn_after_add && redrawn_after_remove, "6g2 dialog rebuilds after a change, never during it",
-	       "rebuilt during the change %ld time(s) (want 0); rebuilt afterwards: add %d, remove %d", redraws_inside_update, redrawn_after_add, redrawn_after_remove);
-	// The Add lists offer what isn't on a fader ("extra"), never a source that is on one.
-	dialog();
-	const char *add_game = strstr(dialog_rows, "add:1\t");
-	char game_choices[2048] = "";
-	if (add_game)
-		snprintf(game_choices, sizeof(game_choices), "%.*s", (int)strcspn(add_game, "\n"), add_game);
-	bool lists_ok = strstr(game_choices, "|extra") && !strstr(game_choices, "|voice") && !strstr(game_choices, "|game") && !strstr(game_choices, "OBS Track");
-	result(lists_ok, "6h dialog: Add lists offer only sources not on a fader", "Game's Add list: %s", game_choices);
+	panel_read();
+	result(picked && listed_on_voice && removed && close_to(voice_plus, sqrt(R_VOICE * R_VOICE + R_EXTRA * R_EXTRA), 0.03) && rest_added < -60.0 && close_to(fader_rms("Voice"), R_VOICE, 0.03) &&
+		       close_to(rest_rms(), R_EXTRA, 0.03) && panel_in_rest("extra") && !strcmp(panel_state_of(extra), "rest") && panel_count_state("new") == 0,
+	       "6g window: add a source to a fader, then remove it", "added: Voice %.4f (want %.4f), rest %.1f dBFS, on Voice %d; removed: Voice %.4f, rest %.4f (want %.4f), state %s", voice_plus,
+	       sqrt(R_VOICE * R_VOICE + R_EXTRA * R_EXTRA), rest_added, listed_on_voice, fader_rms("Voice"), rest_rms(), R_EXTRA, panel_state_of(extra));
+	// Each move tells the window once; it reads the model again when it is ready (it coalesces).
+	result(told_by_add == 1 && told_by_remove == 1 && told_after_add && told_after_remove, "6g2 window: told once per change",
+	       "told by the add %ld, by the remove %ld (want 1 each); told afterwards: add %d, remove %d", told_by_add, told_by_remove, told_after_add, told_after_remove);
+	// Every source is listed exactly once: "extra" in Everything else, never also on a fader.
+	panel_read();
+	int times_extra = 0, times_voice = 0, times_game = 0;
+	obs_data_release(panel_source(extra, &times_extra));
+	obs_data_release(panel_source(voice, &times_voice));
+	obs_data_release(panel_source(game, &times_game));
+	bool lists_ok = times_extra == 1 && times_voice == 1 && times_game == 1 && panel_lane_of(extra) == -1 && panel_lane_of(voice) == 0 && panel_lane_of(game) == 1;
+	result(lists_ok, "6h window: each source is listed once, where it plays", "extra %d× lane %d, voice %d× lane %d, game %d× lane %d", times_extra, panel_lane_of(extra), times_voice, panel_lane_of(voice),
+	       times_game, panel_lane_of(game));
 
 	// ── 6i: renaming a fader keeps what is on it; names are cut to the wire's 24 characters ──
 	// Sources are stored by fader name. Voice becomes Commentary in place: the voice tone and

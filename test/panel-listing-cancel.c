@@ -8,13 +8,11 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// faders-panel-listing-cancel: Cancel in the properties window (or "Discard" when closing it)
-// after a change in "What's on each fader" moves nothing else.
+// faders-panel-listing-cancel: the settings put back as they were (what OBS's Cancel, Discard and
+// Undo did to the old properties window's copy) after a move in the window moves nothing else.
 //
-// OBS keeps a copy of the settings as they were when the window opened. Cancel clears the
-// settings and updates the source with that copy (OBSBasicProperties::on_buttonBox_clicked);
-// Discard and Edit → Undo do the same. The copy holds the dropdowns as they were drawn then, so
-// a row whose dropdown now shows a different source must not read as the streamer picking it.
+// A source's place is its own private setting, never a key in the plugin's settings: putting the
+// settings back to an earlier copy must leave every source where the window last put it.
 #include "panel-listing.h"
 
 int main(void)
@@ -31,26 +29,26 @@ int main(void)
 	obs_source_t *music = cable("Music (VB-Cable)", "{0.0.1.00000000}.{6f1c0a3e-0000-4000-8000-000000000003}");
 	place(music, "Voice");
 
-	dialog(); // the window as last drawn: the settings hold its dropdowns
+	panel_read();
 	obs_data_t *at_open = obs_data_create();
 	obs_data_t *cur = obs_source_get_settings(settings_source);
-	obs_data_apply(at_open, cur); // OBS's copy, taken as the window opens
-	dialog();                     // the window opens
+	obs_data_apply(at_open, cur); // a copy, taken before the change
 	char before[512];
 	snprintf(before, sizeof(before), "Voice [%s] Game [%s]", block("Voice"), block("Game"));
-	// Take the mic off Voice: the music cable's row moves up into the mic's place.
-	bool removed = pick(key_showing("Mic"), "Remove from Voice");
-	dialog(); // redrawn
+	// Take the mic off Voice in the window.
+	bool removed = panel_move(mic, "x:rest");
+	panel_read();
 	char after_remove[512];
 	snprintf(after_remove, sizeof(after_remove), "Voice [%s]", block("Voice"));
-	// Cancel.
+	// The settings put back to the copy.
 	obs_data_clear(cur);
 	obs_source_update(settings_source, at_open);
 	obs_data_release(cur);
 	obs_data_release(at_open);
-	dialog();
-	result(removed && strcmp(placed(music), "Voice") == 0 && strcmp(placed(other), "Game") == 0 && in_block("Voice", "Music (VB-Cable)") && in_block("Game", "Discord cable"),
-	       "cancel: Cancel after a removal moves nothing else", "before %s; after removing Mic %s; after Cancel Voice [%s] Game [%s]; stored: Mic %s, Music %s, Discord cable %s", before, after_remove,
+	panel_read();
+	result(removed && strcmp(placed(mic), "") == 0 && strcmp(placed(music), "Voice") == 0 && strcmp(placed(other), "Game") == 0 && in_block("Voice", "Music (VB-Cable)") && in_block("Game", "Discord cable") &&
+		       panel_in_rest("Mic"),
+	       "cancel: old settings put back after a removal move nothing", "before %s; after removing Mic %s; after Voice [%s] Game [%s]; stored: Mic \"%s\", Music %s, Discord cable %s", before, after_remove,
 	       block("Voice"), block("Game"), placed(mic), placed(music), placed(other));
 
 	obs_source_release(mic);

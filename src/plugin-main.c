@@ -83,10 +83,8 @@ static char *config_file(void)
 
 // What the plugin itself remembers: the hub's last hello for this key (who it is, the plan, the
 // platforms, the faders and splitMaxFaders), the update notice, the first start. Kept out of the
-// source's settings: OBS's properties window compares those with a copy taken when it opened and
-// calls any difference "unsaved changes" (OBSBasicProperties::CheckSettings), and Discard or Cancel
-// puts the copy back. So the hub saying hello while Tools → Faders is open is no edit. Saved in the
-// same settings.json.
+// source's settings, which hold only what the window edits: the hub saying hello is no edit, and
+// settings put back to an earlier copy don't lose it. Saved in the same settings.json.
 static obs_data_t *plugin_state;
 static const char *const STATE_KEYS[] = {"account", "account_key", "account_plan", "account_platforms", "account_faders", "account_split_max_faders",
 					 "update_available", "update_announced", S_FIRST_START, S_WINDOW, NULL};
@@ -270,11 +268,13 @@ static void get_status(fdr_uplink_status *st)
 {
 	pthread_mutex_lock(&uplink_mu);
 	fdr_uplink_get_status(uplink, st);
-	// Remembered for the dialog when the plugin is idle (the mixer follows the hub itself).
+	// Remembered for the window when the plugin is idle (the mixer follows the hub itself).
 	if (uplink && st->max_stems > 0)
 		max_stems_seen = st->max_stems;
 	pthread_mutex_unlock(&uplink_mu);
 }
+
+static void notify_window(void);
 
 // The hub only says a release is newer when the plugin connects, which by default is only while
 // live. Keeping the version in the settings lets the notice outlive the stream: Tools → Faders
@@ -289,7 +289,7 @@ static void remember_update(void *param)
 			save_settings(settings);
 		}
 		obs_data_release(settings);
-		obs_source_update_properties(settings_source);
+		notify_window();
 	}
 	bfree(version);
 }
@@ -320,36 +320,10 @@ static const char *key_tail(const char *key)
 	return n > 6 ? key + n - 6 : key;
 }
 
-// ── How the window looks ────────────────────────────────────────────────────────────────
-// OBS draws info rows as Qt labels, which render a subset of HTML: the status is a tinted card,
-// problems are callouts with a coloured edge, help text is muted. Colours follow OBS's theme.
+// ── Text for the window ─────────────────────────────────────────────────────────────────
+// The status, callouts and split lines are small pieces of HTML the window shows as rich text.
 
 enum tone { TONE_NEUTRAL, TONE_OK, TONE_WARN, TONE_ERROR, TONE_ACCENT };
-
-struct look {
-	const char *muted;
-	const char *edge[5]; // per tone: the dot and the callout's edge
-	const char *fill[5]; // per tone: the card's background
-	const char *live;    // the LIVE badge
-};
-
-static const struct look dark_look = {
-	.muted = "#a4a9b6",
-	.edge = {"#8a91a3", "#3ccf7c", "#f0b232", "#ff5c6c", "#8f7bff"},
-	.fill = {"#2a2d37", "#1d3329", "#3a3020", "#3e2026", "#272645"},
-	.live = "#ff4d8d",
-};
-static const struct look light_look = {
-	.muted = "#5c6270",
-	.edge = {"#8a91a3", "#1f9d55", "#c98a00", "#d6303c", "#6a4cff"},
-	.fill = {"#eef0f4", "#e5f5eb", "#fcf1d9", "#fde6e8", "#ece8ff"},
-	.live = "#e0306f",
-};
-
-static const struct look *look(void)
-{
-	return obs_frontend_is_theme_dark() ? &dark_look : &light_look;
-}
 
 // Text for an HTML label: names come from the streamer and the hub.
 static void cat_escaped(struct dstr *out, const char *s)
@@ -366,93 +340,10 @@ static void cat_escaped(struct dstr *out, const char *s)
 	}
 }
 
-// A callout: a coloured edge, then a bold title over a body (HTML).
-static void callout_html(struct dstr *out, enum tone tone, const char *title_html, const char *body_html)
-{
-	const struct look *l = look();
-	dstr_catf(out,
-		  "<table width=\"100%%\" cellspacing=\"0\" cellpadding=\"0\"><tr>"
-		  "<td width=\"4\" bgcolor=\"%s\"></td>"
-		  "<td bgcolor=\"%s\" style=\"padding: 9px 12px;\"><b>%s</b>",
-		  l->edge[tone], l->fill[tone], title_html);
-	if (body_html && *body_html)
-		dstr_catf(out, "<br>%s", body_html);
-	dstr_cat(out, "</td></tr></table>");
-}
-
-// Line breaks every `width` visible characters or so, at a space outside a tag. OBS's form layout
-// sizes a word-wrapped label for its narrowest width and leaves a tall gap around it, so labels
-// don't wrap themselves: the text is broken here instead.
-static void break_lines(const char *html, int width, struct dstr *out)
-{
-	int col = 0;
-	bool tag = false;
-	for (const char *p = html; *p; p++) {
-		if (*p == '<') {
-			tag = true;
-			if (!strncmp(p, "<br", 3) || !strncmp(p, "<tr", 3) || !strncmp(p, "<td", 3))
-				col = 0;
-		}
-		if (tag) {
-			dstr_ncat(out, p, 1);
-			tag = *p != '>';
-			continue;
-		}
-		if (*p == ' ' && col >= width) {
-			dstr_cat(out, "<br>");
-			col = 0;
-			continue;
-		}
-		if (*p == '&') { // an entity is one character
-			const char *semi = strchr(p, ';');
-			if (semi && semi - p < 8) {
-				dstr_ncat(out, p, semi - p + 1);
-				p = semi;
-				col++;
-				continue;
-			}
-		}
-		dstr_ncat(out, p, 1);
-		if (((unsigned char)*p & 0xc0) != 0x80) // count characters, not UTF-8 bytes
-			col++;
-	}
-}
-
-#define LINE_CHARS 84
-
-static obs_property_t *add_html(obs_properties_t *props, const char *name, const char *html)
-{
-	struct dstr text = {0};
-	break_lines(html, LINE_CHARS, &text);
-	obs_property_t *p = obs_properties_add_text(props, name, text.array, OBS_TEXT_INFO);
-	obs_property_text_set_info_word_wrap(p, false); // on by default
-	dstr_free(&text);
-	return p;
-}
-
-static obs_property_t *add_callout(obs_properties_t *props, const char *name, enum tone tone, const char *title_html, const char *body_html)
-{
-	struct dstr html = {0};
-	callout_html(&html, tone, title_html, body_html);
-	obs_property_t *p = add_html(props, name, html.array);
-	dstr_free(&html);
-	return p;
-}
-
-// Muted help text under a control.
-static obs_property_t *add_hint(obs_properties_t *props, const char *name, const char *html)
-{
-	struct dstr text = {0};
-	dstr_printf(&text, "<span style=\"color: %s;\">%s</span>", look()->muted, html);
-	obs_property_t *p = add_html(props, name, text.array);
-	dstr_free(&text);
-	return p;
-}
-
 // ── Status ──────────────────────────────────────────────────────────────────────────────
-// One description of where things stand, shown as the card at the top of the window (and as
-// plain text by faders_status for the tests). Problems the stream has get their own callouts
-// below the card, which then only points at them.
+// One description of where things stand, shown at the top of the window (and as plain text by
+// faders_status for the tests). Problems the stream has get their own callouts below it, which
+// it then only points at.
 
 struct status_view {
 	enum tone tone;
@@ -484,7 +375,7 @@ static const char *plan_label(const char *plan)
 	return NULL;
 }
 
-// The stream's problems the plugin can see, each shown as a callout (see src_properties).
+// The stream's problems the plugin can see, each shown as a callout (see stream_callouts).
 static int problem_count(const fdr_uplink_status *st)
 {
 	return (st->stream_track_silent ? 1 : 0) + (st->mix_mismatch[0] ? 1 : 0) + (st->mix_duplicate[0] ? 1 : 0);
@@ -591,34 +482,6 @@ static void describe_status(obs_data_t *s, const fdr_uplink_status *st, struct s
 			  !strcmp(st->platforms, "twitch,youtube") ? "Twitch and YouTube" : !strcmp(st->platforms, "youtube") ? "YouTube" : "Twitch");
 }
 
-// The card at the top of the window.
-static void status_card_html(const struct status_view *v, struct dstr *out)
-{
-	const struct look *l = look();
-	dstr_catf(out, "<table width=\"100%%\" cellspacing=\"0\" cellpadding=\"0\" bgcolor=\"%s\"><tr>", l->fill[v->tone]);
-	char *logo = obs_module_file("faders-mark.png");
-	if (logo) {
-		dstr_catf(out, "<td width=\"40\" valign=\"middle\" style=\"padding: 14px 0 14px 14px;\"><img src=\"%s\" width=\"32\" height=\"32\"></td>", logo);
-		bfree(logo);
-	}
-	dstr_cat(out, "<td valign=\"middle\" style=\"padding: 14px 16px;\">");
-	dstr_catf(out, "<span style=\"color: %s;\">●</span>&nbsp;<span style=\"font-size: 13pt; font-weight: 600;\">", l->edge[v->tone]);
-	cat_escaped(out, v->title.array);
-	dstr_cat(out, "</span>");
-	if (v->live)
-		dstr_catf(out, "&nbsp;&nbsp;<span style=\"background-color: %s; color: #ffffff; font-size: 8pt; font-weight: 700;\">&nbsp;LIVE&nbsp;</span>", l->live);
-	if (v->detail.len)
-		dstr_catf(out, "<br>%s", v->detail.array);
-	if (v->meta.len)
-		dstr_catf(out, "<br><span style=\"color: %s; font-size: small;\">%s</span>", l->muted, v->meta.array);
-	if (v->fine.len) {
-		dstr_catf(out, "<br><span style=\"color: %s; font-size: small;\">", l->muted);
-		cat_escaped(out, v->fine.array);
-		dstr_cat(out, "</span>");
-	}
-	dstr_cat(out, "</td></tr></table>");
-}
-
 // HTML → text, for faders_status (the tests read it).
 static void strip_tags(const char *html, struct dstr *out)
 {
@@ -670,9 +533,9 @@ static void status_text(struct dstr *out)
 }
 
 // ── Keeping an open window current ──────────────────────────────────────────────────────
-// The window is rebuilt from scratch whenever OBS is asked to (obs_source_update_properties), so
-// a cheap fingerprint of what the status shows is checked twice a second from the tick, and the
-// window is rebuilt when it changes (at most every 2 s: a busy channel's listener count moves).
+// The window reads the model again when told to (notify_window), so a cheap fingerprint of what
+// the status shows is checked twice a second from the tick, and the window is told when it
+// changes (at most every 2 s: a busy channel's listener count moves).
 
 static uint64_t status_fingerprint(const fdr_uplink_status *st)
 {
@@ -713,16 +576,10 @@ static _Atomic uint64_t shown_fingerprint;
 static uint64_t last_check_ns, last_refresh_ns;
 static _Atomic bool refresh_queued;
 
-// A change made in the window itself (a dropdown, the fader list) needs new rows. OBS applies
-// that change by calling src_update from inside the widget's own signal, on the UI thread. Asking
-// for the properties again right there makes OBS rebuild the window on the spot, deleting the
-// widget whose signal is still running: OBS then crashes on its way back out (picking "Remove
-// from …" crashed OBS 33 this way). So src_update only raises this flag; the next graphics tick
-// queues the redraw onto the UI thread, which runs it once the click has been handled. (A UI
-// task queued from the UI thread itself would run immediately, so it has to come from another
-// thread.)
+// A settings change (src_update) can come from any thread, often inside OBS's own locks, and the
+// window lives on the UI thread: src_update only raises this flag, and the next graphics tick
+// queues the window's refresh onto the UI thread.
 static volatile bool redraw_wanted;
-static long dialog_redraws; // test hook: update_properties signals seen
 
 // Tools → Faders' window reads the model again (it coalesces too); the count is a test hook.
 static long panel_changes;
@@ -736,15 +593,6 @@ static void redraw_window(void *unused)
 {
 	UNUSED_PARAMETER(unused);
 	notify_window();
-	if (settings_source)
-		obs_source_update_properties(settings_source);
-}
-
-static void count_redraw(void *unused, calldata_t *cd)
-{
-	UNUSED_PARAMETER(unused);
-	UNUSED_PARAMETER(cd);
-	os_atomic_inc_long(&dialog_redraws);
 }
 
 // An open window lists every audio input, so it is redrawn when one is created, renamed or
@@ -811,7 +659,6 @@ static void refresh_window(void *unused)
 	}
 	obs_data_release(s);
 	notify_window();
-	obs_source_update_properties(settings_source);
 }
 
 static void watch_status(void *unused, float seconds)
@@ -819,10 +666,12 @@ static void watch_status(void *unused, float seconds)
 	UNUSED_PARAMETER(unused);
 	UNUSED_PARAMETER(seconds);
 	uint64_t now = os_gettime_ns();
-	bool redraw = os_atomic_exchange_bool(&redraw_wanted, false);
 	if (os_atomic_load_bool(&collection_switching) && now - collection_switch_ns > COLLECTION_SWITCH_MAX_NS)
 		os_atomic_set_bool(&collection_switching, false);
-	if (!os_atomic_load_bool(&collection_switching) && now - sources_redraw_ns >= SOURCES_REDRAW_NS && os_atomic_exchange_bool(&sources_changed, false)) {
+	// Nothing while a scene collection loads (sources and settings come and go): held until after.
+	const bool switching = os_atomic_load_bool(&collection_switching);
+	bool redraw = !switching && os_atomic_exchange_bool(&redraw_wanted, false);
+	if (!switching && now - sources_redraw_ns >= SOURCES_REDRAW_NS && os_atomic_exchange_bool(&sources_changed, false)) {
 		sources_redraw_ns = now;
 		redraw = true;
 	}
@@ -846,7 +695,7 @@ static void watch_status(void *unused, float seconds)
 	obs_queue_task(OBS_TASK_UI, refresh_window, NULL, false);
 }
 
-// ── Settings source (properties window) ─────────────────────────────────────────────────
+// ── Settings source: the plugin's private settings holder (what the window edits) ───────────
 
 static const char *src_get_name(void *unused)
 {
@@ -882,66 +731,6 @@ static void src_defaults(obs_data_t *s)
 	obs_data_set_default_string(s, FDR_SPLIT_FADER_KEY, "");
 	obs_data_set_default_int(s, FDR_SPLIT_TRACK_KEY, 0);
 }
-
-// ── The dialog: one block per fader, with a dropdown for each source on it ─────────────
-// Rows are rebuilt from what's true (each source's private setting) whenever the dialog opens or
-// a placement changes; the table below remembers what each dropdown showed, so an update can
-// tell which one the streamer changed. A source that was never placed is NEW: it is listed under
-// Everything else and offered in every open fader's Add list. Nothing is placed for the streamer.
-//
-// The dropdowns' values are stored as defaults, never as user values: OBS's copy of the settings
-// for Cancel / Discard / Undo (obs_data_apply) and settings.json (obs_data_get_json) only hold
-// user values, so a dropdown as it was drawn can't come back as a pick, and none reaches disk. A
-// pick is the user value OBS sets on top; apply_dialog_changes consumes it.
-#define ROW_PREFIX "row:" // "row:<n>": one source on a fader
-#define ADD_PREFIX "add:" // "add:<fader index>": the "Add a source…" dropdown
-#define ITEM_SRC "s:"     // dropdown values: "s:<source uuid>"
-#define CHOICE_REMOVE "~remove"
-#define SPLIT_PREFIX "split:"     // "split:<fader index>": "Two sources: one per platform"
-#define TWITCH_PREFIX "twitch:"   // "twitch:<fader index>": the split fader's Twitch source
-#define YOUTUBE_PREFIX "youtube:" // "youtube:<fader index>": its YouTube source
-#define CHOICE_NONE "~none"
-// Every input the mixer can route, plus one add row per fader.
-#define MAX_ITEMS FDR_MAX_AUDIO_SOURCES
-#define MAX_DIALOG_ROWS (MAX_ITEMS + 3 * FDR_MAX_FADERS)
-
-struct dialog_item {
-	char id[80];
-	char label[96];
-	enum fdr_saved saved;
-	char saved_name[FDR_STEM_NAME_MAX]; // the fader it was put on (also when that is gone)
-	enum fdr_state state;
-	int fader; // index of the fader it has a row under (on it, or locked on it), or -1
-	enum fdr_split_role role; // on the split fader: which part it plays (split.h)
-};
-
-struct split_view;
-struct dialog_model {
-	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
-	int n;
-	int open; // faders within the plan's allowance (n when it isn't known)
-	struct dialog_item items[MAX_ITEMS];
-	int n_items;
-	int n_new;
-	int n_unmixed;        // audio inputs past what the mixer takes
-	struct dstr unmixed;  // their names, ", "-joined (HTML)
-	obs_data_t *settings;
-	const struct split_view *split; // the split fader as it is now
-	int tw_item, yt_item;           // its chosen sources' items, or -1
-};
-
-enum row_kind { ROW_SOURCE, ROW_ADD, ROW_SPLIT, ROW_TWITCH, ROW_YOUTUBE };
-struct dialog_row {
-	char key[24];
-	char fader[FDR_STEM_NAME_MAX];
-	char item[80]; // "" for an add dropdown or an empty pick; "1"/"0" for the split checkbox
-	enum row_kind kind;
-};
-static struct dialog_row dialog_rows[MAX_DIALOG_ROWS];
-static int n_dialog_rows;
-static char dialog_names[FDR_MAX_FADERS * FDR_STEM_NAME_MAX]; // the fader list the rows were built for
-// The last move that was refused, said in the window until the next one goes through (plain text).
-static struct dstr move_feedback;
 
 // The plan's allowance: from the hub while connected, else as last seen for this key; 0 = not
 // known. *plan: its name for the window, or NULL.
@@ -1127,191 +916,7 @@ static enum fdr_split_role split_role_of(const struct split_view *v, obs_source_
 	return fdr_split_role(&v->state, v->fader, name, p, chosen);
 }
 
-// A name cut to fit a label, between characters, never inside one (OBS would show a broken
-// character at the end of the row).
-static void cut_label(char *label, size_t size, const char *name)
-{
-	snprintf(label, size, "%s", name);
-	size_t len = strlen(label), start = len;
-	while (start > 0 && ((unsigned char)label[start - 1] & 0xc0) == 0x80)
-		start--;
-	if (start > 0) {
-		unsigned char lead = (unsigned char)label[start - 1];
-		size_t need = lead < 0x80 ? 1 : (lead & 0xe0) == 0xc0 ? 2 : (lead & 0xf0) == 0xe0 ? 3 : 4;
-		if (len - (start - 1) < need)
-			label[start - 1] = 0;
-	}
-}
-
-static bool add_dialog_source(void *param, obs_source_t *s)
-{
-	struct dialog_model *m = param;
-	if (!is_audio_input(s))
-		return true;
-	// Past what the mixer takes, a source isn't mixed on its own and its audio stays in Everything
-	// else, wherever it was put: it is named there, with no dropdown.
-	if (m->n_items >= MAX_ITEMS) {
-		dstr_cat(&m->unmixed, m->unmixed.len ? ", " : "");
-		cat_escaped(&m->unmixed, obs_source_get_name(s));
-		m->n_unmixed++;
-		return true;
-	}
-	struct dialog_item *it = &m->items[m->n_items++];
-	memset(it, 0, sizeof(*it));
-	snprintf(it->id, sizeof(it->id), ITEM_SRC "%s", obs_source_get_uuid(s));
-	cut_label(it->label, sizeof(it->label), obs_source_get_name(s));
-	const char *ptrs[FDR_MAX_FADERS];
-	for (int i = 0; i < m->n; i++)
-		ptrs[i] = m->names[i];
-	struct fdr_fader_list l = {ptrs, m->n, m->open};
-	it->saved = saved_placement(s, it->saved_name);
-	pthread_mutex_lock(&uplink_mu);
-	bool dropped = fdr_mixer_is_dropped(mixer, s);
-	pthread_mutex_unlock(&uplink_mu);
-	it->fader = fdr_place_effective(&l, it->saved, it->saved_name, dropped, &it->state);
-	// Rows show where it was put: a locked or dropped source stays under its fader (the plan
-	// callout and the stream callouts say why it plays in Everything else).
-	if (it->state == FDR_STATE_LOCKED || it->state == FDR_STATE_DROPPED)
-		it->fader = fdr_place_find(&l, it->saved_name);
-	if (it->state == FDR_STATE_NEW)
-		m->n_new++;
-	// The split fader shows its two sources in its own lists; the YouTube source while the
-	// split is off, and anything else saved on it, play in Everything else.
-	it->role = m->split ? split_role_of(m->split, s) : FDR_SPLIT_ROLE_NONE;
-	if (it->role == FDR_SPLIT_ROLE_PARKED || it->role == FDR_SPLIT_ROLE_EXTRA)
-		it->fader = -1;
-	if (m->split && s == m->split->src.tw)
-		m->tw_item = m->n_items - 1;
-	if (m->split && s == m->split->src.yt)
-		m->yt_item = m->n_items - 1;
-	return true;
-}
-
-static void build_dialog_model(struct dialog_model *m, obs_data_t *settings, int allowance, const struct split_view *split)
-{
-	dstr_free(&m->unmixed);
-	memset(m, 0, sizeof(*m));
-	m->settings = settings;
-	m->split = split;
-	m->tw_item = m->yt_item = -1;
-	m->n = fader_names(settings, m->names, FDR_MAX_FADERS);
-	m->open = allowance > 0 && allowance < m->n ? allowance : m->n;
-	obs_enum_sources(add_dialog_source, m);
-}
-
-// One dropdown. An existing row shows what it holds and offers to remove it. An open fader's
-// "Add…" row offers what isn't on a fader (NEW sources marked so); a locked fader's offers nothing.
-static void add_dialog_row(obs_properties_t *group, struct dialog_model *m, int fader, const struct dialog_item *current, bool first)
-{
-	if (n_dialog_rows >= MAX_DIALOG_ROWS)
-		return;
-	struct dialog_row *row = &dialog_rows[n_dialog_rows];
-	if (current)
-		snprintf(row->key, sizeof(row->key), ROW_PREFIX "%d", n_dialog_rows);
-	else
-		snprintf(row->key, sizeof(row->key), ADD_PREFIX "%d", fader);
-	snprintf(row->fader, sizeof(row->fader), "%s", m->names[fader]);
-	snprintf(row->item, sizeof(row->item), "%s", current ? current->id : "");
-	row->kind = current ? ROW_SOURCE : ROW_ADD;
-	n_dialog_rows++;
-	bool locked = fader >= m->open;
-	// The fader's name sits on the left of its first row only.
-	char label[FDR_STEM_NAME_MAX + 32];
-	snprintf(label, sizeof(label), "%s%s", m->names[fader], locked ? " (not in your plan)" : "");
-	obs_property_t *p = obs_properties_add_list(group, row->key, first ? label : " ", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	if (current)
-		obs_property_list_add_string(p, current->label, current->id);
-	else
-		obs_property_list_add_string(p, locked ? "Not in your plan: plays in Everything else" : "Add a source…", "");
-	for (int i = 0; !current && !locked && i < m->n_items; i++) {
-		const struct dialog_item *it = &m->items[i];
-		if (it->fader >= 0 || it->role == FDR_SPLIT_ROLE_PARKED) // on a fader (or kept for the split fader)
-			continue;
-		char text[sizeof(it->label) + 8];
-		snprintf(text, sizeof(text), "%s%s", it->label, it->state == FDR_STATE_NEW ? " (new)" : "");
-		obs_property_list_add_string(p, text, it->id);
-	}
-	if (current) {
-		char remove[FDR_STEM_NAME_MAX + 16];
-		snprintf(remove, sizeof(remove), "Remove from %s", m->names[fader]);
-		obs_property_list_add_string(p, remove, CHOICE_REMOVE);
-	}
-	obs_data_set_default_string(m->settings, row->key, row->item);
-	obs_data_unset_user_value(m->settings, row->key);
-}
-
-
-static struct dialog_row *new_row(enum row_kind kind, const char *prefix, int fader, const char *name, const char *item)
-{
-	if (n_dialog_rows >= MAX_DIALOG_ROWS)
-		return NULL;
-	struct dialog_row *row = &dialog_rows[n_dialog_rows++];
-	snprintf(row->key, sizeof(row->key), "%s%d", prefix, fader);
-	snprintf(row->fader, sizeof(row->fader), "%s", name);
-	snprintf(row->item, sizeof(row->item), "%s", item);
-	row->kind = kind;
-	return row;
-}
-
-// "Two sources: one per platform" under a fader: ticked on the split fader; on the others, only
-// while no fader has it, the plan is Pro or Studio and YouTube is connected (split.h).
-static void add_split_checkbox(obs_properties_t *group, struct dialog_model *m, int fader)
-{
-	const struct split_view *v = m->split;
-	bool is_split = v->index == fader;
-	enum fdr_split_gate g = fdr_split_gate(&v->acc.a, &v->faders.list, v->fader, m->names[fader]);
-	// Free (or a plan not known yet): no checkbox here; one line for the whole window says so.
-	if (!is_split && g == FDR_SPLIT_GATE_PLAN)
-		return;
-	struct dialog_row *row = new_row(ROW_SPLIT, SPLIT_PREFIX, fader, m->names[fader], is_split ? "1" : "0");
-	if (!row)
-		return;
-	char label[160];
-	if (is_split || g == FDR_SPLIT_GATE_OK)
-		snprintf(label, sizeof(label), "Two sources: one per platform");
-	else
-		snprintf(label, sizeof(label), "Two sources: one per platform (%s)", fdr_split_gate_text(g));
-	obs_property_t *p = obs_properties_add_bool(group, row->key, label);
-	obs_property_set_long_description(p, "One source for Twitch and one for YouTube, for example different music on each. Viewers get a slider for each. Counts as 1 fader.");
-	// The split fader's own box can always be unticked (also after a downgrade).
-	obs_property_set_enabled(p, is_split || g == FDR_SPLIT_GATE_OK);
-	obs_data_set_default_bool(m->settings, row->key, is_split);
-	obs_data_unset_user_value(m->settings, row->key);
-}
-
-// One of the split fader's two source lists: (none), the source it has, and every source that
-// isn't on a fader (NEW ones marked).
-static void add_split_list(obs_properties_t *group, struct dialog_model *m, int fader, enum fdr_platform platform)
-{
-	bool tw = platform == FDR_PLATFORM_TWITCH;
-	int cur = tw ? m->tw_item : m->yt_item, other = tw ? m->yt_item : m->tw_item;
-	const struct dialog_item *current = cur >= 0 ? &m->items[cur] : NULL;
-	struct dialog_row *row = new_row(tw ? ROW_TWITCH : ROW_YOUTUBE, tw ? TWITCH_PREFIX : YOUTUBE_PREFIX, fader, m->names[fader], current ? current->id : "");
-	if (!row)
-		return;
-	char label[FDR_STEM_NAME_MAX + 32];
-	snprintf(label, sizeof(label), "%s · %s source", m->names[fader], tw ? "Twitch" : "YouTube");
-	obs_property_t *p = obs_properties_add_list(group, row->key, label, OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
-	obs_property_set_long_description(p, tw ? "What Twitch viewers hear on this fader: the source in your Twitch stream's audio."
-						: "What YouTube viewers hear on this fader: the source on the OBS track that goes to YouTube.");
-	if (current)
-		obs_property_list_add_string(p, current->label, current->id);
-	obs_property_list_add_string(p, "(none)", current ? CHOICE_NONE : "");
-	for (int i = 0; i < m->n_items; i++) {
-		const struct dialog_item *it = &m->items[i];
-		if (i == cur || i == other || it->fader >= 0 || it->role == FDR_SPLIT_ROLE_PARKED)
-			continue;
-		char text[sizeof(it->label) + 8];
-		snprintf(text, sizeof(text), "%s%s", it->label, it->state == FDR_STATE_NEW ? " (new)" : "");
-		obs_property_list_add_string(p, text, it->id);
-	}
-	obs_data_set_default_string(m->settings, row->key, row->item);
-	obs_data_unset_user_value(m->settings, row->key);
-}
-
-// The split fader's block: its two lists, YouTube's track, the box, what it counts as and what
-// still needs doing, and the track checks per platform.
-// What the split fader counts as and what it still needs (HTML), for both windows.
+// What the split fader counts as and what it still needs (HTML).
 static void split_info_html(const struct split_view *v, const char *fader, struct dstr *text)
 {
 	struct dstr name = {0};
@@ -1379,117 +984,7 @@ static void split_warnings_html(const struct split_view *v, struct dstr *text)
 		dstr_catf(text, "%sTrack %d, the one you picked for YouTube, is silent.", text->len ? "<br>" : "", v->track);
 }
 
-static void add_split_block(obs_properties_t *group, struct dialog_model *m, int fader)
-{
-	const struct split_view *v = m->split;
-	add_split_list(group, m, fader, FDR_PLATFORM_TWITCH);
-	add_split_list(group, m, fader, FDR_PLATFORM_YOUTUBE);
-	obs_property_t *t = obs_properties_add_list(group, FDR_SPLIT_TRACK_KEY, "Which OBS track goes to YouTube?", OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_INT);
-	obs_property_set_long_description(t, "The track your YouTube output sends, for example the one obs-multi-rtmp or Aitum uses for YouTube. Twitch keeps the track OBS streams.");
-	obs_property_list_add_int(t, "Pick a track", 0);
-	for (int i = 1; i <= 6; i++) {
-		char name[16];
-		snprintf(name, sizeof(name), "Track %d", i);
-		obs_property_list_add_int(t, name, i);
-	}
-	add_split_checkbox(group, m, fader);
-
-	struct dstr text = {0};
-	split_info_html(v, m->names[fader], &text);
-	add_hint(group, "split_info", text.array);
-	// Each platform's source on its own track, and not on the other's.
-	dstr_copy(&text, "");
-	split_warnings_html(v, &text);
-	if (text.len)
-		add_callout(group, "split_status", TONE_WARN, "Check the tracks per platform", text.array);
-	dstr_free(&text);
-}
-
-static void add_assignment_rows(obs_properties_t *group, obs_data_t *settings, int allowance)
-{
-	static struct dialog_model m; // large: off the stack (dialog code runs on the UI thread only)
-	static struct split_view split;
-	split_view_get(settings, &split);
-	build_dialog_model(&m, settings, allowance, &split);
-	if (move_feedback.len) {
-		struct dstr text = {0};
-		cat_escaped(&text, move_feedback.array);
-		add_callout(group, "move_feedback", TONE_WARN, "That move didn't happen", text.array);
-		dstr_free(&text);
-	}
-	if (m.n_new) {
-		struct dstr title = {0};
-		if (m.n_new == 1)
-			dstr_copy(&title, "1 source isn't placed yet");
-		else
-			dstr_printf(&title, "%d sources aren't placed yet", m.n_new);
-		add_callout(group, "new_info", TONE_NEUTRAL, title.array,
-			    "Pick a fader for each one in that fader's <b>Add a source…</b> list. Anything you don't place plays in Everything else.");
-		dstr_free(&title);
-	}
-	n_dialog_rows = 0;
-	dialog_names[0] = 0;
-	for (int f = 0; f < m.n; f++) {
-		strncat(dialog_names, m.names[f], sizeof(dialog_names) - strlen(dialog_names) - 2);
-		strcat(dialog_names, "\n");
-		if (f == split.index) {
-			add_split_block(group, &m, f);
-			continue;
-		}
-		bool first = true;
-		for (int i = 0; i < m.n_items; i++) {
-			if (m.items[i].fader != f)
-				continue;
-			add_dialog_row(group, &m, f, &m.items[i], first);
-			first = false;
-		}
-		add_dialog_row(group, &m, f, NULL, first);
-		if (f < m.open)
-			add_split_checkbox(group, &m, f);
-	}
-	if (split.index < 0 && m.n > 0 && fdr_split_gate(&split.acc.a, &split.faders.list, split.fader, m.names[0]) == FDR_SPLIT_GATE_PLAN)
-		add_hint(group, "split_plan", "Two sources per platform (one fader): Needs Pro or Studio");
-	// What's left over, by name, so nothing is a mystery: NEW sources marked, and a source whose
-	// fader is gone says which one it was on (renaming a fader back brings it back).
-	struct dstr rest = {0};
-	for (int i = 0; i < m.n_items; i++) {
-		const struct dialog_item *it = &m.items[i];
-		if (it->fader >= 0)
-			continue;
-		dstr_cat(&rest, rest.len ? ", " : "");
-		cat_escaped(&rest, it->label);
-		if (it->state == FDR_STATE_NEW) {
-			dstr_cat(&rest, " (new)");
-		} else if (it->state == FDR_STATE_DELETED) {
-			dstr_cat(&rest, " (its fader \"");
-			cat_escaped(&rest, it->saved_name);
-			dstr_cat(&rest, "\" is gone)");
-		} else if (it->role == FDR_SPLIT_ROLE_PARKED) {
-			dstr_cat(&rest, " (");
-			cat_escaped(&rest, split.fader);
-			dstr_cat(&rest, "'s YouTube source, until it's on)");
-		} else if (it->role == FDR_SPLIT_ROLE_EXTRA) {
-			dstr_cat(&rest, " (");
-			cat_escaped(&rest, split.fader);
-			dstr_cat(&rest, " takes one source per platform)");
-		}
-	}
-	if (m.unmixed.len) {
-		dstr_cat(&rest, rest.len ? ", " : "");
-		dstr_cat_dstr(&rest, &m.unmixed);
-	}
-	struct dstr text = {0};
-	dstr_printf(&text, "<b>Everything else:</b> %s. Any source not on a fader above goes here, along with alerts and transitions.", rest.len ? rest.array : "nothing right now");
-	if (m.n_unmixed)
-		dstr_catf(&text, " %d source%s past the mixer's limit of %d always play%s here.", m.n_unmixed, m.n_unmixed == 1 ? "" : "s", FDR_MAX_AUDIO_SOURCES, m.n_unmixed == 1 ? "s" : "");
-	add_hint(group, "rest_info", text.array);
-	dstr_free(&rest);
-	dstr_free(&text);
-	dstr_free(&m.unmixed);
-	split_view_free(&split);
-}
-
-// The stream's problems and an available update, each a callout under the status (both windows):
+// The stream's problems and an available update, each a callout under the status:
 // a title (HTML) and a body (HTML). Free them with dstr_free.
 struct callout {
 	const char *id;
@@ -1538,85 +1033,6 @@ static int stream_callouts(obs_data_t *settings, const fdr_uplink_status *st, st
 		dstr_printf(&c->body, "You have %s. <a href=\"%s\">Download the update</a>", FDR_VERSION_STR, DOWNLOAD_URL);
 	}
 	return n;
-}
-
-static obs_properties_t *src_properties(void *data)
-{
-	UNUSED_PARAMETER(data);
-	obs_properties_t *props = obs_properties_create();
-	obs_data_t *settings = obs_source_get_settings(settings_source);
-	fdr_uplink_status st;
-	get_status(&st);
-	shown_fingerprint = status_fingerprint(&st);
-
-	// ── Status card, then a callout for each problem it mentions ─────────────────────────
-	struct status_view view;
-	describe_status(settings, &st, &view);
-	struct dstr html = {0};
-	status_card_html(&view, &html);
-	add_html(props, "status_info", html.array);
-	status_view_free(&view);
-
-	struct callout callouts[MAX_CALLOUTS];
-	int n_callouts = stream_callouts(settings, &st, callouts);
-	for (int i = 0; i < n_callouts; i++) {
-		add_callout(props, callouts[i].id, callouts[i].tone, callouts[i].title.array, callouts[i].body.array);
-		dstr_free(&callouts[i].title);
-		dstr_free(&callouts[i].body);
-	}
-
-	// ── Connection: the group's tick is the on/off switch and greys out the rest ─────────
-	obs_properties_t *conn = obs_properties_create();
-	obs_property_t *key = obs_properties_add_text(conn, "key", "Plugin key", OBS_TEXT_PASSWORD);
-	obs_property_set_long_description(key, "Your key from the Faders portal. It isn't your Twitch or YouTube stream key.");
-	add_hint(conn, "key_hint",
-		 *obs_data_get_string(settings, "key") ? "Manage your keys in the <a href=\"" PORTAL_KEYS_URL "\">Faders portal</a>."
-						       : "No key yet? <a href=\"" PORTAL_KEYS_URL "\">Create one in the Faders portal</a>.");
-	obs_property_t *only_live = obs_properties_add_bool(conn, "only_live", "Only connect while I'm live");
-	obs_property_set_long_description(only_live, "Untick to stay connected whenever OBS is open, for example to try it with a viewer before going live.");
-	obs_properties_add_group(props, "enabled", "Send audio to Faders", OBS_GROUP_CHECKABLE, conn);
-
-	// ── Faders: the names viewers get, capped by the plan ────────────────────────────────
-	obs_properties_t *faders = obs_properties_create();
-	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
-	int n_names = fader_names(settings, names, FDR_MAX_FADERS);
-	// The plan's allowance: from the hub while connected, else as last seen for this key.
-	const char *plan = NULL;
-	int allowance = known_allowance(settings, &st, &plan);
-	if (allowance > 0 && n_names > allowance) {
-		struct dstr title = {0};
-		dstr_printf(&title, "Your %s%splan includes %d faders", plan ? plan : "", plan ? " " : "", allowance);
-		dstr_copy(&html, "\"");
-		cat_escaped(&html, names[allowance]);
-		dstr_cat(&html, "\" and the faders after it are mixed into Everything else. <a href=\"" PORTAL_URL "\">Upgrade for more</a>");
-		add_callout(faders, "cap_info", TONE_WARN, title.array, html.array);
-		dstr_free(&title);
-	} else if (allowance > 0) {
-		dstr_printf(&html, "Your %s%splan includes %d faders. Everything else (alerts, transitions, anything not on a fader) is always sent too, so together they add up to your stream.",
-			    plan ? plan : "", plan ? " " : "", allowance);
-		add_hint(faders, "cap_info", html.array);
-	} else {
-		add_hint(faders, "cap_info",
-			 "Everything else (alerts, transitions, anything not on a fader) is always sent too, so together they add up to your stream.");
-	}
-	obs_property_t *list = obs_properties_add_editable_list(faders, S_FADERS, "Fader names", OBS_EDITABLE_LIST_TYPE_STRINGS, NULL, NULL);
-	obs_property_set_long_description(list, "In the order viewers see them. Use + to add a fader and double-click a name to rename it.");
-	obs_properties_add_group(props, "faders_group", "Your faders", OBS_GROUP_NORMAL, faders);
-
-	// ── What goes on each fader: its sources, one dropdown each ──────────────────────────
-	obs_properties_t *assign = obs_properties_create();
-	add_assignment_rows(assign, settings, allowance);
-	obs_properties_add_group(props, "sources_group", "What's on each fader", OBS_GROUP_NORMAL, assign);
-
-	dstr_printf(&html,
-		    "<span style=\"color: %s; font-size: small;\">Faders %s &nbsp;·&nbsp; <a href=\"" SETUP_URL "\">Setup guide</a> &nbsp;·&nbsp; "
-		    "<a href=\"" PORTAL_URL "\">Portal</a> &nbsp;·&nbsp; <a href=\"" SUPPORT_URL "\">Help</a></span>",
-		    look()->muted, FDR_VERSION_STR);
-	add_html(props, "version", html.array);
-
-	dstr_free(&html);
-	obs_data_release(settings);
-	return props;
 }
 
 // Move a source (by uuid or, for scripts, by name) to where `value` says (placement.h), after
@@ -1738,24 +1154,9 @@ static bool place_source(obs_data_t *settings, obs_source_t *s, const char *valu
 	return true;
 }
 
-// A dropdown's item ("s:<uuid>") moved to `value`; a refusal goes to the window's feedback line.
-static bool place_item(obs_data_t *settings, const char *item, const char *value)
-{
-	obs_source_t *s = strncmp(item, ITEM_SRC, strlen(ITEM_SRC)) == 0 ? obs_get_source_by_uuid(item + strlen(ITEM_SRC)) : NULL;
-	struct dstr error = {0};
-	bool ok = place_source(settings, s, value, &error);
-	if (ok)
-		dstr_free(&move_feedback);
-	else
-		dstr_move(&move_feedback, &error);
-	dstr_free(&error);
-	obs_source_release(s);
-	return ok;
-}
-
 // "Two sources: one per platform" ticked or unticked on `fader`. Ticking is checked (split.h): its
 // one source, if any, becomes its Twitch source. Unticking keeps the Twitch source on the fader
-// and puts the YouTube source in Everything else. A refusal goes to the window's feedback line.
+// and puts the YouTube source in Everything else. A refusal says why in *error_out.
 static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struct dstr *error_out)
 {
 	struct split_view v;
@@ -1801,70 +1202,8 @@ static bool toggle_split(obs_data_t *settings, const char *fader, bool on, struc
 		fdr_log(LOG_INFO, "fader \"" FDR_LOGNAME "\": one source list again", fader);
 	}
 	split_view_free(&v);
-	if (ok)
-		dstr_free(&move_feedback);
-	if (error_out)
-		dstr_move(error_out, &error);
-	else if (ok)
-		dstr_free(&move_feedback);
-	else
-		dstr_move(&move_feedback, &error);
-	dstr_free(&error);
+	dstr_move(error_out, &error);
 	return ok;
-}
-
-// The dropdowns the streamer changed since the dialog was built. Returns whether any did.
-static bool apply_dialog_changes(obs_data_t *settings)
-{
-	bool changed = false;
-	for (int i = 0; i < n_dialog_rows; i++) {
-		struct dialog_row *row = &dialog_rows[i];
-		if (!obs_data_has_user_value(settings, row->key))
-			continue;
-		if (row->kind == ROW_SPLIT) {
-			bool now = obs_data_get_bool(settings, row->key);
-			if (now == (row->item[0] == '1'))
-				continue;
-			changed = true;
-			toggle_split(settings, row->fader, now, NULL);
-			continue;
-		}
-		const char *now = obs_data_get_string(settings, row->key);
-		if (row->kind == ROW_TWITCH || row->kind == ROW_YOUTUBE) {
-			if (strcmp(now, row->item) == 0)
-				continue;
-			if (!strcmp(now, CHOICE_NONE) && *row->item) {
-				changed = true;
-				place_item(settings, row->item, "x:rest");
-			} else if (!strncmp(now, ITEM_SRC, strlen(ITEM_SRC))) {
-				changed = true;
-				char value[FDR_STEM_NAME_MAX + 8];
-				fdr_split_value_encode(row->kind == ROW_TWITCH ? FDR_PLATFORM_TWITCH : FDR_PLATFORM_YOUTUBE, row->fader, value, sizeof(value));
-				place_item(settings, now, value);
-			}
-			continue;
-		}
-		if (strcmp(now, row->item) == 0)
-			continue;
-		// An existing row offers only "Remove"; an Add row only sources. Anything else is not a
-		// pick (an old copy of the dropdowns, e.g. from OBS's Cancel, Discard or Undo).
-		if (*row->item ? strcmp(now, CHOICE_REMOVE) != 0 : strncmp(now, ITEM_SRC, strlen(ITEM_SRC)) != 0)
-			continue;
-		changed = true;
-		if (*row->item) {
-			place_item(settings, row->item, "x:rest");
-		} else {
-			char value[FDR_STEM_NAME_MAX + 8];
-			fdr_value_encode(FDR_VALUE_FADER, row->fader, value, sizeof(value));
-			place_item(settings, now, value);
-		}
-	}
-	// The rows are rebuilt next; their keys mean nothing outside this dialog session.
-	for (int i = 0; i < n_dialog_rows; i++)
-		obs_data_erase(settings, dialog_rows[i].key);
-	if (changed)
-		n_dialog_rows = 0;
-	return changed;
 }
 
 struct rename {
@@ -1916,22 +1255,9 @@ static void src_update(void *data, obs_data_t *settings)
 	UNUSED_PARAMETER(data);
 	adopt_state(settings);
 	erase_legacy_tracks(settings);
-	bool reassigned = apply_dialog_changes(settings);
-	// Renaming, adding or removing a fader changes the rows too.
 	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
 	int n = fader_names(settings, names, FDR_MAX_FADERS);
 	follow_renames(settings, names, n);
-	char joined[sizeof(dialog_names)] = "";
-	for (int i = 0; i < n; i++) {
-		strncat(joined, names[i], sizeof(joined) - strlen(joined) - 2);
-		strcat(joined, "\n");
-	}
-	bool renamed = n_dialog_rows > 0 && strcmp(joined, dialog_names) != 0;
-	// The YouTube track changes what the split fader's block says.
-	static long long last_split_track = -1;
-	long long split_track = obs_data_get_int(settings, FDR_SPLIT_TRACK_KEY);
-	bool split_changed = last_split_track >= 0 && split_track != last_split_track;
-	last_split_track = split_track;
 	save_settings(settings);
 	// A change of names or placements while running doesn't need a restart.
 	pthread_mutex_lock(&uplink_mu);
@@ -1942,10 +1268,8 @@ static void src_update(void *data, obs_data_t *settings)
 	pthread_mutex_unlock(&uplink_mu);
 	if (!live)
 		apply(settings);
-	// An open dialog redraws with the new rows, once OBS has finished handling the change (see
-	// redraw_wanted: never from in here).
-	if (reassigned || renamed || split_changed)
-		os_atomic_set_bool(&redraw_wanted, true);
+	// An open window reads the model again, from the UI thread (see redraw_wanted).
+	os_atomic_set_bool(&redraw_wanted, true);
 }
 
 static struct obs_source_info settings_source_info = {
@@ -1957,7 +1281,6 @@ static struct obs_source_info settings_source_info = {
 	.create = src_create,
 	.destroy = src_destroy,
 	.get_defaults = src_defaults,
-	.get_properties = src_properties,
 	.update = src_update,
 };
 
@@ -2365,7 +1688,7 @@ void fdr_panel_set_only_live(bool on)
 
 // ── Frontend glue ───────────────────────────────────────────────────────────────────────
 
-static long dialog_opens; // test hook: times Tools → Faders was opened by the plugin or the menu
+static long window_opens; // test hook: times Tools → Faders was opened by the plugin or the menu
 static bool have_window;  // OBS has a main window to open Tools → Faders' window from
 
 static const char *window_state(void)
@@ -2388,11 +1711,9 @@ static const struct fdr_window_host window_host = {window_state, remember_window
 static void open_settings(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	os_atomic_inc_long(&dialog_opens);
+	os_atomic_inc_long(&window_opens);
 	if (have_window)
 		fdr_window_show();
-	else if (frontend_loaded) // no Qt window to show (shouldn't happen inside OBS): the old one
-		obs_frontend_open_source_properties(settings_source);
 }
 
 // At startup: the first start opens Place your sources (every source is NEW), a release to
@@ -2400,7 +1721,7 @@ static void open_settings(void *unused)
 static void open_at_first_start(void *unused)
 {
 	UNUSED_PARAMETER(unused);
-	os_atomic_inc_long(&dialog_opens);
+	os_atomic_inc_long(&window_opens);
 	fdr_window_show_review();
 }
 
@@ -2494,6 +1815,9 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 	case OBS_FRONTEND_EVENT_STREAMING_STOPPED:
 		streaming = false;
 		apply_current();
+		break;
+	case OBS_FRONTEND_EVENT_THEME_CHANGED:
+		fdr_window_theme_changed(); // some themes change OBS's style sheet, not the palette
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		fdr_window_shutdown();
@@ -2599,8 +1923,8 @@ static int utc_offset_minutes(time_t now)
 }
 
 // Build the report. true: *report is it (bfree() it). false: *error says why there is none.
-// no_log leaves the plugin's log out (Tools → Faders' dialog has a switch); counts: the audio
-// inputs and log lines in it, for the dialog's labels (either may be NULL).
+// no_log leaves the plugin's log out (Debug info… has a switch); counts: the audio inputs and
+// log lines in it, for Debug info…'s labels (either may be NULL).
 static bool debug_report(bool names, bool no_log, char **report, const char **error, int *n_sources, int *n_log_lines)
 {
 	*report = NULL;
@@ -2777,7 +2101,6 @@ bool obs_module_load(void)
 
 	settings_source = obs_source_create_private(SOURCE_ID, "Faders", saved);
 	obs_data_release(saved);
-	signal_handler_connect(obs_source_get_signal_handler(settings_source), "update_properties", count_redraw, NULL);
 
 	proc_handler_t *ph = obs_get_proc_handler();
 	// Headless tests have no streaming output: point the streamed-track check at a track directly.
@@ -2787,7 +2110,7 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_place(in string source, in string value, out bool ok, out string error)", proc_place, NULL);
 	proc_handler_add(ph, "void faders_placement(in string source, out string saved, out string effective, out string state, out string platform)", proc_placement, NULL);
 	proc_handler_add(ph, "void faders_frontend_event(in int event)", proc_frontend_event, NULL);
-	proc_handler_add(ph, "void faders_dialog_opens(out int n)", proc_dialog_opens, NULL);
+	proc_handler_add(ph, "void faders_window_opens(out int n)", proc_window_opens, NULL);
 	proc_handler_add(ph, "void faders_debug_report(in bool names, in bool no_log, out bool ok, out string report, out string error, out int sources, out int log_lines)", proc_debug_report, NULL);
 	proc_handler_add(ph, "void faders_status(out string status)", proc_status, NULL);
 	proc_handler_add(ph, "void faders_panel(out string json)", proc_panel, NULL);
@@ -2802,9 +2125,6 @@ bool obs_module_load(void)
 	// Holds the plugin's lock: only for the tests (a script could freeze OBS with it otherwise).
 	if (getenv("FADERS_TEST_HOOKS"))
 		proc_handler_add(ph, "void faders_test_hold_lock(in int ms)", proc_test_hold_lock, NULL);
-	proc_handler_add(ph, "void faders_dialog(out string rows)", proc_dialog, NULL);
-	proc_handler_add(ph, "void faders_dialog_set(in string key, in string choice, out bool ok, out int redraws_during_update)", proc_dialog_set, NULL);
-	proc_handler_add(ph, "void faders_dialog_redraws(out int n)", proc_dialog_redraws, NULL);
 	proc_handler_add(ph, "void faders_mixer_stats(out string json)", proc_mixer_stats, NULL);
 	proc_handler_add(ph, "void faders_split_stats(out string json)", proc_split_stats, NULL);
 	proc_handler_add(ph, "void faders_rebuild()", proc_rebuild, NULL);
@@ -2827,8 +2147,6 @@ void obs_module_unload(void)
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);
 	obs_remove_tick_callback(watch_status, NULL);
 	connect_source_signals(false);
-	if (settings_source)
-		signal_handler_disconnect(obs_source_get_signal_handler(settings_source), "update_properties", count_redraw, NULL);
 	apply(NULL);
 	obs_source_release(settings_source);
 	settings_source = NULL;

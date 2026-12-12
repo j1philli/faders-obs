@@ -176,7 +176,7 @@ int main(void)
 	// log lines there are.
 	build_with(true, false);
 	int lines_on = report_log_lines;
-	result(report_ok && report_sources == 2 && lines_on > 0 && has("**Recent plugin log**"), "the dialog's counts: sources and log lines", "%d sources, %d log lines", report_sources, lines_on);
+	result(report_ok && report_sources == 2 && lines_on > 0 && has("**Recent plugin log**"), "Debug info…'s counts: sources and log lines", "%d sources, %d log lines", report_sources, lines_on);
 	build_with(true, true);
 	result(report_ok && !has("**Recent plugin log** (") && has("**Recent plugin log**: left out.") && !has("loaded (version ") && report_log_lines == lines_on && has("**Voice**: Podcast Mic"),
 	       "log off: no log lines, the rest as before; the switch still says how many",

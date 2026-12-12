@@ -10,7 +10,7 @@
  */
 // faders-panel-listing-sharkey2: a streamer's real panel (Voice, Game, Music and a long Everything
 // else) with an Audio Input Capture of a virtual cable, "6. C - VC - MUSIC", created after the rest.
-// Every audio input OBS has must be on some list: a fader's rows, or the Everything else line.
+// Every audio input OBS has must be listed: under a fader, or in Everything else.
 // OBS counts every browser source, media source and game/window capture with audio as an audio
 // input, so a scene collection can have far more of them than the panel's named rows suggest.
 #include "panel-listing.h"
@@ -38,32 +38,18 @@ static obs_source_t *make(const char *kind, const char *name)
 
 #define CABLE_C "6. C - VC - MUSIC"
 
-// Whether `name` is on some list: a row under one of the faders, or the Everything else line.
+// Whether `name` is on some list: under one of the faders, or in Everything else.
 static bool listed(const char *name)
 {
-	char want[256];
-	snprintf(want, sizeof(want), "%s,", name); // names in the line end in ", " or "."
-	char want_end[256];
-	snprintf(want_end, sizeof(want_end), "%s.", name);
-	char want_new[256]; // a source never placed is NEW: "name (new)"
-	snprintf(want_new, sizeof(want_new), "%s (new)", name);
-	const char *p = strstr(panel_rows, "rest_info\t");
-	const char *e = p ? strchr(p, '\n') : NULL;
-	bool rest = false;
-	if (p && e) {
-		size_t n = (size_t)(e - p);
-		char *line = malloc(n + 1);
-		memcpy(line, p, n);
-		line[n] = 0;
-		rest = strstr(line, want) || strstr(line, want_end) || strstr(line, want_new);
-		free(line);
-	}
-	return rest || in_block("Voice", name) || in_block("Game", name) || in_block("Music", name);
+	obs_data_t *src = source_in(panel_now, name);
+	bool on = src && obs_data_get_int(src, "lane") >= -1;
+	obs_data_release(src);
+	return on;
 }
 
 static const char *where(const char *name)
 {
-	return in_block("Voice", name) ? "Voice" : in_block("Game", name) ? "Game" : in_block("Music", name) ? "Music" : listed(name) ? "Everything else" : "NOWHERE";
+	return in_block("Voice", name) ? "Voice" : in_block("Game", name) ? "Game" : in_block("Music", name) ? "Music" : panel_in_rest(name) ? "Everything else" : "NOWHERE";
 }
 
 static obs_source_t *fillers[512];
@@ -181,7 +167,7 @@ int main(void)
 	add_fillers(6); // the rest of "a long list"
 
 	obs_source_t *c = recreate_c(NULL, "");
-	dialog();
+	panel_read();
 	result(strcmp(block("Voice"), "Lav Mic|1.2 Traveler") == 0 && in_block("Game", "6. Game Capture") && in_block("Game", "Glidex") && in_block("Music", "9. Spotify") &&
 		       in_block("Music", "Audio Output Capture") && in_block("Music", "StartingSoon-Music2") && listed("4. B - Virtual Cable (Track 1 Only)") &&
 		       listed("5. A - Virtual Cable (All Tracks)") && listed("Virtual Cable 1 (Track 1 Only)"),
@@ -192,7 +178,7 @@ int main(void)
 	const char *label[] = {"Everything else", "Music", "Voice", "(never placed)"};
 	for (int i = 0; i < 4; i++) {
 		c = recreate_c(c, placements[i]);
-		dialog();
+		panel_read();
 		char name[96];
 		snprintf(name, sizeof(name), "sharkey2: %d inputs, 6. C on %s is listed", audio_inputs(), label[i]);
 		result(listed(CABLE_C), name, "found under: %s", where(CABLE_C));
@@ -202,25 +188,25 @@ int main(void)
 	// with a number and a period. Both "6." sources on the same fader, and both in Everything else.
 	obs_source_t *gc = his[3];
 	c = recreate_c(c, "Game");
-	dialog();
+	panel_read();
 	result(in_block("Game", CABLE_C) && in_block("Game", "6. Game Capture"), "sharkey2: both \"6. \" sources listed on one fader", "Game [%s]", block("Game"));
 	place(gc, "");
 	c = recreate_c(c, "");
-	dialog();
+	panel_read();
 	result(listed(CABLE_C) && listed("6. Game Capture") && !in_block("Game", "6. Game Capture"), "sharkey2: both \"6. \" sources in Everything else", "C: %s, Game Capture: %s",
 	       where(CABLE_C), where("6. Game Capture"));
 	place(gc, "Game");
 
 	// A long Everything else (no cap on its length): 6. C made last, as the 128th audio input.
 	c = newest_c_at(c, 128, "");
-	dialog();
+	panel_read();
 	result(audio_inputs() == 128 && listed(CABLE_C), "sharkey2: 6. C is input 128, in Everything else: listed", "%d inputs; found under: %s", audio_inputs(), where(CABLE_C));
 
 	// One more source made before it: 6. C is the 129th audio input. Wherever it is placed, and
 	// with the cables made before it still on the Everything else line, it must be listed.
 	for (int i = 0; i < 4; i++) {
 		c = newest_c_at(c, 129, placements[i]);
-		dialog();
+		panel_read();
 		char name[96];
 		snprintf(name, sizeof(name), "sharkey2: 6. C is input %d, on %s: listed", audio_inputs(), label[i]);
 		result(listed(CABLE_C) && listed("5. A - Virtual Cable (All Tracks)") && listed("4. B - Virtual Cable (Track 1 Only)"), name, "found under: %s; 5. A: %s",
@@ -228,7 +214,7 @@ int main(void)
 	}
 	// His collection could be bigger still.
 	c = newest_c_at(c, 200, "");
-	dialog();
+	panel_read();
 	result(audio_inputs() == 200 && listed(CABLE_C), "sharkey2: 6. C is input 200, in Everything else: listed", "%d inputs; found under: %s", audio_inputs(), where(CABLE_C));
 
 	// The same number of inputs with 6. C made early (before the newer sources): listed even on
@@ -239,15 +225,15 @@ int main(void)
 	drop_fillers(n_fillers);
 	c = recreate_c(NULL, "");
 	add_fillers(129 - audio_inputs());
-	dialog();
+	panel_read();
 	result(audio_inputs() == 129 && listed(CABLE_C), "sharkey2: 129 inputs, 6. C made early: listed", "%d inputs; found under: %s", audio_inputs(), where(CABLE_C));
 
 	// Ticked for Track 3: OBS tracks don't decide faders any more, so 6. C stays in Everything else
 	// and is listed there as the 128th input, with no OBS Track row anywhere.
 	c = newest_c_at(c, 128, "");
 	obs_source_set_audio_mixers(c, (1 << 0) | (1 << 2));
-	dialog();
-	result(audio_inputs() == 128 && listed(CABLE_C) && !in_block("Music", CABLE_C) && !strstr(panel_rows, "OBS Track"), "sharkey2: 6. C is input 128, ticked for Track 3: in Everything else",
+	panel_read();
+	result(audio_inputs() == 128 && listed(CABLE_C) && !in_block("Music", CABLE_C) && !strstr(panel_json, "OBS Track"), "sharkey2: 6. C is input 128, ticked for Track 3: in Everything else",
 	       "found under: %s; Music [%.200s]", where(CABLE_C), block("Music"));
 
 	for (int i = 0; i < n_fillers; i++)

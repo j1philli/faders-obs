@@ -8,12 +8,12 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// faders-identity: how the dialog and the mixer identify a source, headless (real libobs, the
+// faders-identity: how Tools → Faders and the mixer identify a source, headless (real libobs, the
 // real plugin, no hub needed). Sources are registered under OBS's own kind ids (Audio Input
 // Capture on Windows and macOS, Audio Output Capture, Application Audio Capture, Video Capture
 // Device) and named the ways streamers name them: renamed, two that differ only in case, a
 // duplicate, unicode, very long, two capturing the same device. For each, every source must be
-// listed in the dialog exactly once, under the fader the mixer actually plays it on.
+// listed in the window exactly once, under the fader the mixer actually plays it on.
 // One PASS/FAIL line per case; exits non-zero if any fails.
 //
 //   faders-identity
@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "panel-model.h"
 #include <unistd.h>
 
 // ── Stand-ins for OBS's audio capture kinds (they only need the id and the audio flag) ────
@@ -138,16 +139,6 @@ static void rebuild(void)
 	pump_ui();
 }
 
-static char rows[65536];
-static const char *dialog(void)
-{
-	calldata_t cd = {0};
-	call("faders_dialog", &cd);
-	snprintf(rows, sizeof(rows), "%s", calldata_string(&cd, "rows") ? calldata_string(&cd, "rows") : "");
-	calldata_free(&cd);
-	return rows;
-}
-
 static char stats[65536];
 static void fetch_stats(void)
 {
@@ -155,50 +146,6 @@ static void fetch_stats(void)
 	call("faders_mixer_stats", &cd);
 	snprintf(stats, sizeof(stats), "%s", calldata_string(&cd, "json") ? calldata_string(&cd, "json") : "{}");
 	calldata_free(&cd);
-}
-
-// Every fader the dialog lists `label` under (a row showing it), joined with ","; "" if none.
-// Rows after a fader's first have the label " ", so the fader is the last non-blank one.
-static void dialog_faders_of(const char *label, char *out, size_t size)
-{
-	char fader[128] = "";
-	out[0] = 0;
-	for (const char *line = rows; *line;) {
-		const char *end = strchr(line, '\n');
-		if (!end)
-			break;
-		char buf[2048];
-		snprintf(buf, sizeof(buf), "%.*s", (int)(end - line), line);
-		line = end + 1;
-		char *f[4] = {buf, NULL, NULL, NULL};
-		for (int i = 1; i < 4 && f[i - 1]; i++) {
-			char *tab = strchr(f[i - 1], '\t');
-			if (tab) {
-				*tab = 0;
-				f[i] = tab + 1;
-			}
-		}
-		if (!f[1] || !f[2])
-			continue; // an info row
-		if (strcmp(f[1], " ") != 0)
-			snprintf(fader, sizeof(fader), "%s", f[1]);
-		if (strncmp(f[0], "row:", 4) == 0 && strcmp(f[2], label) == 0) {
-			if (*out)
-				strncat(out, ",", size - strlen(out) - 1);
-			strncat(out, fader, size - strlen(out) - 1);
-		}
-	}
-}
-
-// Whether "Everything else: …" names `label`.
-static bool dialog_rest_has(const char *label)
-{
-	const char *p = strstr(rows, "rest_info\t");
-	if (!p)
-		return false;
-	const char *end = strchr(p, '\n');
-	const char *hit = strstr(p, label);
-	return hit && (!end || hit < end);
 }
 
 // The fader the mixer plays `name` on ("" = Everything else), or NULL if it doesn't know it.
@@ -216,20 +163,20 @@ static const char *mixer_fader_of(const char *name)
 	return out;
 }
 
-// One source: listed exactly once, under `want` (or in Everything else when want is ""), and the
-// mixer agrees.
+// One source: listed exactly once (by uuid), under `want` (or in Everything else when want is ""),
+// and the mixer agrees.
 static bool check_source(obs_source_t *src, const char *want, struct dstr *why)
 {
 	const char *label = obs_source_get_name(src);
-	char where[512];
-	dialog_faders_of(label, where, sizeof(where));
-	bool rest = dialog_rest_has(label);
+	int times = 0;
+	obs_data_release(panel_source(src, &times));
+	const char *where = panel_fader_of(src);
 	const char *mix = mixer_fader_of(label);
-	bool ok = *want ? strcmp(where, want) == 0 && !rest : !*where && rest;
+	bool ok = times == 1 && strcmp(where, want) == 0;
 	ok = ok && mix && strcmp(mix, want) == 0;
 	if (!ok)
-		dstr_catf(why, "[\"%s\" (%s): dialog rows under \"%s\"%s; mixer: %s%s%s; want %s] ", label, obs_source_get_id(src), where,
-			  rest ? " + Everything else" : "", mix ? "\"" : "", mix ? mix : "not listed", mix ? "\"" : "", *want ? want : "Everything else");
+		dstr_catf(why, "[\"%s\" (%s): listed %d time(s), under \"%s\"; mixer: %s%s%s; want %s] ", label, obs_source_get_id(src), times, *where ? where : "Everything else",
+			  mix ? "\"" : "", mix ? mix : "not listed", mix ? "\"" : "", *want ? want : "Everything else");
 	return ok;
 }
 
@@ -247,19 +194,19 @@ static bool valid_utf8(const char *s)
 	return true;
 }
 
-// Every label the dialog shows (row descriptions, shown choices, and the choices) is UTF-8.
-static bool dialog_utf8(void)
+// Everything the window reads is UTF-8.
+static bool window_utf8(void)
 {
-	return valid_utf8(rows);
+	return valid_utf8(panel_json);
 }
 
 static void case_check(const char *name, obs_source_t **srcs, const char **want, int n)
 {
 	rebuild();
-	dialog();
+	panel_read();
 	fetch_stats();
 	if (getenv("IDENTITY_DUMP"))
-		printf("--- %s\n%s--- mixer %s\n", name, rows, stats);
+		printf("--- %s\n%s\n--- mixer %s\n", name, panel_json, stats);
 	struct dstr why = {0};
 	bool ok = true;
 	for (int i = 0; i < n; i++)
@@ -335,7 +282,7 @@ int main(int argc, char **argv)
 		place(s[0], "Voice");
 		place(s[1], "Voice");
 		rebuild();
-		dialog();
+		panel_read();
 		obs_source_set_name(s[1], "Music (VB-Cable)");
 		const char *want[] = {"Voice", "Voice"};
 		case_check("3 a virtual cable renamed after placing it", s, want, 2);
@@ -396,8 +343,8 @@ int main(int argc, char **argv)
 		case_check("9 stored as \"voice\", listed as Voice", s, want, 2);
 		remove_all(s, 2);
 	}
-	// ── 10: a long name, cut where the dialog cuts it ─────────────────────────────────────
-	// 92 ASCII bytes then "é" (2 bytes) repeated: a cut at 95 bytes lands inside a character.
+	// ── 10: a long name, whole, as valid text ─────────────────────────────────────────────
+	// 92 ASCII bytes then "é" (2 bytes) repeated: a cut at 95 bytes would land inside a character.
 	{
 		char longname[256];
 		snprintf(longname, sizeof(longname), "%s", "Music from Voicemeeter Aux B2 through the VB-Audio Virtual Cable for the stream long name");
@@ -409,18 +356,14 @@ int main(int argc, char **argv)
 		place(s[0], "Voice");
 		place(s[1], "Voice");
 		rebuild();
-		dialog();
-		// A long name is shortened in the dialog; the row must still be there, as valid text.
-		char where[512];
-		char prefix[64];
-		snprintf(prefix, sizeof(prefix), "%.60s", longname);
-		int rows_under_voice = 0;
-		for (const char *p = rows; (p = strstr(p, prefix)); p++)
-			rows_under_voice++;
-		bool utf8 = dialog_utf8();
-		dialog_faders_of("Mic", where, sizeof(where));
-		result(rows_under_voice >= 1 && utf8 && strcmp(where, "Voice") == 0, "10 a 115-byte unicode source name", "row %s; dialog text %s",
-		       rows_under_voice ? "shown" : "MISSING", utf8 ? "valid UTF-8" : "NOT valid UTF-8 (the name is cut inside a character)");
+		panel_read();
+		// The window gets the whole name (it elides it itself), and only valid UTF-8.
+		obs_data_t *listed = source_in(panel_now, longname);
+		bool whole = listed && obs_data_get_int(listed, "lane") == panel_fader("Voice");
+		obs_data_release(listed);
+		bool utf8 = window_utf8();
+		result(whole && utf8 && strcmp(panel_fader_of(s[0]), "Voice") == 0, "10 a 115-byte unicode source name", "listed %s; window text %s", whole ? "whole, under Voice" : "MISSING",
+		       utf8 ? "valid UTF-8" : "NOT valid UTF-8");
 		remove_all(s, 2);
 	}
 	// ── 11: a unicode fader name ────────────────────────────────────────────────────────────

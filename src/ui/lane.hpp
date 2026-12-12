@@ -21,6 +21,7 @@
 #include <functional>
 
 class QAbstractButton;
+class QAccessibleInterface;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -34,6 +35,9 @@ class Chip;
 class FlowLayout;
 class LaneMeter;
 class LaneHeader;
+
+// For QAccessible::installFactory (Window does it): a lane header as a button that opens and closes.
+QAccessibleInterface *laneHeaderAccessible(const QString &className, QObject *object);
 
 class Lane : public QFrame {
 	Q_OBJECT
@@ -110,9 +114,11 @@ protected:
 	void dragMoveEvent(QDragMoveEvent *e) override { dragMoved(e, QString()); }
 	void dragLeaveEvent(QDragLeaveEvent *) override { dragLeft(); }
 	void dropEvent(QDropEvent *e) override { dropped(e, QString()); }
+	void changeEvent(QEvent *e) override;
 
 private:
 	friend class LaneHeader;
+	void updateLockGlyph();
 	void applyVisibility();
 	void updateHeader();
 	void finishRename(bool commit, bool takeFocus = true);

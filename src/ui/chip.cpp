@@ -10,6 +10,8 @@
  */
 #include "chip.hpp"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QKeyEvent>
@@ -23,6 +25,44 @@
 #include "meter.hpp"
 
 namespace fdr {
+
+namespace {
+// What a screen reader is told a chip is: an item in a list you can select (its state, not only
+// words), with "toggle" (select it, as Space) and "show menu" (Move to…, as the Menu key).
+class ChipAccessible : public QAccessibleWidget { // QAccessibleWidget is its own action interface
+public:
+	explicit ChipAccessible(Chip *c) : QAccessibleWidget(c, QAccessible::ListItem) {}
+	Chip *chip() const { return static_cast<Chip *>(widget()); }
+	QAccessible::State state() const override
+	{
+		QAccessible::State s = QAccessibleWidget::state();
+		s.selectable = true;
+		s.selected = chip()->isSelected();
+		s.focusable = true;
+		return s;
+	}
+	// press too: Windows' UIA Invoke (NVDA's "activate") calls it.
+	QStringList actionNames() const override { return {pressAction(), toggleAction(), showMenuAction()}; }
+	void doAction(const QString &name) override
+	{
+		if (name == toggleAction() || name == pressAction())
+			emit chip()->toggleRequested(chip()->uuid());
+		else if (name == showMenuAction())
+			emit chip()->menuRequested(chip()->uuid(), chip()->mapToGlobal(QPoint(0, chip()->height())));
+	}
+	QStringList keyBindingsForAction(const QString &name) const override
+	{
+		return name == showMenuAction() ? QStringList{QStringLiteral("Menu")} : QStringList{QStringLiteral("Space")};
+	}
+};
+} // namespace
+
+QAccessibleInterface *chipAccessible(const QString &, QObject *object)
+{
+	if (auto *c = qobject_cast<Chip *>(object))
+		return new ChipAccessible(c);
+	return nullptr;
+}
 
 namespace {
 constexpr int PAD_X = 8, PAD_Y = 3, GAP = 5, REMOVE = 14;
@@ -85,6 +125,10 @@ void Chip::setSelected(bool on)
 	updateAccessibleName();
 	updateGeometry(); // the ✓ takes room
 	update();
+	QAccessible::State changed;
+	changed.selected = true;
+	QAccessibleStateChangeEvent ev(this, changed);
+	QAccessible::updateAccessibility(&ev);
 }
 
 void Chip::setHighlight(const QString &match)
@@ -98,8 +142,12 @@ void Chip::setHighlight(const QString &match)
 void Chip::updateAccessibleName()
 {
 	QString name = text_;
+#ifdef Q_OS_MACOS
+	// Selected is a state (ChipAccessible); VoiceOver doesn't always say it for a list item,
+	// so on macOS the name says it too (NVDA would say it twice).
 	if (selected_)
 		name += QStringLiteral(", selected");
+#endif
 	if (new_)
 		name += QStringLiteral(", NEW");
 	if (!where_.isEmpty())
@@ -132,7 +180,7 @@ void Chip::paintEvent(QPaintEvent *)
 	QPainter p(this);
 	p.setRenderHint(QPainter::Antialiasing);
 	const QPalette &pal = palette();
-	const Theme t = Theme::from(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
+	const Theme &t = Theme::cached(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 	// Selected: a ✓, a fill and an outline, never colour alone (c-refined-4).
 	QColor fill = selected_ ? t.hi : t.chip;

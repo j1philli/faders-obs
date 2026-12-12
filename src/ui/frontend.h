@@ -33,6 +33,8 @@ void fdr_window_show_review(void);
 void fdr_window_changed(void);
 // Whether it's showing (for the tests and the debug report).
 bool fdr_window_visible(void);
+// OBS changed theme (OBS_FRONTEND_EVENT_THEME_CHANGED): restyle the window if there is one.
+void fdr_window_theme_changed(void);
 // OBS is quitting: remember where it is, then delete it.
 void fdr_window_shutdown(void);
 

@@ -15,6 +15,8 @@
 #include "meter.hpp"
 #include "theme.hpp"
 
+#include <QAccessible>
+#include <QAccessibleWidget>
 #include <QDragEnterEvent>
 #include <QMimeData>
 
@@ -72,7 +74,7 @@ protected:
 	{
 		QPainter p(this);
 		p.setRenderHint(QPainter::Antialiasing);
-		const Theme t = Theme::from(palette());
+		const Theme &t = Theme::cached(palette());
 		p.setPen(Qt::NoPen);
 		p.setBrush(t.border);
 		p.drawRoundedRect(QRectF(rect()), 2, 2);
@@ -90,6 +92,8 @@ private:
 
 // The header row: focusable, F2 renames, Enter/Space folds, right-click is the lane's menu.
 class LaneHeader : public QWidget {
+	Q_OBJECT // its own class name: Qt asks for its accessible again once it's built (not a plain QWidget's)
+
 public:
 	explicit LaneHeader(Lane *lane) : QWidget(lane), lane_(lane)
 	{
@@ -130,12 +134,13 @@ protected:
 	void paintEvent(QPaintEvent *e) override
 	{
 		QWidget::paintEvent(e);
-		if (hasFocus()) {
+		if (hasFocus()) { // the theme's ring (readable on every theme, theme.cpp)
 			QPainter p(this);
-			p.setPen(QPen(palette().color(QPalette::Highlight), 2));
+			p.setPen(QPen(Theme::cached(palette()).focus, 2));
 			p.drawRect(rect().adjusted(1, 1, -1, -1));
 		}
 	}
+
 	void focusInEvent(QFocusEvent *e) override
 	{
 		update();
@@ -147,9 +152,56 @@ protected:
 		QWidget::focusOutEvent(e);
 	}
 
+public:
+	bool expanded() const { return lane_->expanded(); }
+	void toggle() { lane_->setExpanded(!lane_->expanded()); }
+	void menu() { lane_->openMenu(mapToGlobal(QPoint(0, height()))); }
+
 private:
 	Lane *lane_;
 };
+
+namespace {
+// A lane's header for screen readers: a button that opens and closes the lane (expanded or
+// collapsed, as a state), named with the fader, its number of sources and what it sends.
+class HeaderAccessible : public QAccessibleWidget { // QAccessibleWidget is its own action interface
+public:
+	explicit HeaderAccessible(LaneHeader *h) : QAccessibleWidget(h, QAccessible::Button) {}
+	LaneHeader *header() const { return static_cast<LaneHeader *>(widget()); }
+	QAccessible::State state() const override
+	{
+		QAccessible::State s = QAccessibleWidget::state();
+		s.expandable = true;
+		s.expanded = header()->expanded();
+		s.collapsed = !header()->expanded();
+		s.focusable = true;
+		return s;
+	}
+	QStringList actionNames() const override { return {pressAction(), showMenuAction()}; }
+	void doAction(const QString &name) override
+	{
+		if (name == pressAction())
+			header()->toggle();
+		else if (name == showMenuAction())
+#ifdef Q_OS_WIN
+			header()->toggle(); // UIA's Expand/Collapse is showMenu in Qt: it opens and closes the lane (the ⋯ button is the menu)
+#else
+			header()->menu();
+#endif
+	}
+	QStringList keyBindingsForAction(const QString &name) const override
+	{
+		return name == pressAction() ? QStringList{QStringLiteral("Space")} : QStringList{QStringLiteral("Menu")};
+	}
+};
+} // namespace
+
+QAccessibleInterface *laneHeaderAccessible(const QString &, QObject *object)
+{
+	if (auto *h = qobject_cast<LaneHeader *>(object))
+		return new HeaderAccessible(h);
+	return nullptr;
+}
 
 // A one-line label that shortens its text with "…" instead of pushing the lane wider.
 class ElideLabel : public QLabel {
@@ -260,6 +312,7 @@ Lane::Lane(int index, QWidget *parent) : QFrame(parent), index_(index)
 	renameHint_->hide();
 	h->addWidget(renameHint_);
 	lockGlyph_ = new QLabel(header_);
+	lockGlyph_->setObjectName(QStringLiteral("laneLock"));
 	lockGlyph_->setAccessibleName(QStringLiteral("Locked"));
 	lockGlyph_->hide();
 	h->addWidget(lockGlyph_);
@@ -395,7 +448,7 @@ void Lane::setFader(const Fader &f, const SplitView *split, bool last)
 	lockTag_->setVisible(locked_);
 	lockGlyph_->setVisible(locked_);
 	if (locked_ && lockGlyph_->pixmap().isNull())
-		lockGlyph_->setPixmap(lockPixmap(palette().color(QPalette::WindowText), devicePixelRatioF()));
+		updateLockGlyph();
 	lockTag_->setText(f.unlockPlan.isEmpty() ? QStringLiteral("Locked") : QStringLiteral("Locked: needs %1").arg(f.unlockPlan));
 	slots_->setVisible(split_);
 	chipsBox_->setVisible(!split_);
@@ -550,8 +603,17 @@ void Lane::updateHeader()
 				     : split_     ? QStringLiteral("%1 level, Twitch side").arg(fader_.name)
 						  : QStringLiteral("%1 level").arg(fader_.name));
 	meterBar_->setNote(split_ ? QStringLiteral(" (Twitch side; the YouTube source's level is on its chip)") : QString());
-	header_->setAccessibleName(QStringLiteral("%1, %2%3%4, %5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
-								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), expanded_ ? QStringLiteral("expanded") : QStringLiteral("collapsed")));
+	// Open or closed is a state (HeaderAccessible); VoiceOver doesn't always say it for a button,
+	// so on macOS the name says it too (NVDA would say it twice).
+	auto stateWords = [this] {
+#ifdef Q_OS_MACOS
+		return expanded_ ? QStringLiteral(", expanded") : QStringLiteral(", collapsed");
+#else
+		return QString();
+#endif
+	};
+	header_->setAccessibleName(QStringLiteral("%1, %2%3%4%5").arg(name_->text(), locked_ ? QStringLiteral("locked, ") : QString(), summary,
+								      new_ > 0 ? QStringLiteral(" %1 NEW %2").arg(new_).arg(tail) : QString(), stateWords()));
 }
 
 int Lane::chipCount() const
@@ -562,14 +624,33 @@ int Lane::chipCount() const
 	return n;
 }
 
+void Lane::updateLockGlyph()
+{
+	lockGlyph_->setPixmap(lockPixmap(Theme::cached(palette()).lock, devicePixelRatioF()));
+}
+
+void Lane::changeEvent(QEvent *e)
+{
+	QFrame::changeEvent(e);
+	// A theme switch or a move to a screen of another scale: the lock in the new colour, sharp.
+	if ((e->type() == QEvent::PaletteChange || e->type() == QEvent::DevicePixelRatioChange) && locked_)
+		updateLockGlyph();
+}
+
 void Lane::setExpanded(bool on)
 {
 	const bool changed = expanded_ != on;
 	expanded_ = on;
 	body_->setVisible(on);
 	updateHeader();
-	if (changed)
+	if (changed) {
+		QAccessible::State st;
+		st.expanded = true;
+		st.collapsed = true;
+		QAccessibleStateChangeEvent ev(header_, st);
+		QAccessible::updateAccessibility(&ev);
 		emit expandedChanged(); // what's below it moves (a drag may be over another lane), and meters follow what's on screen
+	}
 }
 
 void Lane::setMeterLevel(double level)
@@ -837,3 +918,5 @@ bool Lane::eventFilter(QObject *watched, QEvent *event)
 }
 
 } // namespace fdr
+
+#include "lane.moc"
