@@ -20,7 +20,7 @@
 typedef struct fdr_uplink fdr_uplink_t;
 
 #define FDR_MAX_STEMS 16
-#define FDR_STEM_NAME_MAX 32
+#define FDR_STEM_NAME_MAX 73 // 24 UTF-16 units, each up to three UTF-8 bytes, plus NUL
 
 typedef struct fdr_uplink_config {
 	const char *server; // ws(s)://host/ingest/<channel>
@@ -30,6 +30,7 @@ typedef struct fdr_uplink_config {
 
 typedef struct fdr_uplink_status {
 	bool running;
+	bool layout_rejected, encoder_failed;
 	bool connected;
 	int listeners;
 	int uplink_kbps;
@@ -68,10 +69,12 @@ void fdr_uplink_watch_stream_track(fdr_uplink_t *u, int track);
 // set_stems: the stem list (names in id order; `rest` = the last one is "Everything
 // else"), on the main thread; takes effect at the next chunk boundary and is announced to the
 // hub. push_tick: from the audio thread, one interleaved stereo float buffer per stem for this
-// tick (n must equal the current stem count, else the tick is dropped); track_peak is the
+// tick (a missing lane is padded with silence during a layout change); track_peak is the
 // streamed track's peak for the silence check. set_mismatch: the mixer's oracle verdict (a
 // source name, or "" when fine), reported to the hub.
 void fdr_uplink_set_stems(fdr_uplink_t *u, const char *const *names, int n, bool rest);
+// Follow only confirmed assignment renames, without changing any buffered wire labels.
+void fdr_uplink_rename(fdr_uplink_t *u, const char *from, const char *to);
 // The same with each stem's split metadata (src/split.h): set_stems is set_layout with no split.
 void fdr_uplink_set_layout(fdr_uplink_t *u, const struct fdr_stem_desc *stems, int n);
 // While split: the YouTube track and the warnings (FDR_SPLIT_WARN_*), sent in the status message as

@@ -18,7 +18,8 @@
 #define MAX_PENDING_SENDS 64
 
 @interface FdrWsDelegate : NSObject <NSURLSessionWebSocketDelegate>
-@property(nonatomic, assign) fdr_ws_t *owner;
+// The delegate owns this allocation. Each completion block retains the delegate.
+@property(nonatomic, assign) fdr_ws_t *socket;
 @end
 
 struct fdr_ws {
@@ -40,13 +41,14 @@ struct fdr_ws {
 	pthread_mutex_t cb_mu;
 };
 
-static void cb_lock_init(fdr_ws_t *ws)
+static bool cb_lock_init(fdr_ws_t *ws)
 {
 	pthread_mutexattr_t attr;
-	pthread_mutexattr_init(&attr);
-	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
-	pthread_mutex_init(&ws->cb_mu, &attr);
+	if (pthread_mutexattr_init(&attr))
+		return false;
+	bool ok = pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE) == 0 && pthread_mutex_init(&ws->cb_mu, &attr) == 0;
 	pthread_mutexattr_destroy(&attr);
+	return ok;
 }
 
 static void fdr_ws_fire_close_status(fdr_ws_t *ws, int http_status, NSString *reason)
@@ -69,8 +71,10 @@ static void fdr_ws_fire_close(fdr_ws_t *ws, NSString *reason)
 // Called with cb_mu held and the socket not destroyed (ws->task is only cleared under cb_mu).
 static void fdr_ws_receive(fdr_ws_t *ws)
 {
+	FdrWsDelegate *owner = ws->delegate;
 	NSURLSessionWebSocketTask *task = ws->task;
 	[task receiveMessageWithCompletionHandler:^(NSURLSessionWebSocketMessage *msg, NSError *err) {
+		fdr_ws_t *ws = owner.socket;
 		pthread_mutex_lock(&ws->cb_mu);
 		if (!atomic_load(&ws->destroyed)) {
 			if (err) {
@@ -86,11 +90,17 @@ static void fdr_ws_receive(fdr_ws_t *ws)
 }
 
 @implementation FdrWsDelegate
+- (void)dealloc
+{
+	pthread_mutex_destroy(&_socket->cb_mu);
+	free(_socket);
+}
+
 - (void)URLSession:(NSURLSession *)session
 		webSocketTask:(NSURLSessionWebSocketTask *)task
 	didOpenWithProtocol:(NSString *)protocol
 {
-	fdr_ws_t *ws = self.owner;
+	fdr_ws_t *ws = self.socket;
 	if (!ws)
 		return;
 	pthread_mutex_lock(&ws->cb_mu);
@@ -108,14 +118,14 @@ static void fdr_ws_receive(fdr_ws_t *ws)
 	didCloseWithCode:(NSURLSessionWebSocketCloseCode)code
 	      reason:(NSData *)reason
 {
-	fdr_ws_t *ws = self.owner;
+	fdr_ws_t *ws = self.socket;
 	if (ws)
 		fdr_ws_fire_close(ws, [NSString stringWithFormat:@"closed by server (%ld)", (long)code]);
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error
 {
-	fdr_ws_t *ws = self.owner;
+	fdr_ws_t *ws = self.socket;
 	if (!ws)
 		return;
 	// A rejected handshake (e.g. 401 for a bad key) surfaces here with the HTTP status.
@@ -137,11 +147,16 @@ fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callb
 		if (!nsurl)
 			return NULL;
 		fdr_ws_t *ws = calloc(1, sizeof(*ws));
-		cb_lock_init(ws);
+		if (!ws)
+			return NULL;
+		if (!cb_lock_init(ws)) {
+			free(ws);
+			return NULL;
+		}
 		ws->cb = *cb;
 		ws->param = param;
 		ws->delegate = [FdrWsDelegate new];
-		ws->delegate.owner = ws;
+		ws->delegate.socket = ws;
 		NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
 		ws->session = [NSURLSession sessionWithConfiguration:cfg delegate:ws->delegate delegateQueue:nil];
 		NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:nsurl];
@@ -149,6 +164,10 @@ fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callb
 			[req setValue:[NSString stringWithFormat:@"Bearer %s", bearer] forHTTPHeaderField:@"Authorization"];
 		[req setValue:@"faders-obs/" FDR_VERSION_STR forHTTPHeaderField:@"User-Agent"];
 		ws->task = [ws->session webSocketTaskWithRequest:req];
+		if (!ws->task) {
+			fdr_ws_destroy(ws);
+			return NULL;
+		}
 		ws->task.maximumMessageSize = 1 << 20;
 		[ws->task resume];
 		return ws;
@@ -161,9 +180,11 @@ static bool fdr_ws_send(fdr_ws_t *ws, NSURLSessionWebSocketMessage *(^make)(void
 		return false;
 	@autoreleasepool {
 		atomic_fetch_add(&ws->pending, 1);
+		FdrWsDelegate *owner = ws->delegate;
 		NSURLSessionWebSocketMessage *msg = make();
 		[ws->task sendMessage:msg
 		    completionHandler:^(NSError *err) {
+			    fdr_ws_t *ws = owner.socket;
 			    atomic_fetch_sub(&ws->pending, 1);
 			    if (err && !atomic_load(&ws->destroyed))
 				    fdr_ws_fire_close(ws, err.localizedDescription);
@@ -186,6 +207,13 @@ bool fdr_ws_send_text(fdr_ws_t *ws, const char *text)
 	});
 }
 
+void fdr_ws_cancel(fdr_ws_t *ws)
+{
+	// NSURLSession sends are asynchronous. Stop accepting new work until destroy.
+	if (ws)
+		atomic_store(&ws->open, false);
+}
+
 void fdr_ws_destroy(fdr_ws_t *ws)
 {
 	if (!ws)
@@ -195,15 +223,14 @@ void fdr_ws_destroy(fdr_ws_t *ws)
 	atomic_store(&ws->destroyed, true);
 	atomic_store(&ws->open, false);
 	@autoreleasepool {
-		ws->delegate.owner = NULL;
+		// Break the retain cycle after cancelling. Keep the delegate alive through unlock.
 		[ws->task cancelWithCloseCode:NSURLSessionWebSocketCloseCodeNormalClosure reason:nil];
 		[ws->session invalidateAndCancel];
 		ws->task = nil;
 		ws->session = nil;
+		FdrWsDelegate * __attribute__((objc_precise_lifetime)) owner = ws->delegate;
 		ws->delegate = nil;
+		pthread_mutex_unlock(&ws->cb_mu);
+		(void)owner;
 	}
-	pthread_mutex_unlock(&ws->cb_mu);
-	// Completion blocks may still be queued and reference `ws` and its lock; they check
-	// `destroyed` under the lock and do nothing. So the small struct is leaked rather than
-	// freed under them (one per reconnect, about a hundred bytes).
 }

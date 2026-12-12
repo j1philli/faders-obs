@@ -21,14 +21,39 @@
 // being replaced, still must.
 //
 //   faders-oracle-streak
+#include <obs.h>
+#include <errno.h>
+#include <pthread.h>
+
+// Observe the live routing at the exact point a rebuild can block in libobs.
+static void (*during_enumeration)(void);
+static void observe_sources(bool (*visit)(void *, obs_source_t *), void *param)
+{
+	if (during_enumeration)
+		during_enumeration();
+	obs_enum_sources(visit, param);
+}
+// Inject failure only in the mixer, leaving libobs's own threads alone.
+// Record an invalid join instead of handing an uninitialized thread to pthreads.
+static bool fail_launch, launch_attempted, invalid_join;
+#define pthread_create(...) (fail_launch ? (launch_attempted = true, EAGAIN) : pthread_create(__VA_ARGS__))
+#define pthread_join(...) (fail_launch ? (invalid_join = true, ESRCH) : pthread_join(__VA_ARGS__))
+#define obs_enum_sources observe_sources
 #include "../src/mixer.c"
+#undef obs_enum_sources
+#undef pthread_join
+#undef pthread_create
 
 #include <obs-hotkey.h>
 #include <stdarg.h>
 #include <stdio.h>
 
 // ── The uplink, stubbed: the mixer only reports to it ───────────────────────────────────
-void fdr_uplink_set_stems(fdr_uplink_t *u, const char *const *names, int n, bool rest) {}
+static char announced[FDR_STEM_NAME_MAX];
+void fdr_uplink_set_stems(fdr_uplink_t *u, const char *const *names, int n, bool rest)
+{
+	snprintf(announced, sizeof(announced), "%s", names[0]);
+}
 void fdr_uplink_push_tick(fdr_uplink_t *u, uint64_t ts, const float *const *stems, int n, size_t frames, float track_peak) {}
 void fdr_uplink_set_mismatch(fdr_uplink_t *u, const char *source_name) {}
 void fdr_uplink_set_duplicate(fdr_uplink_t *u, const char *source_name) {}
@@ -65,6 +90,24 @@ static void result(bool ok, const char *name, const char *fmt, ...)
 		fails++;
 }
 
+static struct fdr_mixer *observed;
+static bool consistent_before;
+
+static bool voice_at(int index)
+{
+	for (int i = 0; i < observed->snap->n; i++) {
+		struct entry *e = &observed->snap->e[i];
+		if (!strcmp(e->name, "reordered"))
+			return e->fader == index && !strcmp(observed->names[index], "Voice");
+	}
+	return false;
+}
+
+static void check_before_publish(void)
+{
+	consistent_before = observed->n_wire == 1 && voice_at(0) && !strcmp(announced, "Voice");
+}
+
 // A mixer as fdr_mixer_start makes it, without the tap, the signals or the rebuild thread: one
 // fader (Voice), Track 1 streamed.
 static struct fdr_mixer *new_mixer(void)
@@ -75,9 +118,8 @@ static struct fdr_mixer *new_mixer(void)
 	m->stream_track = 1;
 	m->mix_idx = 0;
 	m->stream_bit = 1;
-	snprintf(m->names[0], sizeof(m->names[0]), "Voice");
-	m->n_faders = m->n_wire = m->max_stems = 1;
-	fdr_mixer_rebuild(m);
+	const char *names[] = {"Voice"};
+	fdr_mixer_set_faders(m, names, 1, 1);
 	return m;
 }
 static void free_mixer(struct fdr_mixer *m)
@@ -215,6 +257,20 @@ int main(void)
 	}
 	obs_register_source(&silent_info);
 
+	{
+		obs_source_t *a = input("reordered", "Voice");
+		observed = new_mixer();
+		during_enumeration = check_before_publish;
+		const char *names[] = {"Music", "Voice"};
+		fdr_mixer_set_faders(observed, names, 2, 2);
+		during_enumeration = NULL;
+		bool after = observed->n_wire == 2 && voice_at(1) && !strcmp(announced, "Music");
+		result(consistent_before && after, "routing changes atomically across a reorder", "before %d, after %d", consistent_before, after);
+		free_mixer(observed);
+		observed = NULL;
+		gone(a);
+	}
+
 	// ── 1: nothing changes but the source list is rebuilt (twice a window) ───────────────
 	{
 		obs_source_t *a = input("twin-a", "Voice"), *b = input("twin-b", NULL);
@@ -334,6 +390,19 @@ int main(void)
 	}
 
 	obs_wait_for_destroy_queue();
+	// Only start real audio after all synthetic tick tests have released their sources.
+	struct obs_audio_info ai = {.samples_per_sec = RATE, .speakers = SPEAKERS_STEREO};
+	if (!obs_reset_audio(&ai)) {
+		result(false, "mixer startup", "obs_reset_audio failed");
+	} else {
+		fail_launch = true;
+		fdr_mixer_t *m = fdr_mixer_start(NULL, 1);
+		bool published = m != NULL;
+		fdr_mixer_stop(m);
+		fail_launch = false;
+		result(launch_attempted && !published && !invalid_join, "failed mixer worker launch unwinds cleanly",
+		       "attempted %d, published %d, invalid join %d", launch_attempted, published, invalid_join);
+	}
 	obs_shutdown();
 	printf("%s: %d check(s) failed\n", fails ? "FAIL" : "PASS", fails);
 	return fails ? 1 : 0;

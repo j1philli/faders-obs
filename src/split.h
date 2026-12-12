@@ -12,7 +12,7 @@
 //
 // One fader per channel, whatever its name, can take two sources: one for Twitch and one for
 // YouTube. Viewers then get two sliders for it, and each platform gets its own Everything else
-// (see the wire contract, per-platform/PROTOCOL-SPLIT.md). It counts as one fader for the plan,
+// (see the wire contract, PROTOCOL-SPLIT.md). It counts as one fader for the plan,
 // and only Pro and Studio have it.
 //
 // Saved: the plugin settings hold the split fader's name and the YouTube track (1-6, 0 = not
@@ -59,6 +59,7 @@ bool fdr_plan_has_split(const char *plan); // "pro", "studio"
 enum fdr_split_gate {
 	FDR_SPLIT_GATE_OK,
 	FDR_SPLIT_GATE_PLAN,    // "Needs Pro or Studio"
+	FDR_SPLIT_GATE_TWITCH,
 	FDR_SPLIT_GATE_YOUTUBE, // "Connect YouTube to use this"
 	FDR_SPLIT_GATE_OTHER,   // "Only one fader can do this."
 };
@@ -71,6 +72,7 @@ const char *fdr_split_gate_text(enum fdr_split_gate g);
 enum fdr_split_reject {
 	FDR_SPLIT_OK,
 	FDR_SPLIT_REJECT_PLAN,
+	FDR_SPLIT_REJECT_TWITCH,
 	FDR_SPLIT_REJECT_YOUTUBE,
 	FDR_SPLIT_REJECT_OTHER,
 	FDR_SPLIT_REJECT_FULL,     // the fader has 2+ sources
@@ -93,7 +95,8 @@ enum fdr_split_why {
 	FDR_SPLIT_NONE,           // no split fader saved (or it no longer exists)
 	FDR_SPLIT_LOCKED,         // it is past the plan's allowance
 	FDR_SPLIT_PLAN,           // the plan isn't Pro or Studio (or isn't known yet)
-	FDR_SPLIT_NO_YOUTUBE,     // the account has no YouTube (or no Twitch)
+	FDR_SPLIT_NO_TWITCH,
+	FDR_SPLIT_NO_YOUTUBE,     // the account has no YouTube
 	FDR_SPLIT_NO_TWITCH_SOURCE,
 	FDR_SPLIT_NO_YOUTUBE_SOURCE,
 	FDR_SPLIT_NO_TRACK,       // the YouTube track isn't picked

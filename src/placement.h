@@ -25,7 +25,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-#define FDR_PLACE_NAME_MAX 64 // bytes, with the terminator (= FDR_STEM_NAME_MAX)
+#define FDR_PLACE_NAME_MAX 73 // bytes, with the terminator (= FDR_STEM_NAME_MAX)
 #define FDR_REST_NAME "Everything else"
 
 enum fdr_saved {

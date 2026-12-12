@@ -4,7 +4,7 @@
 # Dependencies live in .deps/ (scripts/fetch-deps.sh on macOS, scripts/fetch-deps-windows.ps1 on
 # Windows, scripts/cross-windows.sh to cross-compile the Windows DLL from macOS).
 cmake_minimum_required(VERSION 3.24)
-project(faders VERSION 0.5.1 LANGUAGES C)
+project(faders VERSION 0.5.2 LANGUAGES C)
 # Plugin Manager metadata (OBS 32+ reads data/manifest.json): written from the project version so
 # it can't drift; committed so the installers, which package data/, always include it.
 configure_file("${CMAKE_SOURCE_DIR}/cmake/manifest.json.in" "${CMAKE_SOURCE_DIR}/data/manifest.json" @ONLY NEWLINE_STYLE UNIX)
@@ -20,7 +20,7 @@ set(GEN "${CMAKE_BINARY_DIR}/generated")
 file(MAKE_DIRECTORY "${GEN}")
 file(WRITE "${GEN}/obsconfig.h" "#pragma once\n#define OBS_RELEASE_CANDIDATE 0\n#define OBS_BETA 0\n")
 
-set(FADERS_SOURCES src/plugin-main.c src/uplink.c src/mixer.c src/placement.c src/split.c src/splitmix.c src/logring.c src/redact.c src/report.c src/sysinfo.c)
+set(FADERS_SOURCES src/plugin-main.c src/fader-settings.c src/uplink.c src/mixer.c src/placement.c src/split.c src/splitmix.c src/logring.c src/redact.c src/report.c src/sysinfo.c)
 set(OBS_INCLUDES "${GEN}" "${OBS_SRC}/libobs" "${OBS_SRC}/frontend/api" "${SIMDE_INCLUDE}")
 
 if(APPLE)
@@ -114,9 +114,17 @@ add_dependencies(faders-headless faders)
 
 # Transport shutdown: no callback after fdr_ws_destroy() returns (test/wstest.c, with test/ws-flood.mjs).
 if(APPLE)
-  add_executable(faders-wstest test/wstest.c src/ws-apple.m)
+  add_executable(faders-wstest test/wstest.c test/ws-apple-counted.m)
+  set_source_files_properties(test/ws-apple-counted.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
   target_compile_definitions(faders-wstest PRIVATE FDR_VERSION_STR="${PROJECT_VERSION}")
   target_link_libraries(faders-wstest PRIVATE "-framework Foundation")
+elseif(WIN32)
+  add_executable(faders-wstest test/wstest.c src/ws-win.c)
+  target_compile_definitions(faders-wstest PRIVATE _WIN32_WINNT=0x0A00 WIN32_LEAN_AND_MEAN FDR_VERSION_STR="${PROJECT_VERSION}")
+  target_link_libraries(faders-wstest PRIVATE winhttp)
+  if(NOT MSVC)
+    target_link_options(faders-wstest PRIVATE -static-libgcc -static)
+  endif()
 endif()
 
 # Mixer check: proves the libobs behaviour the virtual mixer relies on (test/mixcheck.c), no plugin.
@@ -171,10 +179,10 @@ endif()
 
 # A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c): the real
 # uplink compiled in, no thread, no clock, no network; chunks decoded with libopus.
-add_executable(faders-uplink-timeline test/uplink-timeline.c src/split.c src/placement.c src/logring.c)
+add_executable(faders-uplink-timeline test/uplink-timeline.c src/fader-settings.c src/split.c src/placement.c src/logring.c)
 target_include_directories(faders-uplink-timeline PRIVATE ${OBS_INCLUDES} "${CMAKE_SOURCE_DIR}/src" "${OPUS_ROOT}/include")
 target_link_libraries(faders-uplink-timeline PRIVATE Threads::Threads)
-target_compile_definitions(faders-uplink-timeline PRIVATE FDR_VERSION_STR="${PROJECT_VERSION}")
+target_compile_definitions(faders-uplink-timeline PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/test/split/name-pairs.tsv" FDR_VERSION_STR="${PROJECT_VERSION}")
 if(APPLE)
   target_link_options(faders-uplink-timeline PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
   target_link_libraries(faders-uplink-timeline PRIVATE "-framework libobs" "${OPUS_ROOT}/lib/libopus.a")
@@ -206,6 +214,7 @@ foreach(test_src ${PANEL_LISTING_TESTS})
     endif()
   endif()
   add_dependencies(faders-${test_name} faders)
+  add_test(NAME ${test_name} COMMAND faders-${test_name})
 endforeach()
 
 enable_testing()

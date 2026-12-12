@@ -82,7 +82,7 @@ struct ats_slot {
 struct stats {
 	uint64_t ticks, n;
 	double rest_sq, fader_sq[FDR_MAX_FADERS];
-	uint64_t cb_ns[MAX_CB];
+	uint64_t cb_ns[MAX_CB], max_wait_ns;
 	int n_cb;
 	int included[MAX_ENTRIES], gated_new[MAX_ENTRIES];
 };
@@ -93,11 +93,15 @@ struct fdr_mixer {
 	int stream_track; // 1-6
 	size_t mix_idx;
 	uint32_t stream_bit;
-	bool tapping;
+	bool tapping, worker_started;
 
 	pthread_mutex_t mu;   // guards faders, snapshot pointer swap, fade, dropped, stats
 	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
 	int n_faders;
+	// A rebuild collects against the requested list. Only a complete snapshot
+	// can publish new indices to the mixer and the uplink.
+	char requested_names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
+	int requested_count;
 	int max_stems; // plan allowance; faders past it fold into REST
 	int n_wire;    // faders actually sent (≤ n_faders)
 	struct snapshot *snap;
@@ -117,7 +121,8 @@ struct fdr_mixer {
 	// the rebuild (which enumerates sources) a moment later.
 	pthread_t thread;
 	os_event_t *stop_ev;
-	volatile bool dirty;
+	bool dirty; // accessed via os_atomic_*
+	uint64_t rebuild_generation;
 	uint64_t given_dur_ns;   // from the frontend's transition duration setting (0 = none)
 	uint64_t dbg_until;      // FADERS_DEBUG: log every tick until this time
 	uint64_t learned_dur_ns; // measured from the last fade: when get_time() reached 1
@@ -130,7 +135,6 @@ struct fdr_mixer {
 };
 
 static void announce(struct fdr_mixer *m);
-static void split_refresh(struct fdr_mixer *m);
 
 static inline bool near(uint64_t a, uint64_t b)
 {
@@ -276,8 +280,11 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 	static char why[MAX_ENTRIES]; // debug: gate reason per entry this tick
 	memset(why, '.', sizeof(why));
 
-	pthread_mutex_lock(&m->mu);
 	uint64_t t_in = os_gettime_ns();
+	pthread_mutex_lock(&m->mu);
+	uint64_t waited = os_gettime_ns() - t_in;
+	if (waited > m->st.max_wait_ns)
+		m->st.max_wait_ns = waited;
 	struct snapshot *snap = m->snap;
 	int n_wire = m->n_wire;
 	// The gains apply from the moment the transition starts (B contributes 0 before its start
@@ -321,7 +328,7 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 	// Mix buffers belong to their sources, and several are read again further down (the
 	// candidates, the oracle). A source removed meanwhile would free them, so
 	// every source whose buffer is kept stays referenced until the tick is done.
-	static obs_source_t *held[MAX_ENTRIES + 1];
+	static obs_source_t *held[MAX_ENTRIES + 1 + 2]; // transition and up to two split sources
 	int n_held = 0;
 	bool tout_read = false; // the transition's buffer, read (and held) at most once per tick
 	if (ambiguous) {
@@ -668,14 +675,15 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		}
 		outp[f] = out[f];
 	}
+	// Publish this tick before any new layout can take effect. Release sources outside mu.
+	if (!fdr_splitmix_tick(m->split, ts, outp, n_wire + 1, trk_l, trk_r, track_peak, fading, oracle_hold, held, &n_held))
+		fdr_uplink_push_tick(m->uplink, ts, outp, n_wire + 1, FRAMES, track_peak);
 	uint64_t t_out = os_gettime_ns();
 	if (m->st.n_cb < MAX_CB)
 		m->st.cb_ns[m->st.n_cb++] = t_out - t_in;
 	pthread_mutex_unlock(&m->mu);
 	for (int i = 0; i < n_held; i++)
 		obs_source_release(held[i]);
-	if (!fdr_splitmix_tick(m->split, ts, outp, n_wire + 1, trk_l, trk_r, track_peak, fading, oracle_hold))
-		fdr_uplink_push_tick(m->uplink, ts, outp, n_wire + 1, FRAMES, track_peak);
 }
 
 // ── Main thread: assignments ────────────────────────────────────────────────────────────
@@ -683,21 +691,17 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 // Locked. Where a source plays: the fader it was put on (see placement.h), or REST: never placed
 // (NEW), placed in Everything else, or on a fader that is locked by the plan or no longer exists.
 // Nothing is guessed from the kind of source or its OBS tracks.
-static int resolve_fader(struct fdr_mixer *m, obs_source_t *src, enum fdr_state *state)
+static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, obs_source_t *src, enum fdr_state *state)
 {
-	const char *names[FDR_MAX_FADERS];
-	for (int i = 0; i < m->n_faders; i++)
-		names[i] = m->names[i];
-	struct fdr_fader_list l = {names, m->n_faders, m->n_wire};
 	obs_data_t *priv = obs_source_get_private_settings(src);
 	bool has = obs_data_has_user_value(priv, FDR_FADER_SETTING);
 	const char *name = obs_data_get_string(priv, FDR_FADER_SETTING);
 	enum fdr_saved saved = !has ? FDR_SAVED_NEW : *name ? FDR_SAVED_FADER : FDR_SAVED_REST;
-	int idx = fdr_place_effective(&l, saved, name, false, state);
+	int idx = fdr_place_effective(list, saved, name, false, state);
 	obs_data_release(priv);
 	// The split fader's YouTube source (and anything else on it but its Twitch source) is never
 	// in these lanes: splitmix.c mixes it, or it plays in Everything else.
-	if (idx >= 0 && fdr_splitmix_parks(m->split, src))
+	if (idx >= 0 && fdr_splitmix_parks(split, src))
 		idx = -1;
 	return idx < 0 ? REST : idx;
 }
@@ -709,7 +713,8 @@ static bool is_audio_input(obs_source_t *s)
 }
 
 struct collect {
-	struct fdr_mixer *m;
+	fdr_splitmix_t *split;
+	struct fdr_fader_list list;
 	struct snapshot *snap;
 };
 
@@ -726,15 +731,10 @@ static bool collect_cb(void *param, obs_source_t *s)
 	memset(e, 0, sizeof(*e));
 	e->weak = obs_source_get_weak_source(s);
 	snprintf(e->name, sizeof(e->name), "%s", obs_source_get_name(s));
-	e->fader = resolve_fader(c->m, s, NULL);
+	e->fader = resolve_fader(&c->list, c->split, s, NULL);
 	obs_data_t *priv = obs_source_get_private_settings(s);
 	e->force = obs_data_get_bool(priv, FDR_FORCE_SETTING);
 	obs_data_release(priv);
-	for (int i = 0; i < c->m->n_dropped; i++)
-		if (obs_weak_source_references_source(c->m->dropped[i], s)) {
-			e->fader = REST;
-			e->dropped = true;
-		}
 	c->snap->n++;
 	return true;
 }
@@ -833,14 +833,47 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 {
 	if (!m)
 		return;
-	split_refresh(m);
 	struct snapshot *snap = bzalloc(sizeof(*snap));
 	pthread_mutex_lock(&m->mu);
-	struct collect c = {m, snap};
+	// libobs may block during enumeration. Copy the routing inputs under the
+	// audio lock and discard an obsolete rebuild if a newer one started.
+	uint64_t generation = ++m->rebuild_generation;
+	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
+	const char *ptrs[FDR_MAX_FADERS];
+	memcpy(names, m->requested_names, sizeof(names));
+	int n = m->requested_count;
+	int wire = n < m->max_stems ? n : m->max_stems;
+	struct collect c = {m->split, {ptrs, n, wire}, snap};
+	pthread_mutex_unlock(&m->mu);
+	for (int i = 0; i < c.list.n; i++)
+		ptrs[i] = names[i];
+	bool split_changed = fdr_splitmix_refresh(m->split, ptrs, wire);
 	obs_enum_sources(collect_cb, &c);
+	pthread_mutex_lock(&m->mu);
+	if (generation != m->rebuild_generation) {
+		pthread_mutex_unlock(&m->mu);
+		free_snapshot(snap);
+		return;
+	}
+	for (int k = 0; k < snap->n; k++) {
+		struct entry *e = &snap->e[k];
+		for (int i = 0; i < m->n_dropped; i++)
+			if (m->dropped[i] == e->weak) {
+				e->fader = REST;
+				e->dropped = true;
+			}
+	}
 	struct snapshot *old = m->snap;
 	carry_oracle(old, snap);
 	m->snap = snap;
+	bool changed = m->n_wire != wire || m->n_faders != n || memcmp(m->names, names, sizeof(names));
+	if (m->n_wire != wire && n > wire)
+		fdr_log(LOG_INFO, "your plan includes %d faders: \"%s\" and later are folded into Everything else", wire, names[wire]);
+	memcpy(m->names, names, sizeof(names));
+	m->n_faders = n;
+	m->n_wire = wire;
+	if (changed || split_changed)
+		announce(m);
 	bool warn = snap->overflow && !m->overflow_warned;
 	m->overflow_warned = m->overflow_warned || snap->overflow;
 	pthread_mutex_unlock(&m->mu);
@@ -930,7 +963,7 @@ static void on_transition_stop(void *data, calldata_t *cd)
 static void on_source_change(void *data, calldata_t *cd)
 {
 	UNUSED_PARAMETER(cd);
-	((struct fdr_mixer *)data)->dirty = true;
+	os_atomic_set_bool(&((struct fdr_mixer *)data)->dirty, true);
 }
 
 static void *rebuild_thread(void *param)
@@ -942,21 +975,16 @@ static void *rebuild_thread(void *param)
 		int allowed = fdr_uplink_max_stems(m->uplink);
 		if (allowed > FDR_MAX_FADERS)
 			allowed = FDR_MAX_FADERS;
+		pthread_mutex_lock(&m->mu);
 		if (allowed >= 1 && allowed != m->max_stems) {
-			pthread_mutex_lock(&m->mu);
 			m->max_stems = allowed;
-			int wire = m->n_faders < allowed ? m->n_faders : allowed;
-			if (m->n_faders > allowed)
-				fdr_log(LOG_INFO, "your plan includes %d faders: \"%s\" and later are folded into Everything else", allowed, m->names[allowed]);
-			m->n_wire = wire;
-			announce(m);
-			pthread_mutex_unlock(&m->mu);
-			m->dirty = true;
+			m->rebuild_generation++;
+			os_atomic_set_bool(&m->dirty, true);
 		}
+		pthread_mutex_unlock(&m->mu);
 		if (fdr_splitmix_poll(m->split))
-			m->dirty = true; // the hub's hello changed: the split may turn on or off
-		if (m->dirty) {
-			m->dirty = false;
+			os_atomic_set_bool(&m->dirty, true); // the hub's hello changed: the split may turn on or off
+		if (os_atomic_exchange_bool(&m->dirty, false)) {
 			fdr_mixer_rebuild(m);
 		}
 	}
@@ -1005,8 +1033,15 @@ fdr_mixer_t *fdr_mixer_start(fdr_uplink_t *uplink, int stream_track)
 	}
 	struct fdr_mixer *m = bzalloc(sizeof(*m));
 	m->uplink = uplink;
-	pthread_mutex_init(&m->mu, NULL);
-	pthread_mutex_init(&m->tr_mu, NULL);
+	if (pthread_mutex_init(&m->mu, NULL)) {
+		bfree(m);
+		return NULL;
+	}
+	if (pthread_mutex_init(&m->tr_mu, NULL)) {
+		pthread_mutex_destroy(&m->mu);
+		bfree(m);
+		return NULL;
+	}
 	m->max_stems = FDR_MAX_FADERS;
 	m->stream_track = stream_track < 1 || stream_track > 6 ? 1 : stream_track;
 	m->mix_idx = (size_t)(m->stream_track - 1);
@@ -1014,8 +1049,12 @@ fdr_mixer_t *fdr_mixer_start(fdr_uplink_t *uplink, int stream_track)
 	m->split = fdr_splitmix_create(uplink, m->stream_track);
 	connect_signals(m, true);
 	fdr_mixer_rebuild(m);
-	os_event_init(&m->stop_ev, OS_EVENT_TYPE_MANUAL);
-	pthread_create(&m->thread, NULL, rebuild_thread, m);
+	if (os_event_init(&m->stop_ev, OS_EVENT_TYPE_MANUAL) || pthread_create(&m->thread, NULL, rebuild_thread, m)) {
+		fdr_log(LOG_ERROR, "could not start mixer worker");
+		fdr_mixer_stop(m);
+		return NULL;
+	}
+	m->worker_started = true;
 	tap(m, true);
 	fdr_log(LOG_INFO, "virtual mixer started on Track %d", m->stream_track);
 	return m;
@@ -1027,9 +1066,12 @@ void fdr_mixer_stop(fdr_mixer_t *m)
 		return;
 	tap(m, false);
 	connect_signals(m, false);
-	os_event_signal(m->stop_ev);
-	pthread_join(m->thread, NULL);
-	os_event_destroy(m->stop_ev);
+	if (m->worker_started) {
+		os_event_signal(m->stop_ev);
+		pthread_join(m->thread, NULL);
+	}
+	if (m->stop_ev)
+		os_event_destroy(m->stop_ev);
 	fdr_splitmix_destroy(m->split); // its tap stops here
 	m->split = NULL;
 	// Every other thread that touches the mixer has stopped. A transition handler may still be
@@ -1093,19 +1135,15 @@ void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int m
 	if (max_stems > FDR_MAX_FADERS)
 		max_stems = FDR_MAX_FADERS;
 	pthread_mutex_lock(&m->mu);
-	m->n_faders = 0;
+	memset(m->requested_names, 0, sizeof(m->requested_names));
+	m->requested_count = 0;
 	for (int i = 0; i < n; i++) {
 		if (!names[i] || !*names[i])
 			continue;
-		snprintf(m->names[m->n_faders], sizeof(m->names[0]), "%s", names[i]);
-		m->n_faders++;
+		snprintf(m->requested_names[m->requested_count++], FDR_STEM_NAME_MAX, "%s", names[i]);
 	}
 	m->max_stems = max_stems;
-	int wire = m->n_faders < max_stems ? m->n_faders : max_stems;
-	if (wire != m->n_wire && m->n_faders > max_stems)
-		fdr_log(LOG_INFO, "your plan includes %d faders: \"%s\" and later are folded into Everything else", max_stems, m->names[max_stems]);
-	m->n_wire = wire;
-	announce(m);
+	m->rebuild_generation++;
 	pthread_mutex_unlock(&m->mu);
 	fdr_mixer_rebuild(m);
 }
@@ -1117,7 +1155,12 @@ int fdr_mixer_fader_count(fdr_mixer_t *m)
 
 int fdr_mixer_faders_on_wire(fdr_mixer_t *m)
 {
-	return m ? m->n_wire : 0;
+	if (!m)
+		return 0;
+	pthread_mutex_lock(&m->mu);
+	int wire = m->n_wire;
+	pthread_mutex_unlock(&m->mu);
+	return wire;
 }
 
 const char *fdr_mixer_fader_name(fdr_mixer_t *m, int i)
@@ -1130,7 +1173,11 @@ const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src)
 	if (!m || !src)
 		return NULL;
 	pthread_mutex_lock(&m->mu);
-	int idx = resolve_fader(m, src, NULL);
+	const char *names[FDR_MAX_FADERS];
+	for (int i = 0; i < m->n_faders; i++)
+		names[i] = m->names[i];
+	struct fdr_fader_list l = {names, m->n_faders, m->n_wire};
+	int idx = resolve_fader(&l, m->split, src, NULL);
 	for (int i = 0; i < m->n_dropped; i++)
 		if (obs_weak_source_references_source(m->dropped[i], src))
 			idx = REST;
@@ -1197,7 +1244,7 @@ void fdr_mixer_stats_json(fdr_mixer_t *m, struct dstr *out)
 		p99 = st.cb_ns[(int)(0.99 * (st.n_cb - 1))] / 1000.0;
 		mx = st.cb_ns[st.n_cb - 1] / 1000.0;
 	}
-	dstr_catf(out, "],\"cb_us\":{\"p50\":%.1f,\"p99\":%.1f,\"max\":%.1f,\"n\":%d},\"mismatch\":\"%s\",\"duplicate\":\"%s\",\"fading\":%s}", p50, p99, mx, st.n_cb, m->mismatch, m->duplicate, m->fade.active ? "true" : "false");
+	dstr_catf(out, "],\"cb_us\":{\"p50\":%.1f,\"p99\":%.1f,\"max\":%.1f,\"n\":%d,\"max_wait\":%.1f},\"mismatch\":\"%s\",\"duplicate\":\"%s\",\"fading\":%s}", p50, p99, mx, st.n_cb, st.max_wait_ns / 1000.0, m->mismatch, m->duplicate, m->fade.active ? "true" : "false");
 	memset(&m->st, 0, sizeof(m->st));
 	pthread_mutex_unlock(&m->mu);
 }
@@ -1207,15 +1254,4 @@ void fdr_mixer_stats_json(fdr_mixer_t *m, struct dstr *out)
 fdr_splitmix_t *fdr_mixer_split(fdr_mixer_t *m)
 {
 	return m ? m->split : NULL;
-}
-
-// Not locked. The split fader's sources and the hub's account, before the sources are collected
-// (they decide which sources it parks); a layout change is announced at once.
-static void split_refresh(struct fdr_mixer *m)
-{
-	if (!fdr_splitmix_refresh(m->split))
-		return;
-	pthread_mutex_lock(&m->mu);
-	announce(m);
-	pthread_mutex_unlock(&m->mu);
 }

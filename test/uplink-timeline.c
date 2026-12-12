@@ -23,7 +23,24 @@
 // One PASS/FAIL line per case; exits non-zero if any fails. ctest runs it.
 //
 //   faders-uplink-timeline
+#include <opus/opus.h>
+static int fail_encode;
+static int encode_frame(OpusEncoder *enc, const float *pcm, int frames, unsigned char *out, opus_int32 len)
+{
+	if (fail_encode > 0 && --fail_encode == 0)
+		return OPUS_INTERNAL_ERROR;
+	return opus_encode_float(enc, pcm, frames, out, len);
+}
+// Fail just the uplink worker launch, keeping the real setup and unwind paths.
+#include <pthread.h>
+#include <errno.h>
+static int fail_launch;
+#define pthread_create(...) (fail_launch ? EAGAIN : pthread_create(__VA_ARGS__))
+#define opus_encode_float encode_frame
 #include "../src/uplink.c"
+#undef opus_encode_float
+#undef pthread_create
+#include "../src/fader-settings.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -49,7 +66,14 @@ static void record(bool binary, const void *data, size_t len)
 	sent[n_sent].len = len;
 	n_sent++;
 }
-fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callbacks *cb, void *param) { return NULL; }
+static os_event_t *sending, *cancelled;
+fdr_ws_t *fdr_ws_connect(const char *url, const char *bearer, const fdr_ws_callbacks *cb, void *param)
+{
+	if (!sending)
+		return NULL;
+	cb->on_open(param);
+	return (fdr_ws_t *)1;
+}
 bool fdr_ws_send_binary(fdr_ws_t *ws, const uint8_t *data, size_t len)
 {
 	record(true, data, len);
@@ -57,9 +81,15 @@ bool fdr_ws_send_binary(fdr_ws_t *ws, const uint8_t *data, size_t len)
 }
 bool fdr_ws_send_text(fdr_ws_t *ws, const char *text)
 {
+	if (sending) {
+		os_event_signal(sending);
+		os_event_timedwait(cancelled, 3000);
+		return false;
+	}
 	record(false, text, strlen(text));
 	return true;
 }
+void fdr_ws_cancel(fdr_ws_t *ws) { if (ws && cancelled) os_event_signal(cancelled); }
 void fdr_ws_destroy(fdr_ws_t *ws) {}
 
 static int fails;
@@ -270,6 +300,211 @@ static bool offsets(const char *was, const char *is, int64_t at, int64_t *before
 	return a && b;
 }
 
+// Decode every 20 ms window on either side of three renames. Only the named
+// source carries audio. The silent residual must never acquire a second copy.
+static void check_renames(void)
+{
+	struct fdr_uplink *u = new_uplink();
+	const char *names[] = {"Voice", "Everything else"};
+	const char *edits[] = {"Host", "Mic", "Guest"};
+	int at[] = {48, 82, 116}; // 1.024, 1.749 and 2.475 seconds
+	layout(u, names, NULL, 2);
+	int first = n_sent;
+	float tone[2*TICK], silence[2*TICK] = {0};
+	const float *inputs[] = {tone, silence};
+	for (int tick = 0, edit = 0; tick < 142; tick++) {
+		if (edit < 3 && tick == at[edit]) {
+			const char *old = names[0];
+			names[0] = edits[edit];
+			if (edit != 1)
+				fdr_uplink_rename(u, old, names[0]);
+			layout(u, names, NULL, 2);
+			if (edit++ == 1) // a layout can be queued before its rename mapping
+				fdr_uplink_rename(u, old, names[0]);
+		}
+		for (int i = 0; i < TICK; i++)
+			tone[2*i] = tone[2*i+1] = (float)(0.01 * sin(2*M_PI*200*(tick*TICK+i)/SAMPLE_RATE));
+		fdr_uplink_push_tick(u, 0, inputs, 2, TICK, 0.01f);
+		encode_ready(u);
+		send_stems(u);
+		flush(u);
+	}
+	int err, chunks = 0, labels = 0;
+	OpusDecoder *dec = opus_decoder_create(SAMPLE_RATE, CHANNELS, &err);
+	double min = 1, max = 0;
+	bool valid = true;
+	const char *expected[] = {"Voice", "Voice", "Voice", "Host", "Mic", "Guest"};
+	const char *label = "";
+	for (int j = first; j < n_sent; j++) {
+		const uint8_t *d = sent[j].data;
+		if (!sent[j].binary) {
+			label = (const char *)d;
+			labels++;
+			continue;
+		}
+		valid = valid && chunks < 6 && strstr(label, expected[chunks]) && d[1] == 2 && d[17] == 25;
+		chunks++;
+		size_t off = HEADER_BYTES + 3;
+		for (int k = 0; k < 25; k++) {
+			int size = d[off] | (d[off+1] << 8);
+			float pcm[FRAME_SAMPLES*CHANNELS];
+			int got = opus_decode_float(dec, d+off+2, size, pcm, FRAME_SAMPLES, 0);
+			double power = 0;
+			for (int i = 0; i < got; i++)
+				power += pcm[2*i]*pcm[2*i];
+			double rms = sqrt(power / FRAME_SAMPLES);
+			min = fmin(min, rms);
+			max = fmax(max, rms);
+			off += 2 + size;
+		}
+		valid = valid && off + 3 == sent[j].len && d[off] == 1 && !d[off+1] && !d[off+2];
+	}
+	opus_decoder_destroy(dec);
+	result(valid && labels == 4 && chunks == 6 && min > 0.004 && max < 0.010, "renames keep one audible copy through the boundary",
+	       "%d labels, %d chunks, 20 ms RMS %.5f to %.5f", labels, chunks, min, max);
+	const char *before[] = {"A", "B", "Everything else"}, *after[] = {"B", "A", "Everything else"};
+	layout(u, before, NULL, 3);
+	run(u, 3, 0.55);
+	layout(u, after, NULL, 3);
+	result(u->n_pending && u->pending[0].map[0] == 1 && u->pending[0].map[1] == 0, "reorder follows names", "A and B swap");
+	on_text(u, "{\"type\":\"stems-result\",\"accepted\":false}");
+	bool rejected = u->status.layout_rejected;
+	on_text(u, "{\"type\":\"stems-result\",\"accepted\":true}");
+	result(rejected && !u->status.layout_rejected, "layout rejection clears after recovery", "");
+}
+
+static void check_encoder_failure(void)
+{
+	struct fdr_uplink *u = new_uplink();
+	const char *names[] = {"Voice", "Everything else"};
+	layout(u, names, NULL, 2);
+	fail_encode = 23; // first stem, twelfth frame
+	run(u, 2, 0.5);
+	bool ok = u->chunk_n == 1 && u->status.encoder_failed && u->packet_len[0][11] == 3 && u->packet_len[1][11] > 3;
+	int err;
+	OpusDecoder *decoder = opus_decoder_create(SAMPLE_RATE, CHANNELS, &err);
+	float out[FRAME_SAMPLES * CHANNELS];
+	for (int f = 0; ok && f < FRAMES_PER_CHUNK; f++)
+		ok = opus_decode_float(decoder, u->packets[0][f], u->packet_len[0][f], out, FRAME_SAMPLES, 0) == FRAME_SAMPLES;
+	opus_decoder_destroy(decoder);
+	run(u, 2, 0.5);
+	result(ok && u->chunk_n == 2 && !u->status.encoder_failed, "one Opus failure preserves both timelines", "%u chunks", u->chunk_n);
+}
+
+static void check_names(void)
+{
+	const char *values[] = {"Music", "Music\u00a0", "\ufeff\u2002Host\u202f", "Host", "\u3000", "A\u2003B"};
+	obs_data_t *settings = obs_data_create();
+	obs_data_array_t *arr = names_array(values, 6);
+	obs_data_set_array(settings, S_FADERS, arr);
+	obs_data_array_release(arr);
+	char names[6][FDR_STEM_NAME_MAX] = {0};
+	int n = fader_names(settings, names, 6);
+	result(n == 3 && !strcmp(names[0], "Music") && !strcmp(names[1], "Host") && !strcmp(names[2], "A\u2003B"),
+	       "Unicode trim, duplicates, internal whitespace", "%d names", n);
+	FILE *fixture = fopen(FDR_NAME_FIXTURE, "rb");
+	int pairs = 0;
+	bool valid = !!fixture;
+	char line[512];
+	while (fixture && fgets(line, sizeof(line), fixture)) {
+		line[strcspn(line, "\r\n")] = 0;
+		char *a = strchr(line, '\t'), *b = a ? strchr(a + 1, '\t') : NULL;
+		if (!b) {
+			valid = false;
+			break;
+		}
+		*b++ = 0;
+		const char *pair[] = {a + 1, b};
+		arr = names_array(pair, 2);
+		obs_data_set_array(settings, S_FADERS, arr);
+		obs_data_array_release(arr);
+		if (fader_names(settings, names, 2) != atoi(line))
+			valid = false;
+		pairs++;
+	}
+	if (fixture)
+		fclose(fixture);
+	result(valid && pairs > 0, "shared hub Unicode name pairs", "%d pairs", pairs);
+	obs_data_release(settings);
+}
+
+// Exercise one worker against concurrent layout and hub callbacks. The final
+// quality must reach encoders created both before and during these edits.
+static void *quality_edits(void *param)
+{
+	for (int i = 0; i < 100; i++) {
+		on_text(param, i % 2 ? "{\"type\":\"quality\",\"kbps\":192}" : "{\"type\":\"quality\",\"kbps\":128}");
+		os_sleep_ms(1);
+	}
+	return NULL;
+}
+
+static void *layout_edits(void *param)
+{
+	const char *names[] = {"A", "B", "C", "D"};
+	for (int n = 1; n <= 4; n++) {
+		layout(param, names, NULL, n);
+		os_sleep_ms(20);
+	}
+	return NULL;
+}
+
+static void check_quality(void)
+{
+	struct fdr_uplink *u = new_uplink();
+	pthread_t edits, layouts;
+	if (pthread_create(&edits, NULL, quality_edits, u)) {
+		result(false, "start quality edits", "");
+		return;
+	}
+	if (pthread_create(&layouts, NULL, layout_edits, u)) {
+		pthread_join(edits, NULL);
+		result(false, "start layout edits", "");
+		return;
+	}
+	for (int i = 0; i < 80; i++) {
+		push(u, 4);
+		os_sleep_ms(1);
+	}
+	pthread_join(edits, NULL);
+	pthread_join(layouts, NULL);
+	run(u, 4, 0.6);
+	bool matches = true;
+	for (int i = 0; i < 4; i++) {
+		opus_int32 bitrate = 0;
+		if (!u->enc[i] || opus_encoder_ctl(u->enc[i], OPUS_GET_BITRATE(&bitrate)) != OPUS_OK || bitrate != 192000)
+			matches = false;
+	}
+	result(matches, "quality edits during layout growth", "all four encoders at 192 kbps");
+}
+
+static void check_start_failure(void)
+{
+	fdr_uplink_config cfg = {.server = "ws://local", .key = "test"};
+	fail_launch = 1;
+	struct fdr_uplink *u = fdr_uplink_start(&cfg);
+	fail_launch = 0;
+	result(u == NULL, "failed worker launch never publishes an uplink", "%s", u ? "returned a handle" : "no handle");
+}
+
+static void check_cancel(void)
+{
+	os_event_init(&sending, OS_EVENT_TYPE_MANUAL);
+	os_event_init(&cancelled, OS_EVENT_TYPE_MANUAL);
+	fdr_uplink_config cfg = {.server = "ws://local", .key = "test"};
+	struct fdr_uplink *u = fdr_uplink_start(&cfg);
+	const char *names[] = {"A"};
+	layout(u, names, NULL, 1);
+	bool blocked = !os_event_timedwait(sending, 2000);
+	uint64_t start = os_gettime_ns();
+	fdr_uplink_stop(u);
+	uint64_t ms = (os_gettime_ns() - start) / 1000000;
+	result(blocked && ms < 1000, "stop cancels a stalled send before joining", "%llu ms", (unsigned long long)ms);
+	os_event_destroy(sending);
+	os_event_destroy(cancelled);
+	sending = cancelled = NULL;
+}
+
 int main(void)
 {
 	if (!obs_startup("en-US", NULL, NULL))
@@ -325,6 +560,12 @@ int main(void)
 		       (after - before) * 1000.0 / SAMPLE_RATE, have ? "" : ", no burst found on both sides");
 	}
 	result(changes == 2, "the hub gets each layout that lasted (split on, split off)", "%d stem list(s) after the first (want 2: the 50 ms one never reaches the wire)", changes);
+	check_renames();
+	check_encoder_failure();
+	check_names();
+	check_quality();
+	check_start_failure();
+	check_cancel();
 	printf("%s\n", fails ? "FAILED" : "ALL PASSED");
 	return fails ? 1 : 0;
 }

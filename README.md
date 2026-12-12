@@ -122,7 +122,7 @@ cmake -S . -B build -A x64; cmake --build build --config Release
 Cross-compiling from macOS or Linux (how releases are built): `./scripts/cross-windows.sh` (MinGW-w64)
 → `build-win/faders.dll`; `scripts/ci/check-windows-dll.py` verifies its exports and imports.
 
-Installer: `makensis -DVERSION=0.5.1 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.5.1-windows.exe installer/windows/faders.nsi`
+Installer: `makensis -DVERSION=0.5.2 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.5.2-windows.exe installer/windows/faders.nsi`
 (NSIS 3, on Windows or Linux). The installer art in `installer/` is generated from the Faders
 brand kit.
 
@@ -134,6 +134,26 @@ it signs the DLL, installer and uninstaller with Azure Trusted Signing (`scripts
 The signed `main` builds become a draft GitHub release, which is published by hand.
 
 ## Test without the OBS GUI
+
+After the build, run `ctest --test-dir build --output-on-failure --no-tests=error`
+for the registered tests, including the panel migrations and native wire examples.
+After `npm ci`, run `node test/ws-flood.mjs --test build/faders-wstest` for 100
+connection and shutdown cycles. On Windows, pass the built
+`build/Release/faders-wstest.exe` instead. The transport test starts its own
+loopback server and fails on a timeout or a callback that outlives the socket.
+On Windows this same command also checks that a connection can sit idle for
+60 seconds, receive an echo, and cancel pending reads and a blocked send.
+Run it on Windows before releasing a transport change. To include the idle
+check on macOS, append `--idle`.
+
+The hub and plugin both read the name pairs in `test/split/name-pairs.tsv`.
+When updating Unicode, regenerate the locale-independent lowercase table with
+the hub's pinned Node version using `node scripts/lowercase.mjs > src/lowercase.inc`.
+Run the timeline test and the cross-repository protocol check after an update.
+
+The shared [wire protocol](PROTOCOL.md) and [split rules](PROTOCOL-SPLIT.md)
+are maintained in the Faders repo. Run `bash scripts/ci/check-protocol.sh ../faders-obs`
+from that repo to compare the documents and native fixtures.
 
 `test/mock-hub.mjs` is a small stand-in for the Faders hub (same protocol, see `PROTOCOL.md`):
 
