@@ -42,7 +42,7 @@ struct Fader {
 
 struct Source {
 	QString uuid, name, kind, kindName;
-	QString saved;     // "rest", or the fader it was put on (group members have no separate fader)
+	QString saved;     // "rest", or a direct fader name (may predate a saved track)
 	QString savedKind; // "rest" or "fader" (a fader may be called "rest")
 	QString state;    // rest, ok, track, locked, deleted, dropped, parked, extra, unmixed
 	QString platform; // on the split fader: "twitch" / "youtube"

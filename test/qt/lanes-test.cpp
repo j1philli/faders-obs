@@ -397,7 +397,7 @@ private slots:
 		FakeBackend b;
 		basic(b);
 		b.sources[0].tracks = 4; // Mic joins the track on Game from Voice.
-		b.trackFaders[2] = QStringLiteral("Game");
+		QVERIFY(b.move(QStringLiteral("track:3"), QStringLiteral("f:Game"), nullptr));
 		b.trackFaders[4] = QStringLiteral("Game"); // empty track
 		for (int i = 0; i < 22; ++i)
 			b.add(QString::number(i), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));

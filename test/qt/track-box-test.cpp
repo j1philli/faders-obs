@@ -96,7 +96,7 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.trackFaders[2] = QStringLiteral("Music");
+		QVERIFY(b.move(QStringLiteral("track:3"), QStringLiteral("f:Music"), nullptr));
 		fdr::Window w(&b);
 		show(w);
 		QVERIFY(w.moveSources({uuid(b, "Spotify")}, QStringLiteral("x:rest")));
@@ -167,6 +167,8 @@ private slots:
 		b.trackFaders[2] = QStringLiteral("Music");
 		fdr::Window w(&b);
 		show(w);
+		// Merely viewing an existing collection must not clear its saved placements.
+		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
 		auto *label = w.lane(2)->chip(QStringLiteral("track:3"));
 		QVERIFY(label);
 		QTest::mouseClick(label, Qt::LeftButton);
@@ -286,7 +288,7 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.trackFaders[2] = QStringLiteral("Music");
+		QVERIFY(b.move(QStringLiteral("track:3"), QStringLiteral("f:Music"), nullptr));
 		b.allowance = 2; // Music is locked
 		fdr::Window w(&b);
 		show(w);
@@ -393,7 +395,7 @@ private slots:
 		FakeBackend b;
 		basic(b);
 		b.byName(QStringLiteral("Spotify"))->tracks |= 2;
-		b.trackFaders[2] = QStringLiteral("Music");
+		QVERIFY(b.move(QStringLiteral("track:3"), QStringLiteral("f:Music"), nullptr));
 		fdr::Window w(&b);
 		show(w);
 		DialogAnswer yes(QStringLiteral("Move"));

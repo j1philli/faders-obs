@@ -201,8 +201,10 @@ an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`
 it off). It's a box on that fader: every source ticked for the track plays there (state `track`,
 `via_track` in the snapshot). Joining a track clears each member’s individual fader and
 platform tag, including when OBS ticks a source later. Removing the whole track sends its
-members to Everything else. Only an explicit Undo of the original move restores the previous
-assignments from the window’s temporary journal.
+members to Everything else. Undo restores only the assignments changed by the original move.
+A later tick in OBS is separate and has no entry in that move’s temporary journal.
+Loading a collection leaves its individual assignments untouched. Explicitly removing
+a track also clears any older assignments still present for its current members.
 
 A track label requires the whole track. Moving a member out, unticking it or removing it
 from OBS dissolves the group. The other members stay on that fader as individual sources.

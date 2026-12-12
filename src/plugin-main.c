@@ -794,6 +794,7 @@ static void place_end(void)
 	if (fdr_place_end())
 		mixer_reread();
 }
+static void join_ticked_tracks(obs_source_t *s, uint32_t tracks);
 static void stamp_ticks(void *param)
 {
 	struct ticked *k = param;
@@ -809,6 +810,7 @@ static void stamp_ticks(void *param)
 				obs_data_set_int(priv, key, at);
 			}
 		obs_data_release(priv);
+		join_ticked_tracks(s, k->tracks);
 		fdr_place_end();
 		mixer_reread();
 	}
@@ -827,7 +829,7 @@ static void on_track_tick(void *unused, calldata_t *cd)
 	// libobs signals before it stores the new ticks: the old ones are still the source's. Loading a
 	// scene collection sets them from OBS's default (all), which ticks nothing new.
 	const uint32_t now = (uint32_t)calldata_int(cd, "mixers"), ticked = now & ~obs_source_get_audio_mixers(s) & 0x3f;
-	if (!ticked)
+	if (!ticked || os_atomic_load_bool(&collection_switching))
 		return;
 	struct ticked *k = bzalloc(sizeof(*k));
 	k->source = obs_source_get_weak_source(s);
@@ -1486,17 +1488,14 @@ static bool reconcile_tracks(struct journal *j, obs_data_t *settings, struct tra
 	struct inputs in;
 	inputs_get(&in);
 	int via[FDR_MAX_AUDIO_SOURCES] = {0};
-	bool assigned[FDR_MAX_AUDIO_SOURCES] = {0};
 	for (size_t i = 0; i < in.n; i++) {
 		struct fdr_place_source src;
 		char name[FDR_STEM_NAME_MAX];
 		place_source_of(&f, in.s[i], name, &src);
 		const bool overflow = i >= FDR_MAX_AUDIO_SOURCES;
 		const int owner = fdr_place_plan_member(&f.list, &f.tracks, &src, overflow, &broken);
-		if (!overflow) {
+		if (!overflow)
 			via[i] = owner;
-			assigned[i] = src.saved == FDR_SAVED_FADER;
-		}
 	}
 	const long long at = broken ? next_at() : 0;
 	for (size_t i = 0; i < in.n && i < FDR_MAX_AUDIO_SOURCES; i++) {
@@ -1505,14 +1504,8 @@ static bool reconcile_tracks(struct journal *j, obs_data_t *settings, struct tra
 		const int t = via[i] - 1;
 		if (broken & (1u << t))
 			write_placement(j, in.s[i], tf->fader[t], FDR_PLATFORM_ALL, at);
-		else {
-			// A whole track replaces the member's direct placement, including on a
-			// later OBS tick or when loading an older collection. Keep the clock:
-			// stamping a new move here would take the member straight back out.
-			if (assigned[i])
-				write_placement(j, in.s[i], "", FDR_PLATFORM_ALL, -1);
+		else
 			members[n_members++] = (struct box_member){obs_source_get_weak_source(in.s[i]), via[i], tf->at[t]};
-		}
 	}
 	inputs_free(&in);
 	for (int t = 0; t < FDR_TRACKS; t++)
@@ -1538,14 +1531,49 @@ static void reconcile_live_tracks(void)
 	place_end();
 }
 
-static void store_track_fader(struct journal *j, obs_data_t *settings, int t, const char *fader, long long at)
+// Only an action replaces direct placements. The track map is global, but a
+// source belongs to its collection. Reading a snapshot must not erase its fader.
+static void replace_member_placement(struct journal *j, const struct fader_set *f, obs_source_t *s, uint32_t tracks, uint32_t ticked)
+{
+	char name[FDR_STEM_NAME_MAX];
+	struct fdr_place_source src;
+	place_source_of(f, s, name, &src);
+	if (src.saved != FDR_SAVED_FADER)
+		return;
+	src.mixers |= ticked; // libobs may still be storing the newly checked bits
+	const int owner = fdr_place_track_of(&f->list, &f->tracks, &src);
+	if (owner && (tracks & (1u << (owner - 1))))
+		write_placement(j, s, "", FDR_PLATFORM_ALL, -1); // keep the placement clock
+}
+
+static void join_ticked_tracks(obs_source_t *s, uint32_t tracks)
+{
+	if (!settings_source || exiting || os_atomic_load_bool(&collection_switching) || (have_window && !frontend_loaded))
+		return;
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	struct fader_set f;
+	current_faders(settings, &f);
+	replace_member_placement(NULL, &f, s, tracks, tracks);
+	obs_data_release(settings);
+}
+
+static void store_track_fader(struct journal *j, obs_data_t *settings, struct fader_set *f, int t, const char *fader, long long at)
 {
 	struct track_set tf;
 	track_faders_saved(settings, &tf);
-	// A source may have joined since the last coalesced OBS refresh. Resolve it
-	// while this track still owns it, before removing the map entry.
-	if (!*fader && *tf.fader[t - 1])
-		reconcile_tracks(j, settings, &tf);
+	// Resolve members against the incoming track on placement, or the existing
+	// track on removal (including older collections and pending OBS changes).
+	if (*fader) {
+		f->tracks.fader[t - 1] = fader;
+		f->tracks.at[t - 1] = at;
+	}
+	if (*fader || *tf.fader[t - 1]) {
+		struct inputs in;
+		inputs_get(&in);
+		for (size_t i = 0; i < in.n && i < FDR_MAX_AUDIO_SOURCES; i++)
+			replace_member_placement(j, f, in.s[i], 1u << (t - 1), 0);
+		inputs_free(&in);
+	}
 	journal_track(j, &tf, t);
 	snprintf(tf.fader[t - 1], sizeof(tf.fader[t - 1]), "%s", fader);
 	tf.at[t - 1] = *fader ? at : 0;
@@ -2192,7 +2220,7 @@ static bool place_track(struct journal *j, obs_data_t *settings, int t, const ch
 	}
 	// Removing the group sends its members to Everything else. Only Undo of the
 	// original placement can recover their previous assignments.
-	store_track_fader(j, settings, t, kind == FDR_VALUE_FADER ? name : "", next_at());
+	store_track_fader(j, settings, &f, t, kind == FDR_VALUE_FADER ? name : "", next_at());
 	fdr_log(LOG_INFO, "Track %d → %s", t, kind == FDR_VALUE_FADER ? name : "no fader");
 	return true;
 }

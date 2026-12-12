@@ -636,6 +636,16 @@ static void scenario_trackfader(void)
 	track_row(spotify, &via, &state, &lane);
 	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "rest") && lane == -1 && mic_lane == -1 && !*mixer_of("Mic") && !*mixer_of("Cam mic"), "trackfader 8 removing the track sends original and later members to Everything else",
 	       "track 3 on \"%s\", Spotify %s lane %d, Mic lane %d", track_fader(3), state, lane, mic_lane);
+	// The journal covers the original move. A later OBS tick is a separate action.
+	obs_source_set_audio_mixers(cam, 0x1);
+	ok = move(cam, "f:Game") && move(mic, "f:Voice") && move_track(3, "f:Tunes");
+	snprintf(initial, sizeof(initial), "%s", undo);
+	obs_source_set_audio_mixers(cam, 0x5);
+	pump_for(300);
+	ok = ok && !strcmp(mixer_of("Cam mic"), "Tunes") && restore(initial);
+	pump_for(200);
+	result(ok && !strcmp(saved(mic), "Voice") && !*saved(cam) && !*mixer_of("Cam mic"),
+	       "Undo restores the original members' assignments only, a later OBS join goes to Everything else", "Mic %s Cam %s", saved(mic), saved(cam));
 	drop(mic);
 	drop(spotify);
 	drop(brb);

@@ -144,13 +144,6 @@ void FakeBackend::reconcileBoxes()
 	for (int t = 0; t < 6; t++)
 		if (broken & (1u << t))
 			breakBox(t + 1, nullptr, ++clock);
-	for (auto &s : sources) {
-		if (s.fader.isEmpty() || !boxOf(s))
-			continue;
-		journalSource(s);
-		s.fader.clear();
-		s.platform.clear();
-	}
 }
 
 Snapshot FakeBackend::snapshot()
@@ -439,11 +432,22 @@ bool FakeBackend::moveTrack(int t, const QString &value, QString *error)
 				return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": \"%3\" is ticked for it, and it's %4's %5 source. Untick Track %1 for it in OBS (Edit → Advanced Audio Properties) first.")
 						      .arg(t)
 						      .arg(QString::fromUtf8(fader), o.name, o.fader, o.platform == QLatin1String("youtube") ? QStringLiteral("YouTube") : QStringLiteral("Twitch")));
-	if (kind == FDR_VALUE_REST && !trackFaders[t - 1].isEmpty())
-		reconcileBoxes();
 	journalTrack(t);
-	trackFaders[t - 1] = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
-	trackAt[t - 1] = kind == FDR_VALUE_FADER ? ++clock : 0;
+	if (kind == FDR_VALUE_FADER) {
+		trackFaders[t - 1] = QString::fromUtf8(fader);
+		trackAt[t - 1] = ++clock;
+	}
+	for (auto &s : sources) {
+		if (s.fader.isEmpty() || boxOf(s) != t)
+			continue;
+		journalSource(s);
+		s.fader.clear();
+		s.platform.clear();
+	}
+	if (kind == FDR_VALUE_REST) {
+		trackFaders[t - 1].clear();
+		trackAt[t - 1] = 0;
+	}
 	reconcileBoxes();
 	moves++;
 	emit changed();
