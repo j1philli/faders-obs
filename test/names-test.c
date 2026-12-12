@@ -39,14 +39,38 @@ int main(void)
 	CHECK(fdr_name_check("abcdefghijklmnopqrstuvw\xF0\x9F\x98\x80", others, 3) == FDR_NAME_TOO_LONG); // 23 + 2
 	CHECK(fdr_name_check("Musique \xC3\xA9t\xC3\xA9", others, 3) == FDR_NAME_OK);                     // é is one unit
 	CHECK(fdr_name_check("Voice", NULL, 0) == FDR_NAME_OK);
-	// What's stored is at most 31 bytes: accented letters take two.
-	CHECK(fdr_name_check("\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84X", others, 3) == FDR_NAME_OK); // 31 bytes
-	CHECK(fdr_name_check("\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84X", others, 3) == FDR_NAME_TOO_LONG); // 33
+	// 24 UTF-16 units may require all 72 UTF-8 bytes.
+	char wide[3 * 24 + 1] = "";
+	for (int i = 0; i < 24; i++)
+		strcat(wide, "\xe5\x90\x8d");
+	CHECK(fdr_name_check(wide, others, 3) == FDR_NAME_OK);
+	CHECK(fdr_name_check("\u3000\u00a0", others, 3) == FDR_NAME_EMPTY);
+	CHECK(fdr_name_check("\u3000abcdefghijklmnopqrstuvwx\u00a0", others, 3) == FDR_NAME_OK);
+	CHECK(fdr_name_check("\ufeffEverything else\u2002", others, 3) == FDR_NAME_RESERVED);
 	CHECK(fdr_name_check("\tgame", others, 3) == FDR_NAME_INVALID);
 	CHECK(fdr_name_check("Everything\telse", others, 3) == FDR_NAME_INVALID);
 	CHECK(fdr_name_check("\x80", others, 3) == FDR_NAME_INVALID);
 	CHECK(fdr_name_check("ab\xC3", others, 3) == FDR_NAME_INVALID);
-	CHECK(fdr_name_check("\xC3\x84rger", (const char *const[]){"\xC3\xA4rger"}, 1) == FDR_NAME_OK); // ASCII case only, like the plugin
+	CHECK(fdr_name_check("\xC3\x84rger", (const char *const[]){"\xC3\xA4rger"}, 1) == FDR_NAME_TAKEN);
+	FILE *fixture = fopen(FDR_NAME_FIXTURE, "rb");
+	CHECK(fixture != NULL);
+	int pairs = 0;
+	char line[512];
+	while (fixture && fgets(line, sizeof(line), fixture)) {
+		line[strcspn(line, "\r\n")] = 0;
+		char *first = strchr(line, '\t');
+		char *second = first ? strchr(first + 1, '\t') : NULL;
+		CHECK(second && (line[0] == '1' || line[0] == '2'));
+		if (!second)
+			break;
+		*second++ = 0;
+		const char *other[] = {first + 1};
+		CHECK(fdr_name_check(second, other, 1) == (line[0] == '1' ? FDR_NAME_TAKEN : FDR_NAME_OK));
+		pairs++;
+	}
+	if (fixture)
+		fclose(fixture);
+	CHECK(pairs > 0);
 	CHECK(fdr_name_units("a\xF0\x9F\x98\x80" "b") == 4);
 	CHECK(strstr(fdr_name_problem_text(FDR_NAME_TOO_LONG), "24") != NULL);
 	CHECK(strstr(fdr_name_problem_text(FDR_NAME_TAKEN), "already") != NULL);

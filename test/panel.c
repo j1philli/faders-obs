@@ -274,12 +274,14 @@ static void scenario_faders(void)
 	result(ok && !strcmp(row("Game Capture"), "Game|ok|1") && !strcmp(row("Mic"), "Mic & chat|ok|3"), "faders 8 a reorder keeps every source on its fader", "%s / %s", row("Game Capture"), row("Mic"));
 	// What's stored is what was typed, or the name is refused: never cut, never merged.
 	const char *before = "Music,Game,Effects,Mic & chat";
-	ok = set_faders("\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84\xC3\x84X\nGame\nEffects\nMic & chat");
+	ok = set_faders("abcdefghijklmnopqrstuvwxy\nGame\nEffects\nMic & chat");
 	result(!ok && strstr(error, "24") && !strcmp(fader_names(), before), "faders 9 a name that would be cut to fit is refused", "\"%s\", %s", error, fader_names());
 	ok = set_faders("\tgame\nGame\nEffects\nMic & chat");
 	result(!ok && !strcmp(fader_names(), before), "faders 10 control characters are refused (not dropped into a duplicate)", "\"%s\", %s", error, fader_names());
 	ok = set_faders("\xC3\x84rger\nGame\nEffects\nMic & chat");
 	result(ok && !strcmp(fader_names(), "\xC3\x84rger,Game,Effects,Mic & chat"), "faders 11 accented names are stored whole", "%s", fader_names());
+	ok = set_faders("\xC3\x84rger\nGame\nEffects\n\xC3\xA4rger");
+	result(!ok && !strcmp(fader_names(), "\xC3\x84rger,Game,Effects,Mic & chat"), "faders: a Unicode duplicate is refused before saving", "%s", error);
 	// A long list over the proc isn't cut (the window passes any length).
 	char longlist[2048];
 	snprintf(longlist, sizeof(longlist), "Voice%1500s\nGame", "");

@@ -8,17 +8,22 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// Fader names as Tools → Faders checks one the streamer typed, without OBS (so the window and its
-// tests use the same rules): at most 24 UTF-16 units, the way the hub counts them (an emoji is
-// two), and at most 31 bytes of UTF-8, what the plugin stores (FDR_STEM_NAME_MAX), so accented
-// letters and emoji fit fewer; unique, ignoring ASCII case (as the plugin matches names); never
-// "Everything else"; not blank; no control characters or broken UTF-8. Outer spaces don't count.
-// A name that breaks a rule is refused with the rule, never cut to fit.
+// The editor and settings loader share the hub's 24 UTF-16 unit budget,
+// whitespace rules and Unicode lowercase comparison. An invalid edit is
+// refused before the settings loader can truncate it or drop a duplicate.
 #pragma once
 #include <stdbool.h>
+#include <stdint.h>
 
 #define FDR_NAME_UNITS 24
-#define FDR_NAME_BYTES 31 // = FDR_STEM_NAME_MAX - 1 (uplink.h)
+#define FDR_NAME_BYTES (FDR_NAME_UNITS * 3)
+
+struct fdr_name_key {
+	uint32_t chars[FDR_NAME_UNITS * 2 + 1];
+};
+
+// Return the comparison key and write the cleaned display name.
+struct fdr_name_key fdr_name_key_for(const char *name, char out[FDR_NAME_BYTES + 1]);
 
 enum fdr_name_problem {
 	FDR_NAME_OK,

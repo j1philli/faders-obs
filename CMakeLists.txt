@@ -200,7 +200,7 @@ endif()
 
 # A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c): the real
 # uplink compiled in, no thread, no clock, no network; chunks decoded with libopus.
-add_executable(faders-uplink-timeline test/uplink-timeline.c src/fader-settings.c src/split.c src/placement.c src/logring.c)
+add_executable(faders-uplink-timeline test/uplink-timeline.c src/fader-settings.c src/names.c src/split.c src/placement.c src/logring.c)
 target_include_directories(faders-uplink-timeline PRIVATE ${OBS_INCLUDES} "${CMAKE_SOURCE_DIR}/src" "${OPUS_ROOT}/include")
 target_link_libraries(faders-uplink-timeline PRIVATE Threads::Threads)
 target_compile_definitions(faders-uplink-timeline PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/test/split/name-pairs.tsv" FDR_VERSION_STR="${PROJECT_VERSION}")
@@ -256,6 +256,7 @@ add_dependencies(faders-identity faders)
 # Fader names as a rename is checked, and the plan that opens a fader (src/names.c, no OBS).
 add_executable(faders-names-test test/names-test.c src/names.c)
 target_include_directories(faders-names-test PRIVATE "${CMAKE_SOURCE_DIR}/src")
+target_compile_definitions(faders-names-test PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/test/split/name-pairs.tsv")
 add_test(NAME names COMMAND faders-names-test)
 
 # What Tools → Faders' window reads and does, through the real plugin (test/panel.c, headless).
