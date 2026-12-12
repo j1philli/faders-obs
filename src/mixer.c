@@ -145,10 +145,48 @@ struct fdr_mixer {
 static void announce(struct fdr_mixer *m);
 
 // ── Placement writes (mixer.h) ──────────────────────────────────────────────────────────
-void fdr_place_begin(void) {}
+// One lock for every placement write and every rebuild's read of them. A writer holds it for the
+// whole action (its thread's batches nest); a rebuild only try-locks it, so it never waits for a
+// writer, and the audio thread (which waits for m->mu, held by a rebuild) never waits for one either.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define FDR_THREAD_LOCAL __declspec(thread)
+#else
+#define FDR_THREAD_LOCAL _Thread_local
+#endif
+static pthread_mutex_t place_mu = PTHREAD_MUTEX_INITIALIZER;
+static FDR_THREAD_LOCAL int place_depth; // this thread's open batches
+static volatile bool place_owed;         // a rebuild was put off while a batch was open
+
+void fdr_place_begin(void)
+{
+	if (place_depth++ == 0)
+		pthread_mutex_lock(&place_mu);
+}
+
 bool fdr_place_end(void)
 {
-	return false;
+	if (place_depth <= 0)
+		return false; // not in a batch
+	if (--place_depth > 0)
+		return false; // an inner one: the outer one is still writing
+	pthread_mutex_unlock(&place_mu);
+	return os_atomic_load_bool(&place_owed);
+}
+
+// A rebuild's read: true with the placement lock held (place_read_end after), false when a batch
+// is open (this thread's own or another's): the rebuild is then owed.
+static bool place_read_begin(void)
+{
+	if (place_depth > 0 || pthread_mutex_trylock(&place_mu) != 0) {
+		os_atomic_set_bool(&place_owed, true);
+		return false;
+	}
+	os_atomic_set_bool(&place_owed, false); // this rebuild reads everything written so far
+	return true;
+}
+static void place_read_end(void)
+{
+	pthread_mutex_unlock(&place_mu);
 }
 
 static inline bool near(uint64_t a, uint64_t b)
@@ -413,7 +451,8 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		// slot->active keeps the real state, so the next tick gates it as inactive.
 		if (ambiguous && in_a && !in_b && was_active && !active)
 			active = true;
-		if (e->fader == REST) { // Everything else: whatever the stream has of it is in the residual
+		// Everything else: whatever the stream has of it is in the residual.
+		if (e->fader == REST || e->fader >= n_wire) {
 			why[k] = 'R';
 			obs_source_release(s);
 			continue;
@@ -901,6 +940,11 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 {
 	if (!m)
 		return;
+	// Placements are read whole or not at all (mixer.h): while a batch of writes is open the source
+	// list stays as it is, and the rebuild is owed (the rebuild thread or the batch's end does it).
+	// The split's refresh reads them too (the split fader's sources), so it is inside.
+	if (!place_read_begin())
+		return;
 	struct snapshot *snap = bzalloc(sizeof(*snap));
 	pthread_mutex_lock(&m->mu);
 	// libobs may block during enumeration. Copy the routing inputs under the
@@ -922,6 +966,7 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	pthread_mutex_lock(&m->mu);
 	if (generation != m->rebuild_generation) {
 		pthread_mutex_unlock(&m->mu);
+		place_read_end();
 		free_snapshot(snap);
 		return;
 	}
@@ -951,6 +996,7 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	bool warn = snap->overflow && !m->overflow_warned;
 	m->overflow_warned = m->overflow_warned || snap->overflow;
 	pthread_mutex_unlock(&m->mu);
+	place_read_end();
 	if (warn)
 		fdr_log(LOG_WARNING, "more than %d audio sources: the ones past that are left in Everything else", MAX_ENTRIES);
 	track_transition(m);
@@ -1062,9 +1108,8 @@ static void *rebuild_thread(void *param)
 			os_atomic_dec_long(&m->settle);
 			os_atomic_set_bool(&m->dirty, true);
 		}
-		if (os_atomic_exchange_bool(&m->dirty, false)) {
+		if (os_atomic_exchange_bool(&m->dirty, false) || os_atomic_load_bool(&place_owed))
 			fdr_mixer_rebuild(m);
-		}
 	}
 	return NULL;
 }

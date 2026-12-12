@@ -47,7 +47,7 @@ constexpr int TRACKS = 6;
 // The rows: OBS's audio tracks 1–6, each opening to the sources ticked for it, then every source
 // (the list shows the sources first: SourcesFilter::lessThan). A track is picked, moved and
 // dragged like a source, and the TRACK goes on the fader ("track:N", placement.h): it brings the
-// never-placed sources ticked for it. A source under a track is that source.
+// whole set of sources ticked for it. A source under a track is that source.
 // Top-level rows have internalId 0; a source under Track N has internalId N.
 class SourcesModel : public QAbstractItemModel {
 public:

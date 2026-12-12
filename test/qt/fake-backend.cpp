@@ -128,8 +128,27 @@ void FakeBackend::breakBox(int t, const FakeSource *leaving, long long at)
 	boxBreaks++;
 }
 
+// Use the plugin's planner, including for a saved map from before whole-track placement.
+void FakeBackend::reconcileBoxes()
+{
+	List l(faders, allowance);
+	QByteArray tb[6];
+	fdr_track_map map;
+	trackMap(&map, tb);
+	uint32_t broken = 0;
+	for (const auto &s : sources) {
+		Placed p;
+		placed(s, &p);
+		fdr_place_plan_member(&l.list, &map, &p.src, false, &broken);
+	}
+	for (int t = 0; t < 6; t++)
+		if (broken & (1u << t))
+			breakBox(t + 1, nullptr, ++clock);
+}
+
 Snapshot FakeBackend::snapshot()
 {
+	reconcileBoxes();
 	snapshots++;
 	Snapshot s;
 	s.version = QStringLiteral("0.4.1");
@@ -216,7 +235,6 @@ Snapshot FakeBackend::snapshot()
 		int via = 0;
 		int lane = fdr_place_resolve(&l.list, &tmap, &p.src, false, &state, &via);
 		o.viaTrack = via;
-		o.placed = src.at > 0 || !src.fader.isEmpty();
 		lane = fdr_place_listed(&l.list, &tmap, lane, state, fname.constData(), via); // the plugin's own rule
 		o.state = QString::fromUtf8(fdr_state_name(state));
 		if (state == FDR_STATE_ON_FADER && !splitFader.isEmpty()) {
@@ -384,6 +402,7 @@ bool FakeBackend::moveTrack(int t, const QString &value, QString *error)
 	journalTrack(t);
 	trackFaders[t - 1] = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	trackAt[t - 1] = kind == FDR_VALUE_FADER ? ++clock : 0;
+	reconcileBoxes();
 	moves++;
 	emit changed();
 	return true;

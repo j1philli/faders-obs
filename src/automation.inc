@@ -57,7 +57,9 @@ static void place_proc(calldata_t *cd, const char *value)
 	obs_source_t *src = obs_get_source_by_name(calldata_string(cd, "source"));
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct dstr error = {0};
+	fdr_place_begin(); // one batch (mixer.h)
 	bool ok = place_source(NULL, settings, src, value, &error);
+	place_end();
 	calldata_set_bool(cd, "ok", ok);
 	calldata_set_string(cd, "error", error.array ? error.array : "");
 	dstr_free(&error);

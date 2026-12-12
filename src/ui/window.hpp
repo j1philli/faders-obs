@@ -79,7 +79,7 @@ public:
 	QMenu *trackMenu(const QString &id); // moveMenu for "track:N"
 	// Move sources (a placement value). False if any was refused; the window says why.
 	// Before tracks go on a fader: ask when their boxes would take sources from other faders.
-	bool confirmTracksOn(const QVector<int> &tracks, const QString &value);
+	bool confirmTracksOn(const Snapshot &now, const QVector<int> &tracks, const QString &value);
 	bool moveSources(const QStringList &uuids, const QString &value);
 	// Undo the last move (or set of moves): each source goes back where it was, a track's box too.
 	bool undo();

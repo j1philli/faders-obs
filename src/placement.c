@@ -91,6 +91,15 @@ int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_ma
 	return best;
 }
 
+int fdr_place_plan_member(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s, bool overflow, uint32_t *broken)
+{
+	const int via = overflow ? 0 : fdr_place_track_of(l, tracks, s);
+	for (int t = 0; t < FDR_TRACKS; t++)
+		if (via != t + 1 && (s->mixers & (1u << t)) && fdr_place_find(l, tracks->fader[t]) >= 0)
+			*broken |= 1u << t;
+	return via;
+}
+
 int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s, bool dropped, enum fdr_state *state, int *track)
 {
 	enum fdr_state st;

@@ -62,18 +62,14 @@ bool fdr_place_same_name(const char *a, const char *b);
 // its own placement says (kept underneath), live: whatever OBS ticks now, so one ticked later
 // joins.
 //
-// The last action wins (Dec 11, after Fable's and Astra's reviews: OBS ticks every track for a new
-// source, so boxes overlap). Every placement, every track put on a fader and every tick of a track
-// for a source in OBS is stamped with the plugin's placement clock (`at`, later = higher). A box
-// takes a source only if its track went on, or the source was ticked for it, at or after the source
-// was last placed; of several that do, the latest. So a source moved anywhere stays where it was
-// sent until it's ticked for a track on a fader again, and a box's leftovers placed on its fader
-// when it breaks aren't taken by an older box. A track whose fader is gone takes nothing.
+// A label represents the whole track. A source can be ticked for several tracks, but
+// can belong to only one box. A placement or a new tick has a clock stamp to resolve
+// that conflict. All losing boxes dissolve in the same change, leaving their remaining
+// members on their faders as individual sources. Moving a member away, unticking it
+// or deleting it also dissolves its box. No partial map is kept for a later move.
 //
-// A split fader's two sources are never in a box (fdr_split_held, split.h), and a track one of
-// them is ticked for can't go on a fader (plugin-main.c's place_track). Taking a source out of its
-// box breaks the box (fdr_place_leaves_box): the track comes off the fader, and the box's other
-// sources are placed on that fader.
+// A deleted fader holds nothing. Split slots stay with their platforms, so a track
+// containing one can't be placed on a fader.
 #define FDR_TRACKS 6
 struct fdr_track_map {
 	const char *fader[FDR_TRACKS];
@@ -90,6 +86,11 @@ struct fdr_place_source {
 };
 // The track (1–6) whose box takes it, or 0. l may be NULL (then a gone fader isn't noticed).
 int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s);
+
+// Plan a whole-track change. For each input, resolve its prospective owner and accumulate
+// tracks that would be missing this member. Dissolve those tracks together, after the scan.
+// A source beyond the mixer's capacity cannot belong to a box.
+int fdr_place_plan_member(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s, bool overflow, uint32_t *broken);
 
 // Where a source plays: the fader's index, or -1 for Everything else; *state says why, *track
 // (if given) which track's box it's in (0 = none: its own placement). tracks may be NULL.

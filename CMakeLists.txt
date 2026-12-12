@@ -212,6 +212,7 @@ else()
   target_compile_options(faders-place-race PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_test(NAME place-race COMMAND faders-place-race)
+set_tests_properties(place-race PROPERTIES TIMEOUT 30)
 
 # A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c): the real
 # uplink compiled in, no thread, no clock, no network; chunks decoded with libopus.

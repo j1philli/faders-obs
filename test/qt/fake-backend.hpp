@@ -123,6 +123,7 @@ private:
 	};
 	void placed(const FakeSource &s, Placed *out) const;
 	void trackMap(fdr_track_map *map, QByteArray bytes[6]) const;
+	void reconcileBoxes();
 	void breakBox(int track, const FakeSource *leaving, long long at);
 	// What the move being made changed, as plugin-main.c journals it for Undo.
 	QJsonArray journal_;

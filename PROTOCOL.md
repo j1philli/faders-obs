@@ -201,27 +201,34 @@ an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`
 it off). It's a box on that fader: every source ticked for the track plays there (state `track`,
 `via_track` in the snapshot), whatever its own placement, live as OBS ticks change (one ticked
 later joins). Own placements are kept underneath: taking the track off puts each source back
-where it was put. The last action wins: every placement (`faders_placed_at`, private per source),
-every track put on a fader (`at` in `track_faders`) and every tick of a track for a source in OBS
-(`faders_ticked_at_<t>`) is stamped with the plugin's placement clock (never lower than a stamp
-already saved). A box takes a source only if its track went on, or the source was ticked for it,
-at or after the source was last placed; of several, the latest (equal: the lower-numbered). So a
-source moved anywhere stays where it was sent (OBS ticks every track for a new source) until it's
-ticked for a track on a fader again: then it joins. A track whose fader is gone takes nothing. Moving a source out of its box (anywhere but
-the box's fader) breaks the box in the same move: the track comes off, and the box's other
-sources are placed on that fader, stamped with that move. The window asks before putting a
-track on a fader when its box would take sources from another fader. A split fader's two
-sources (a platform tag and saved on the split fader, `fdr_split_held`, while it's one of the
-faders) are never in a box, and a track one of them is ticked for can't go on a fader. The window
-also asks before a track takes a source put in Everything else. The mixer, the window and the debug report
-resolve placement with the same function (`fdr_place_resolve`). Not onto a locked fader
-(refused), nor onto the split fader (one source per platform); a fader carrying a track can't be
-split. Renames follow; a removed fader keeps the name (`deleted`), as for sources.
+where it was put.
 
-Undo (`faders_panel_move`'s `undo` out, `faders_panel_restore`): each move returns a journal of
-what it changed, every source's and track's value from before it (placement, platform tag, stamp),
-and restore writes that back as it was, unchecked, in one mixer rebuild; a source removed from OBS
-since is skipped, and restore says so (false). The window keeps the journals and restores the
+A track label requires the whole track. Moving a member out, unticking it or removing it
+from OBS dissolves the group. The other members stay on that fader as individual sources.
+The window asks before taking sources from other faders and excludes Everything else from
+both the warning and its count. Selecting an unassigned track places the entire OBS track.
+
+When tracks overlap, the latest placement or OBS tick determines which track gets the
+shared source. The planner retires every incomplete group before saving the map. The clock
+uses the largest saved stamp as a lower bound across restarts (`faders_placed_at`,
+`faders_ticked_at_<t>` and `track_faders[].at`). Membership is tracked per collection.
+Collection switches and shutdown do not count as removals. A split slot keeps its source.
+A track containing a split source or a source beyond the mixer limit cannot be placed.
+
+The mixer, window and debug report resolve placement with the same function
+(`fdr_place_resolve`). A locked or split fader cannot take a track. A fader carrying a track
+cannot be split. Tracks follow renames and retain a removed fader’s name (`deleted`).
+
+The mixer reads placement fields together during a rebuild. If an edit is underway it
+keeps the last complete snapshot and retries after the edit. Fader names and the plan
+limit take effect with their matching source assignments under the mixer lock. Audio
+callbacks never acquire the placement lock.
+
+Undo (`faders_panel_move` and `faders_panel_restore`) records each changed source and
+track with its previous placement, platform tag and timestamp. The journal also records
+the members of any group it would restore. If a member has left the track, restore refuses
+before changing any source. An individual source removed from OBS is skipped and restore
+returns false. The window keeps the journals and restores the
 last move's in reverse. Renaming a fader (from the window or a script) rewrites them; removing one,
 or splitting one, forgets a move that would put something back on it. `faders_place` and
 `faders_assign` run on the UI thread, like the window's moves.

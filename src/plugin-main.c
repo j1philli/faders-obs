@@ -11,7 +11,7 @@
 // Faders OBS plugin: sends your audio as separate layers (faders) so viewers can mix them.
 //
 // Each fader is a set of OBS sources, mixed by the plugin from per-source audio (mixer.c),
-// plus "Everything else"; no OBS tracks are involved.
+// plus "Everything else". A whole OBS track can group sources on a fader.
 //
 // Tools → Faders opens a Qt window of its own (src/ui/); a private "Faders" source holds the
 // settings, which persist in the plugin's config folder. OBS 32.2 or newer (src/obs-version.h).
@@ -74,6 +74,7 @@ static fdr_uplink_t *uplink;
 static fdr_mixer_t *mixer;
 static pthread_mutex_t uplink_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic bool streaming;
+static bool have_window;  // OBS has a main window to open Tools → Faders' window from
 static bool frontend_loaded;
 static uint64_t loaded_ns, stream_started_ns; // for the debug report's uptimes
 static int forced_stream_track; // headless tests: faders_watch_stream_track
@@ -195,7 +196,7 @@ static bool is_audio_input(obs_source_t *s);
 static bool collect_input(void *param, obs_source_t *s)
 {
 	struct inputs *in = param;
-	if (!is_audio_input(s))
+	if (!is_audio_input(s) || obs_source_removed(s))
 		return true;
 	obs_source_t *ref = obs_source_get_ref(s);
 	if (!ref)
@@ -738,9 +739,11 @@ static void notify_window(void)
 	fdr_window_changed();
 }
 
+static void reconcile_live_tracks(void);
 static void redraw_window(void *unused)
 {
 	UNUSED_PARAMETER(unused);
+	reconcile_live_tracks();
 	notify_window();
 }
 
@@ -753,6 +756,7 @@ static void redraw_window(void *unused)
 #define COLLECTION_SWITCH_MAX_NS 10000000000ULL // a switch we never saw end stops holding redraws back
 static volatile bool sources_changed;
 static volatile bool collection_switching;
+static _Atomic bool exiting;
 static _Atomic uint64_t collection_switch_ns;
 static uint64_t sources_redraw_ns;
 static const char *const SOURCE_SIGNALS[] = {"source_create", "source_rename", "source_remove", "source_destroy", NULL};
@@ -782,11 +786,20 @@ struct ticked {
 	uint32_t tracks; // the ones just ticked
 };
 static void mixer_reread(void);
+// Every write of a source's placement settings, and everything else the same action changes, is
+// one batch the mixer reads whole or not at all (mixer.h): fdr_place_begin before any other lock,
+// place_end after, never with uplink_mu held (it rereads when a rebuild was put off).
+static void place_end(void)
+{
+	if (fdr_place_end())
+		mixer_reread();
+}
 static void stamp_ticks(void *param)
 {
 	struct ticked *k = param;
 	obs_source_t *s = obs_weak_source_get_source(k->source);
 	if (s && !obs_source_removed(s)) {
+		fdr_place_begin();
 		const long long at = next_at();
 		obs_data_t *priv = obs_source_get_private_settings(s);
 		for (int t = 0; t < FDR_TRACKS; t++)
@@ -796,6 +809,7 @@ static void stamp_ticks(void *param)
 				obs_data_set_int(priv, key, at);
 			}
 		obs_data_release(priv);
+		fdr_place_end();
 		mixer_reread();
 	}
 	obs_source_release(s);
@@ -1360,6 +1374,24 @@ static void journal_track(struct journal *j, const struct track_set *tracks, int
 	obs_data_set_int(x, "track", t);
 	obs_data_set_string(x, "fader", tracks->fader[t - 1]);
 	obs_data_set_int(x, "at", tracks->at[t - 1]);
+	// Undo must not put back a label after OBS has removed a member. Keep identities
+	// in the window's temporary journal only, never in the saved track map.
+	if (*tracks->fader[t - 1]) {
+		struct inputs in;
+		inputs_get(&in);
+		obs_data_array_t *group = obs_data_array_create();
+		for (size_t i = 0; i < in.n; i++) {
+			if (!(obs_source_get_audio_mixers(in.s[i]) & (1u << (t - 1))))
+				continue;
+			obs_data_t *member = obs_data_create();
+			obs_data_set_string(member, "uuid", obs_source_get_uuid(in.s[i]));
+			obs_data_array_push_back(group, member);
+			obs_data_release(member);
+		}
+		obs_data_set_array(x, "members", group);
+		obs_data_array_release(group);
+		inputs_free(&in);
+	}
 	obs_data_array_push_back(j->undo, x);
 	obs_data_release(x);
 }
@@ -1371,6 +1403,7 @@ static void journal_track(struct journal *j, const struct track_set *tracks, int
 static void write_placement(struct journal *j, obs_source_t *s, const char *to, enum fdr_platform platform, long long at)
 {
 	journal_source(j, s);
+	fdr_place_begin(); // part of the caller's batch (place_end); whole on its own at least
 	obs_data_t *priv = obs_source_get_private_settings(s);
 	if (to)
 		obs_data_set_string(priv, FDR_FADER_SETTING, to);
@@ -1383,6 +1416,7 @@ static void write_placement(struct journal *j, obs_source_t *s, const char *to, 
 	if (at >= 0)
 		obs_data_set_int(priv, FDR_PLACED_AT_SETTING, at);
 	obs_data_release(priv);
+	fdr_place_end(); // the caller rereads (see above); the mixer's thread does if it doesn't
 }
 // The mixer reads the placements again.
 static void mixer_reread(void)
@@ -1395,7 +1429,7 @@ static void mixer_reread(void)
 
 // Track t on `fader` ("" = off any) since `at`, saved and applied (src_update gives the mixer the
 // map and rebuilds it).
-static void write_tracks(obs_data_t *settings, const struct track_set *tracks)
+static void write_tracks(const struct track_set *tracks)
 {
 	obs_data_t *change = obs_data_create();
 	obs_data_array_t *arr = track_faders_array(tracks);
@@ -1404,6 +1438,97 @@ static void write_tracks(obs_data_t *settings, const struct track_set *tracks)
 	obs_source_update(settings_source, change);
 	obs_data_release(change);
 }
+// Remember only members actually seen in this collection. OBS emits audio_mixers before
+// storing the bits, including during source creation (all tracks initially ticked). Compare
+// the settled membership on the UI thread, never mutate settings from a removal signal.
+struct box_member {
+	obs_weak_source_t *source;
+	int track;
+	long long at;
+};
+static struct box_member members[FDR_MAX_AUDIO_SOURCES];
+static size_t n_members;
+
+static void forget_members(void)
+{
+	while (n_members)
+		obs_weak_source_release(members[--n_members].source);
+}
+
+// Plan against the proposed map before publishing any of it. Lost members, overlaps, split
+// slots and old partial maps all obey the same rule. Retire every affected track together,
+// preserving its remaining sources as individual placements. UI thread only.
+static bool reconcile_tracks(struct journal *j, obs_data_t *settings, struct track_set *tf)
+{
+	struct fader_set f;
+	current_faders(settings, &f);
+	uint32_t active = 0, broken = 0;
+	for (int t = 0; t < FDR_TRACKS; t++) {
+		f.tracks.fader[t] = fdr_place_same_name(tf->fader[t], f.split) ? NULL : tf->fader[t];
+		f.tracks.at[t] = tf->at[t];
+		if (fdr_place_find(&f.list, f.tracks.fader[t]) >= 0)
+			active |= 1u << t;
+	}
+	for (size_t i = 0; i < n_members; i++) {
+		const struct box_member *m = &members[i];
+		const int t = m->track - 1;
+		if (!(active & (1u << t)) || tf->at[t] != m->at)
+			continue; // taken off or explicitly placed again
+		obs_source_t *s = obs_weak_source_get_source(m->source);
+		if (!s || obs_source_removed(s) || !(obs_source_get_audio_mixers(s) & (1u << t)))
+			broken |= 1u << t;
+		obs_source_release(s);
+	}
+	forget_members();
+	if (!active)
+		return false;
+
+	struct inputs in;
+	inputs_get(&in);
+	int via[FDR_MAX_AUDIO_SOURCES] = {0};
+	for (size_t i = 0; i < in.n; i++) {
+		struct fdr_place_source src;
+		char name[FDR_STEM_NAME_MAX];
+		place_source_of(&f, in.s[i], name, &src);
+		const bool overflow = i >= FDR_MAX_AUDIO_SOURCES;
+		const int owner = fdr_place_plan_member(&f.list, &f.tracks, &src, overflow, &broken);
+		if (!overflow)
+			via[i] = owner;
+	}
+	const long long at = broken ? next_at() : 0;
+	for (size_t i = 0; i < in.n && i < FDR_MAX_AUDIO_SOURCES; i++) {
+		if (!via[i])
+			continue;
+		const int t = via[i] - 1;
+		if (broken & (1u << t))
+			write_placement(j, in.s[i], tf->fader[t], FDR_PLATFORM_ALL, at);
+		else
+			members[n_members++] = (struct box_member){obs_source_get_weak_source(in.s[i]), via[i], tf->at[t]};
+	}
+	inputs_free(&in);
+	for (int t = 0; t < FDR_TRACKS; t++)
+		if (broken & (1u << t)) {
+			journal_track(j, tf, t + 1);
+			tf->fader[t][0] = 0;
+			tf->at[t] = 0;
+		}
+	return broken != 0;
+}
+
+static void reconcile_live_tracks(void)
+{
+	if (!settings_source || exiting || os_atomic_load_bool(&collection_switching) || (have_window && !frontend_loaded))
+		return;
+	fdr_place_begin();
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	struct track_set tf;
+	track_faders_saved(settings, &tf);
+	if (reconcile_tracks(NULL, settings, &tf))
+		write_tracks(&tf);
+	obs_data_release(settings);
+	place_end();
+}
+
 static void store_track_fader(struct journal *j, obs_data_t *settings, int t, const char *fader, long long at)
 {
 	struct track_set tf;
@@ -1411,7 +1536,8 @@ static void store_track_fader(struct journal *j, obs_data_t *settings, int t, co
 	journal_track(j, &tf, t);
 	snprintf(tf.fader[t - 1], sizeof(tf.fader[t - 1]), "%s", fader);
 	tf.at[t - 1] = *fader ? at : 0;
-	write_tracks(settings, &tf);
+	reconcile_tracks(j, settings, &tf);
+	write_tracks(&tf);
 }
 
 // Every other source of `platform` saved on the split fader goes to Everything else, not just the
@@ -1440,22 +1566,19 @@ static int box_of(const struct fader_set *f, obs_source_t *s)
 	return fdr_place_track_of(&f->list, &f->tracks, &src);
 }
 
-// Taking a source out of its track's box breaks the box (placement.h): every other source in the
-// box is placed on that fader (stamped `at`, the move's, so no older box takes them), and the
-// track comes off it. Called once the leaving source is written; the track change rebuilds the
-// mixer. f: the faders and tracks from before the move.
-static void break_box(struct journal *j, obs_data_t *settings, const struct fader_set *f, int track, obs_source_t *leaving, long long at)
+// The departing member has already been stamped. The same planner that handles another
+// track taking it now sees an incomplete group and keeps the other members on their fader.
+static void finish_source_move(struct journal *j, obs_data_t *settings, int box)
 {
-	char fader[FDR_STEM_NAME_MAX];
-	snprintf(fader, sizeof(fader), "%s", f->track_set.fader[track - 1]);
-	struct inputs in;
-	inputs_get(&in);
-	for (size_t i = 0; i < in.n; i++)
-		if (in.s[i] != leaving && box_of(f, in.s[i]) == track)
-			write_placement(j, in.s[i], fader, FDR_PLATFORM_ALL, at);
-	inputs_free(&in);
-	store_track_fader(j, settings, track, "", 0);
-	fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" taken out of Track %d's box: Track %d is off \"" FDR_LOGNAME "\", the rest stay on it", obs_source_get_name(leaving), track, track, fader);
+	if (box) {
+		struct track_set tf;
+		track_faders_saved(settings, &tf);
+		if (reconcile_tracks(j, settings, &tf)) {
+			write_tracks(&tf);
+			return;
+		}
+	}
+	mixer_reread();
 }
 
 // A platform pick for the split fader ("tw:<fader>" / "yt:<fader>", split.h): the source becomes
@@ -1484,10 +1607,7 @@ static bool place_split_source(struct journal *j, obs_data_t *settings, obs_sour
 	const int box = box_of(&f, s); // a split fader carries no track: out of its box
 	write_placement(j, s, fader, p, at);
 	evict_split_platform(j, fader, p, s, at);
-	if (box)
-		break_box(j, settings, &f, box, s, at);
-	else
-		mixer_reread();
+	finish_source_move(j, settings, box);
 	fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → " FDR_LOGNAME " (%s)", obs_source_get_name(s), fader, p == FDR_PLATFORM_TWITCH ? "Twitch" : "YouTube");
 	return true;
 }
@@ -1541,10 +1661,7 @@ static bool place_source(struct journal *j, obs_data_t *settings, obs_source_t *
 	const char *to = kind == FDR_VALUE_FADER ? name : "";
 	const long long at = next_at();
 	write_placement(j, s, to, FDR_PLATFORM_ALL, at); // a plain move: no platform any more
-	if (box)
-		break_box(j, settings, &f, box, s, at);
-	else
-		mixer_reread();
+	finish_source_move(j, settings, box);
 	if (*to)
 		fdr_log(LOG_INFO, "\"" FDR_LOGNAME "\" → " FDR_LOGNAME, obs_source_get_name(s), to);
 	else
@@ -1676,6 +1793,8 @@ static void follow_renames(obs_data_t *settings, const char names[][FDR_STEM_NAM
 static void src_update(void *data, obs_data_t *settings)
 {
 	UNUSED_PARAMETER(data);
+	// A rename rewrites sources' placements, then the faders reach the mixer: one batch (mixer.h).
+	fdr_place_begin();
 	adopt_state(settings);
 	erase_legacy_tracks(settings);
 	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
@@ -1691,6 +1810,7 @@ static void src_update(void *data, obs_data_t *settings)
 	pthread_mutex_unlock(&uplink_mu);
 	if (!live)
 		apply(settings);
+	place_end();
 	// An open window reads the model again, from the UI thread (see redraw_wanted).
 	os_atomic_set_bool(&redraw_wanted, true);
 }
@@ -1837,6 +1957,7 @@ static void panel_set_html(obs_data_t *d, const char *key, const char *html)
 
 char *fdr_panel_snapshot(void)
 {
+	reconcile_live_tracks();
 	obs_data_t *root = obs_data_create();
 	obs_data_t *settings = settings_source ? obs_source_get_settings(settings_source) : obs_data_create();
 	fdr_uplink_status st;
@@ -1987,7 +2108,7 @@ static void copy_error(char *out, size_t size, const struct dstr *e)
 // not a fader that's gone or past the plan, and not the split fader (one source per platform).
 // A split fader's own source (fdr_split_held) ticked for track t: a box never takes one
 // (placement.h), so the track can't go on a fader. A reference, or NULL.
-static obs_source_t *split_source_ticked(const struct fader_set *f, int t)
+static obs_source_t *unavailable_member(const struct fader_set *f, int t, bool *overflow)
 {
 	obs_source_t *found = NULL;
 	struct inputs in;
@@ -1996,8 +2117,10 @@ static obs_source_t *split_source_ticked(const struct fader_set *f, int t)
 		char name[FDR_STEM_NAME_MAX];
 		struct fdr_place_source src;
 		place_source_of(f, in.s[i], name, &src);
-		if (src.split_held && (src.mixers & (1u << (t - 1))))
+		if ((src.split_held || i >= FDR_MAX_AUDIO_SOURCES) && (src.mixers & (1u << (t - 1)))) {
+			*overflow = i >= FDR_MAX_AUDIO_SOURCES;
 			found = obs_source_get_ref(in.s[i]);
+		}
 	}
 	inputs_free(&in);
 	return found;
@@ -2039,7 +2162,13 @@ static bool place_track(struct journal *j, obs_data_t *settings, int t, const ch
 	}
 	// A split fader's two sources stay where the split has them: a track one of them is ticked
 	// for can't go on a fader (its box would take it).
-	obs_source_t *held = kind == FDR_VALUE_FADER ? split_source_ticked(&f, t) : NULL;
+	bool overflow = false;
+	obs_source_t *held = kind == FDR_VALUE_FADER ? unavailable_member(&f, t, &overflow) : NULL;
+	if (held && overflow) {
+		dstr_printf(error, "Track %d includes \"%s\", which is beyond the mixer's %d-source limit.", t, obs_source_get_name(held), FDR_MAX_AUDIO_SOURCES);
+		obs_source_release(held);
+		return false;
+	}
 	if (held) {
 		char own[FDR_STEM_NAME_MAX];
 		saved_placement(held, own);
@@ -2072,6 +2201,7 @@ bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t err
 	if (undo)
 		*undo = NULL;
 	struct journal j = {obs_data_array_create()};
+	fdr_place_begin(); // the mixer reads the whole move or none of it (mixer.h)
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct dstr e = {0};
 	bool ok;
@@ -2093,6 +2223,7 @@ bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t err
 			dstr_copy(&e, "That move didn't happen.");
 		obs_source_release(s);
 	}
+	place_end();
 	copy_error(error, error_size, &e);
 	dstr_free(&e);
 	obs_data_release(settings);
@@ -2102,6 +2233,27 @@ bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t err
 	if (ok)
 		notify_window();
 	return ok;
+}
+
+// Check before writing even the first source. An old journal may cover several tracks.
+static bool journal_tracks_intact(obs_data_array_t *arr)
+{
+	bool intact = true;
+	for (size_t i = 0; intact && i < obs_data_array_count(arr); i++) {
+		obs_data_t *item = obs_data_array_item(arr, i);
+		const long long t = obs_data_get_int(item, "track");
+		obs_data_array_t *group = obs_data_get_array(item, "members");
+		for (size_t k = 0; intact && group && k < obs_data_array_count(group); k++) {
+			obs_data_t *member = obs_data_array_item(group, k);
+			obs_source_t *s = obs_get_source_by_uuid(obs_data_get_string(member, "uuid"));
+			intact = t >= 1 && t <= FDR_TRACKS && s && !obs_source_removed(s) && (obs_source_get_audio_mixers(s) & (1u << (t - 1)));
+			obs_source_release(s);
+			obs_data_release(member);
+		}
+		obs_data_array_release(group);
+		obs_data_release(item);
+	}
+	return intact;
 }
 
 bool fdr_panel_restore(const char *json, char *error, size_t error_size)
@@ -2114,6 +2266,14 @@ bool fdr_panel_restore(const char *json, char *error, size_t error_size)
 		obs_data_release(root);
 		return false;
 	}
+	if (!journal_tracks_intact(arr)) {
+		if (error && error_size)
+			snprintf(error, error_size, "%s", "A source left the track in OBS. The original track can no longer be restored.");
+		obs_data_array_release(arr);
+		obs_data_release(root);
+		return false;
+	}
+	fdr_place_begin(); // the mixer reads the whole Undo or none of it (mixer.h)
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct track_set tf;
 	track_faders_saved(settings, &tf);
@@ -2139,10 +2299,12 @@ bool fdr_panel_restore(const char *json, char *error, size_t error_size)
 		}
 		obs_data_release(x);
 	}
-	if (tracks)
-		write_tracks(settings, &tf); // rebuilds the mixer
+	const bool dissolved = reconcile_tracks(NULL, settings, &tf);
+	if (tracks || dissolved)
+		write_tracks(&tf); // rebuilds the mixer
 	else
 		mixer_reread();
+	place_end();
 	fdr_log(LOG_INFO, gone ? "a move undone, but for %d source(s) removed since" : "a move undone", gone);
 	obs_data_array_release(arr);
 	obs_data_release(root);
@@ -2240,19 +2402,21 @@ bool fdr_panel_set_faders(const char *const *names, int n, char *error, size_t e
 
 bool fdr_panel_set_split(const char *fader, bool on, char *error, size_t error_size)
 {
+	fdr_place_begin(); // its sources' placements and the split fader's key: one batch (mixer.h)
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct dstr e = {0};
 	bool ok = toggle_split(settings, fader ? fader : "", on, &e);
 	obs_data_release(settings);
 	copy_error(error, error_size, &e);
 	dstr_free(&e);
-	if (!ok)
-		return false; // refused: nothing changed, nothing to save
-	// Saved and applied like any edit (the split fader's key is in the settings).
-	obs_data_t *none = obs_data_create();
-	panel_update(none);
-	obs_data_release(none);
-	return true;
+	if (ok) {
+		// Saved and applied like any edit (the split fader's key is in the settings).
+		obs_data_t *none = obs_data_create();
+		panel_update(none);
+		obs_data_release(none);
+	}
+	place_end();
+	return ok; // refused: nothing changed, nothing to save
 }
 
 void fdr_panel_set_youtube_track(int track)
@@ -2290,7 +2454,6 @@ void fdr_panel_set_only_live(bool on)
 // ── Frontend glue ───────────────────────────────────────────────────────────────────────
 
 static long window_opens; // test hook: times Tools → Faders was opened by the plugin or the menu
-static bool have_window;  // OBS has a main window to open Tools → Faders' window from
 
 static const char *window_state(void)
 {
@@ -2366,6 +2529,7 @@ static bool open_on_first_start(obs_data_t *settings)
 static void on_finished_loading(void)
 {
 	frontend_loaded = true;
+	reconcile_live_tracks();
 	apply_current();
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	bool first = open_on_first_start(settings);
@@ -2391,7 +2555,9 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 		fdr_mixer_set_transition_duration(mixer, obs_frontend_get_transition_duration());
 		pthread_mutex_unlock(&uplink_mu);
 		break;
+	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CLEANUP:
 	case OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING:
+		forget_members();
 		// The window waits for the switch to finish (see watch_status), then redraws once.
 		collection_switch_ns = os_gettime_ns();
 		os_atomic_set_bool(&collection_switching, true);
@@ -2401,6 +2567,7 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 		fdr_mixer_rebuild(mixer);
 		pthread_mutex_unlock(&uplink_mu);
 		os_atomic_set_bool(&collection_switching, false);
+		reconcile_live_tracks();
 		os_atomic_set_bool(&sources_changed, true);
 		break;
 	case OBS_FRONTEND_EVENT_SCENE_CHANGED:
@@ -2423,7 +2590,13 @@ static void on_frontend_event(enum obs_frontend_event event, void *unused)
 	case OBS_FRONTEND_EVENT_THEME_CHANGED:
 		fdr_window_theme_changed(); // some themes change OBS's style sheet, not the palette
 		break;
+	case OBS_FRONTEND_EVENT_SCRIPTING_SHUTDOWN:
+		exiting = true;
+		forget_members();
+		break;
 	case OBS_FRONTEND_EVENT_EXIT:
+		exiting = true;
+		forget_members();
 		fdr_window_shutdown();
 		fdr_meters_watch(NULL, 0); // OBS is quitting: release every volmeter
 		apply(NULL);
@@ -2751,6 +2924,7 @@ bool obs_module_load(void)
 
 void obs_module_unload(void)
 {
+	forget_members();
 	fdr_window_shutdown(); // normally already done on OBS_FRONTEND_EVENT_EXIT
 	fdr_meters_watch(NULL, 0);
 	obs_frontend_remove_event_callback(on_frontend_event, NULL);

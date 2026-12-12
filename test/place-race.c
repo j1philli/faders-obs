@@ -72,13 +72,10 @@ static struct fdr_mixer *new_mixer(void)
 	pthread_mutex_init(&m->tr_mu, NULL);
 	m->stream_track = 1;
 	m->stream_bit = 1;
-	snprintf(m->names[0], sizeof(m->names[0]), "Music");
-	snprintf(m->names[1], sizeof(m->names[1]), "Voice");
+	const char *names[] = {"Music", "Voice"};
 	snprintf(m->tracks[0], sizeof(m->tracks[0]), "Voice");
 	m->track_at[0] = 5;
-	m->n_faders = m->n_wire = 2;
-	m->max_stems = FDR_MAX_FADERS;
-	fdr_mixer_rebuild(m);
+	fdr_mixer_set_faders(m, names, 2, FDR_MAX_FADERS);
 	return m;
 }
 static void free_mixer(struct fdr_mixer *m)
@@ -289,7 +286,7 @@ int main(void)
 	}
 
 	// ── 3: a box breaking, rebuilt halfway by the batch's own thread ─────────────────────
-	// plugin-main.c's place_source: the moved source is written, then mixer_reread (or break_box's
+	// plugin-main.c's place_source: the moved source is written, then mixer_reread (or the planner's
 	// writes and the track map). A rebuild inside the batch is owed until it ends, not done halfway.
 	{
 		struct fdr_mixer *m = new_mixer();
@@ -300,7 +297,7 @@ int main(void)
 		write_place(a, "Music", 40);
 		fdr_mixer_rebuild(m); // mixer_reread, halfway
 		bool kept = m->snap == snap0;
-		write_place(b, "Voice", 40); // break_box: the box's other sources stay on its fader
+		write_place(b, "Voice", 40); // the box's other sources stay on its fader
 		const char *off[FDR_TRACKS] = {""};
 		long long at[FDR_TRACKS] = {0};
 		fdr_mixer_set_track_faders(m, off, at);
