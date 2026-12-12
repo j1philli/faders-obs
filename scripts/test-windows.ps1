@@ -4,6 +4,7 @@
 param(
     [string]$Deps = (Join-Path $PSScriptRoot '..\.deps'),
     [string]$QtTestRoot,
+    [string]$ObsRoot,
     [string]$BuildRoot = (Join-Path $PSScriptRoot '..\build-win-tests'),
     [string]$ToolchainFile,
     [int]$Jobs = 4
@@ -11,6 +12,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $Deps = (Resolve-Path $Deps).Path
+if (!$ObsRoot) { $ObsRoot = Join-Path $Deps 'win\obs' }
+$ObsRoot = (Resolve-Path $ObsRoot).Path
 if (!$QtTestRoot) { $QtTestRoot = Join-Path $Deps 'qt6-test' }
 $QtTestRoot = (Resolve-Path $QtTestRoot).Path
 $Config = @('-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release')
@@ -34,7 +37,7 @@ function Invoke-FadersSuite([string]$Name, [string]$Source, [string[]]$Options) 
 Invoke-FadersSuite 'plugin' $Repo @(
     '-DBUILD_TESTING=ON',
     "-DOBS_SRC=$Deps/obs-studio-src", "-DSIMDE_INCLUDE=$Deps/simde",
-    "-DOBS_WIN_ROOT=$Deps/win/obs", "-DOBS_WIN_LIBDIR=$Deps/win/lib",
+    "-DOBS_WIN_ROOT=$ObsRoot", "-DOBS_WIN_LIBDIR=$Deps/win/lib",
     "-DOPUS_ROOT=$Deps/win/opus", "-DQT_ROOT=$Deps/win/qt6",
     "-DQt6_DIR=$Deps/win/qt6/lib/cmake/Qt6"
 )

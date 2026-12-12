@@ -170,11 +170,40 @@ The signed `main` builds become a draft GitHub release, which is published by ha
 
 ## Test without the OBS GUI
 
+### Windows x64
+
+From an x64 Developer PowerShell with clang-cl, Ninja and CMake 3.24+ on PATH,
+run the dependency step once. For the UI suite, point `-QtTestRoot` at an
+official Qt 6.11.1 MSVC x64 installation with Qt Test and the offscreen plugin.
+OBS's bundled Qt builds the plugin but does not include Qt Test.
+
+```powershell
+powershell -NoProfile -File .\scripts\fetch-deps-windows.ps1
+.\scripts\test-windows.ps1 -QtTestRoot C:\Qt\6.11.1\msvc2022_64
+```
+
+The runner builds both suites in `build-win-tests`, fails if either suite has no
+tests, and runs CTest with an isolated libobs runtime and offscreen Qt. No OBS
+installation, admin rights or profile setup is needed for the tests. Git keeps the
+byte-compared fixtures in LF format even with `core.autocrlf=true`.
+
+For cached dependencies, pass `-Deps` with the same layout as `.deps` and optionally
+`-ObsRoot` for the extracted OBS release. The default Qt Test root is `<Deps>\qt6-test`.
+With a portable LLVM and xwin SDK, set `LLVM_BIN` and `XWIN` and pass
+`-ToolchainFile .\cmake\clang-cl-xwin.cmake`. The release cross-build keeps tests off.
+For a plugin-only native build use `-DBUILD_TESTING=OFF`.
+
+### macOS
+
 After the build, run `ctest --test-dir build --output-on-failure --no-tests=error`
 for the registered tests, including the panel migrations and native wire examples.
+Run the separate Qt suite as shown in the macOS build section.
+
+### Additional transport checks
+
 After `npm ci`, run `node test/ws-flood.mjs --test build/faders-wstest` for 100
 connection and shutdown cycles. On Windows, pass the built
-`build/Release/faders-wstest.exe` instead. The transport test starts its own
+`build-win-tests/plugin/faders-wstest.exe` from the native runner instead. The transport test starts its own
 loopback server and fails on a timeout or a callback that outlives the socket.
 On Windows this same command also checks that a connection can sit idle for
 60 seconds, receive an echo, and cancel pending reads and a blocked send.

@@ -24,7 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "test-process.h"
 
 #define FAKE_KEY "fdr_live_FAKEheadlessKEY0123456789abcd"
 
@@ -129,7 +129,7 @@ int main(void)
 {
 	char config_dir[512];
 	const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
-	snprintf(config_dir, sizeof(config_dir), "%s/faders-debug-report-%d-%llu", tmp, (int)getpid(), (unsigned long long)os_gettime_ns());
+	snprintf(config_dir, sizeof(config_dir), "%s/faders-debug-report-%d-%llu", tmp, test_process_id(), (unsigned long long)os_gettime_ns());
 	if (!obs_startup("en-US", config_dir, NULL))
 		return 1;
 	struct obs_video_info ovi = {

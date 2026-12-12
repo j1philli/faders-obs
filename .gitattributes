@@ -1,0 +1,4 @@
+# Byte-for-byte protocol and debug report fixtures, including on autocrlf checkouts.
+test/report/*.md text eol=lf
+test/split/*.json text eol=lf
+test/split/*.tsv text eol=lf

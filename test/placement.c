@@ -39,7 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
-#include <unistd.h>
+#include "test-process.h"
 #include "panel-model.h"
 
 // ── Stand-ins for OBS's source kinds (only the id and the flags matter to the plugin) ─────
@@ -87,7 +87,7 @@ static bool call(const char *proc, calldata_t *cd)
 // runs at once; one from another thread waits for pump_ui.
 static pthread_t ui_thread;
 static pthread_mutex_t ui_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+static struct queued_ui_task {
 	obs_task_t task;
 	void *param;
 } ui_queue[1024];
@@ -100,7 +100,7 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 	}
 	pthread_mutex_lock(&ui_mu);
 	if (ui_queued < (int)(sizeof(ui_queue) / sizeof(*ui_queue)))
-		ui_queue[ui_queued++] = (typeof(ui_queue[0])){task, param};
+		ui_queue[ui_queued++] = (struct queued_ui_task){task, param};
 	pthread_mutex_unlock(&ui_mu);
 	(void)wait;
 }
@@ -112,7 +112,7 @@ static void pump_ui(void)
 			pthread_mutex_unlock(&ui_mu);
 			return;
 		}
-		typeof(ui_queue[0]) t = ui_queue[0];
+		struct queued_ui_task t = ui_queue[0];
 		memmove(ui_queue, ui_queue + 1, sizeof(ui_queue[0]) * (size_t)--ui_queued);
 		pthread_mutex_unlock(&ui_mu);
 		t.task(t.param);
@@ -171,7 +171,7 @@ static void configure(const char *faders, bool run)
 static bool start(const char *name, const char *settings_json)
 {
 	const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
-	snprintf(config_dir, sizeof(config_dir), "%s/faders-placement-%s-%d-%llu", tmp, name, (int)getpid(), (unsigned long long)os_gettime_ns());
+	snprintf(config_dir, sizeof(config_dir), "%s/faders-placement-%s-%d-%llu", tmp, name, test_process_id(), (unsigned long long)os_gettime_ns());
 	// obs_startup's folder is the modules' config folder: the plugin keeps faders/settings.json there.
 	snprintf(settings_path, sizeof(settings_path), "%s/faders/settings.json", config_dir);
 	if (settings_json) {

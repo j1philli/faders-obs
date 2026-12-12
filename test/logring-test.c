@@ -21,6 +21,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 static int fails;
 static void result(bool ok, const char *name, const char *fmt, ...)
@@ -93,17 +96,29 @@ static void basics(void)
 	result(whole, "a long line is cut between characters", "%zu bytes kept", len);
 }
 
+static double monotonic_ms(void)
+{
+#ifdef _WIN32
+	LARGE_INTEGER counter, frequency;
+	QueryPerformanceFrequency(&frequency);
+	QueryPerformanceCounter(&counter);
+	return 1000.0 * (double)counter.QuadPart / (double)frequency.QuadPart;
+#else
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return (double)t.tv_sec * 1e3 + (double)t.tv_nsec / 1e6;
+#endif
+}
+
 // The audio thread must never wait: while a reader holds the ring, a line is dropped, at once.
 static void never_blocks(void)
 {
 	fdr_logring_clear();
 	fdr_logring_hold(true);
-	struct timespec a, b;
-	clock_gettime(CLOCK_MONOTONIC, &a);
+	double start = monotonic_ms();
 	bool kept = fdr_logring_push(FDR_LOG_WARNING, "from the audio thread");
-	clock_gettime(CLOCK_MONOTONIC, &b);
+	double ms = monotonic_ms() - start;
 	fdr_logring_hold(false);
-	double ms = (double)(b.tv_sec - a.tv_sec) * 1e3 + (double)(b.tv_nsec - a.tv_nsec) / 1e6;
 	uint64_t pushed = 0, dropped = 0;
 	fdr_logring_stats(&pushed, &dropped);
 	int n = fdr_logring_copy(lines, FDR_LOG_LINES, NULL);

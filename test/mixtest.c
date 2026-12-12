@@ -28,6 +28,7 @@
 #include <callback/calldata.h>
 #include <callback/proc.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,7 +156,7 @@ static void assign(const char *source, const char *fader)
 // thread waits for the UI thread's next turn (pump_ui).
 static pthread_t ui_thread;
 static pthread_mutex_t ui_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+static struct queued_ui_task {
 	obs_task_t task;
 	void *param;
 } ui_queue[256];
@@ -168,7 +169,7 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 	}
 	pthread_mutex_lock(&ui_mu);
 	if (ui_queued < (int)(sizeof(ui_queue) / sizeof(*ui_queue)))
-		ui_queue[ui_queued++] = (typeof(ui_queue[0])){task, param};
+		ui_queue[ui_queued++] = (struct queued_ui_task){task, param};
 	pthread_mutex_unlock(&ui_mu);
 	(void)wait;
 }
@@ -180,7 +181,7 @@ static void pump_ui(void)
 			pthread_mutex_unlock(&ui_mu);
 			return;
 		}
-		typeof(ui_queue[0]) t = ui_queue[0];
+		struct queued_ui_task t = ui_queue[0];
 		memmove(ui_queue, ui_queue + 1, sizeof(ui_queue[0]) * (size_t)--ui_queued);
 		pthread_mutex_unlock(&ui_mu);
 		t.task(t.param);
@@ -389,7 +390,7 @@ static uint64_t next_tick_done(void)
 	tick_done.armed = true;
 	uint64_t want = tick_done.done + 1;
 	struct timespec dl;
-	clock_gettime(CLOCK_REALTIME, &dl);
+	timespec_get(&dl, TIME_UTC);
 	dl.tv_sec += 1;
 	while (tick_done.done < want)
 		if (pthread_cond_timedwait(&tick_done.cv, &tick_done.mu, &dl) != 0)

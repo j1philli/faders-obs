@@ -28,8 +28,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include "test-process.h"
 #include "panel-model.h"
-#include <unistd.h>
 
 // ── Stand-ins for OBS's audio capture kinds (they only need the id and the audio flag) ────
 static const char *fake_name(void *u) { return "Fake capture"; }
@@ -65,7 +65,7 @@ static void call(const char *proc, calldata_t *cd)
 
 static pthread_t ui_thread;
 static pthread_mutex_t ui_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+static struct queued_ui_task {
 	obs_task_t task;
 	void *param;
 } ui_queue[256];
@@ -78,7 +78,7 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 	}
 	pthread_mutex_lock(&ui_mu);
 	if (ui_queued < (int)(sizeof(ui_queue) / sizeof(*ui_queue)))
-		ui_queue[ui_queued++] = (typeof(ui_queue[0])){task, param};
+		ui_queue[ui_queued++] = (struct queued_ui_task){task, param};
 	pthread_mutex_unlock(&ui_mu);
 	(void)wait;
 }
@@ -90,7 +90,7 @@ static void pump_ui(void)
 			pthread_mutex_unlock(&ui_mu);
 			return;
 		}
-		typeof(ui_queue[0]) t = ui_queue[0];
+		struct queued_ui_task t = ui_queue[0];
 		memmove(ui_queue, ui_queue + 1, sizeof(ui_queue[0]) * (size_t)--ui_queued);
 		pthread_mutex_unlock(&ui_mu);
 		t.task(t.param);

@@ -11,3 +11,4 @@ faders-obs-*.pkg
 faders-obs-*.exe
 build-qt/
 build-win-msvc/
+build-win-tests/
