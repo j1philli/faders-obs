@@ -1,54 +1,8 @@
-# Faders wire protocol (v1)
+# Faders wire protocol
 
-All binary fields little-endian. One binary WebSocket message = one chunk (500 ms of every stem).
-
-```
-offset size field
-0      1    version      (1)
-1      1    stemCount    number of stems in this chunk
-2      4    seq          u32, increments by 1 per chunk
-6      8    tsMs         f64, stream clock of the chunk's first sample
-14     2    frameMs      u16, Opus frame duration (20)
-16     ...  per stem:    u8 stemId
-                         u16 nFrames (0 = this stem is silent for the whole chunk; nothing follows)
-                         nFrames × (u16 len, len bytes raw Opus packet)
-```
-
-Opus packets are 48 kHz stereo.
-
-Stems are identified by `stemId`. The plugin tells the hub what they are with a `stems` message before its first
-chunk. A connection that sends audio without ever sending `stems` is taken for a plugin before 0.4.0 (below); one whose `stems` message was invalid has its chunks dropped until it sends a valid one. For plain layouts, names must differ ignoring case after removing C0 controls, trimming whitespace and limiting to 24 UTF-16 units. See [per-platform faders](PROTOCOL-SPLIT.md) for the tagged layout and audience rules. A stem with `nFrames = 0` counts as present and silent, so
-a player never waits for it (the plugin skips encoding any stem whose chunk peaks below −60 dBFS).
-
-Text (JSON) control messages:
-
-| Direction        | Message                                                          | Meaning                                                       |
-|------------------|------------------------------------------------------------------|---------------------------------------------------------------|
-| plugin → hub     | `{"type":"stems","stems":[{"id":0,"name":"Voice"},…,{"id":3,"name":"Everything else","rest":true}]}` | The stem list: sent on connect and whenever it changes. Ids are stable while the config is unchanged; `rest` marks the residual ("everything not in another stem"). ≤ 16 stems, names ≤ 24 chars, at most one untagged `rest`. |
-| plugin → hub     | `{"type":"status","streamAudio":"ok","track":1,"mixMismatch":"Mic"}` | Plugin self-checks: the track OBS streams is silent (`"silent"`), or a source is sent to Faders but isn't in the stream (`mixMismatch`, the source name; absent when fine). |
-| hub → plugin     | `{"type":"listeners","n":3,"lastSeq":3592561728}` | listener count; plugin pauses uplink at 0. `lastSeq`: the newest chunk the hub holds (-1: none, e.g. its object hibernated while nobody listened). Resuming after a pause, the plugin sends the chunks after it (all it holds when -1, absent, or not one of its own) |
-| hub → plugin     | `{"type":"quality","kbps":192,"maxStems":4}`                     | kbps per stem and how many stems the plan allows (not counting the `rest` stem); plan-capped. Default 128 / 3. The hub enforces `maxStems` itself (below). |
-| hub → plugin     | `{"type":"update","latest":"0.3.0"}`                             | a newer plugin release is published                           |
-| hub → plugin     | `{"type":"hello","channel":"Josh","plan":"free","limit":25,"twitch":true,"youtube":false}` | on connect and when plan, limit or linked platforms change. Reports who the key belongs to (display name, ≤ 60 chars), the plan (`free`, `pro` or `studio`), how many listeners it allows (`null`: no limit; otherwise the plan's: 25, 1,000 or 1,500) and which platforms are linked. Tools → Faders shows "Connected as …"; plugins before 0.4.0 ignore it |
-| hub → listener   | `{"type":"stems","stems":[…],"seq":412}`                         | the channel's stem list, for chunks from `seq` on: before `backlog`, and again whenever it changes |
-| hub → plugin     | `{"type":"fader-names","names":{"voice":"Mic","game":"Game","music":"Music"}}` | the portal's track names; plugins before 0.4.0 show them in OBS, 0.4.0+ ignore them |
-| hub → listener   | `{"type":"fader-names","names":{…}}`                             | the first three stems by position, for extensions before 0.3 (they only know ids 0-2); before `backlog` and whenever the stems change An extension that has had no `stems` message on its connection (a hub from before it) uses this instead: the three tracks, labelled with these names, with levels saved as voice/game/music. |
-| hub → listener   | `{"type":"backlog","count":120}`                                 | next `count` binary chunks are history                        |
-| hub → listener   | `{"type":"live"}`                                                | following chunks are live                                     |
-| hub → plugin | `{"type":"stems-result","accepted":false}` | Sent on rejection and again with `true` on recovery. A plugin may continue after a valid announcement without waiting for a response. |
-
-**The stem allowance is enforced by the hub.** The plugin is told `maxStems` and keeps to it, but the hub does not rely on that: the list listeners get is the announced one cut to the first `maxStems` stems plus the `rest` stem, and every chunk is checked (well-formed, see Chunks) and forwarded with only the stems in that list. A chunk that is malformed, or carries nothing in the list, is dropped. When the allowance changes mid-stream (a plan change, pushed by faders-web) the list is cut, or grows back to what the plugin announced, at once.
-
-**Every chunk keeps the list it was sent under.** Listeners play seconds behind what they receive (the sync delay, up to 45 s), so a `stems` message says which chunk it starts at (`seq`), and a listener joining gets each list still in use by the backlog just ahead of its first chunk, in order. A player ties each chunk to its list on arrival: levels are applied by the name the audio was sent under, and the panel shows the list of what is playing. A `stems` message with a `seq` at or below an earlier one replaces everything from there (a new stream clock).
-
-**Plugins before 0.4.0** never send `stems`: they send ids 0, 1 and 2 (voice, game, music). The hub notices a connection whose first chunk arrives without an announcement and derives the list itself, `[{id:0,name:<voice>},{id:1,name:<game>},{id:2,name:<music>}]` from the portal's track names (`channels.fader_names`, default Voice/Game/Music), so current extensions see named faders. Renaming in the portal relabels them live. A 0.4.0+ plugin always announces before its first chunk on the same socket, so it is never mistaken for one.
-
-Plugins ignore fields they don't know (they look for `"kbps"`, `"latest"`, `"n"` by name), so new fields
-are safe to add.
-
-The hub validates chunk framing and retains up to 60 seconds per channel subject to byte budgets. It filters stems by allowance and audience without decoding or changing the retained Opus packets. A backward sequence jump of more than 240 chunks starts a new clock. Overlapping reconnect backlogs keep the current clock.
-
-**Dedicated capacity (Studio) changes nothing on the wire.** A Studio channel's plugin connects to the same `/ingest`, and its listeners to the same `/listen/<channel>`: the Worker sends them to the channel's origin and relay objects, and every message above is the same. When a plan change moves a live stream onto or off dedicated capacity, the hub closes the plugin's socket with **4012** and its listeners' with **4013** ("stream moved"); both reconnect, as they do after any close they don't know, and land where the stream now runs.
+The [shared specification](https://github.com/j1philli/faders-protocol/blob/main/PROTOCOL.md) lives in
+[faders-protocol](https://github.com/j1philli/faders-protocol). Run `bash scripts/ci/sync-protocol.sh`
+to fetch the latest version. See `.protocol/PROTOCOL.md` for the exact revision under test.
 
 ## Everything else
 

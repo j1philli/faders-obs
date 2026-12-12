@@ -10,7 +10,7 @@
  */
 // faders-split-unit <golden dir>: the split fader's model on its own (src/split.c, no OBS): who may
 // tick it, what it holds, when it is on, the track warnings, and the stems and status JSON against
-// golden files (test/split/). One PASS/FAIL line per check; exits non-zero if any fails.
+// golden files (.protocol/fixtures/). One PASS/FAIL line per check; exits non-zero if any fails.
 #include "../src/placement.c"
 #include "../src/split.c"
 
@@ -321,7 +321,7 @@ static void held(void)
 
 int main(int argc, char **argv)
 {
-	golden_dir = argc > 1 ? argv[1] : "test/split";
+	golden_dir = argc > 1 ? argv[1] : ".protocol/fixtures";
 	gate();
 	held();
 	upgrade();

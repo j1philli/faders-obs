@@ -227,7 +227,9 @@ set_tests_properties(place-race PROPERTIES TIMEOUT 30)
 add_executable(faders-uplink-timeline test/uplink-timeline.c src/fader-settings.c src/names.c src/split.c src/placement.c src/logring.c)
 target_include_directories(faders-uplink-timeline PRIVATE ${OBS_INCLUDES} "${CMAKE_SOURCE_DIR}/src" "${OPUS_ROOT}/include")
 target_link_libraries(faders-uplink-timeline PRIVATE Threads::Threads)
-target_compile_definitions(faders-uplink-timeline PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/test/split/name-pairs.tsv" FDR_VERSION_STR="${PROJECT_VERSION}")
+target_compile_definitions(faders-uplink-timeline PRIVATE
+    FDR_CHUNK_FIXTURE="${CMAKE_SOURCE_DIR}/.protocol/fixtures/chunk-v1.bin"
+    FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/.protocol/fixtures/name-pairs.tsv" FDR_VERSION_STR="${PROJECT_VERSION}")
 if(APPLE)
   target_link_options(faders-uplink-timeline PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
   target_link_libraries(faders-uplink-timeline PRIVATE "-framework libobs" "${OPUS_ROOT}/lib/libopus.a")
@@ -279,7 +281,7 @@ add_dependencies(faders-identity faders)
 # Fader names as a rename is checked, and the plan that opens a fader (src/names.c, no OBS).
 add_executable(faders-names-test test/names-test.c src/names.c)
 target_include_directories(faders-names-test PRIVATE "${CMAKE_SOURCE_DIR}/src")
-target_compile_definitions(faders-names-test PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/test/split/name-pairs.tsv")
+target_compile_definitions(faders-names-test PRIVATE FDR_NAME_FIXTURE="${CMAKE_SOURCE_DIR}/.protocol/fixtures/name-pairs.tsv")
 add_test(NAME names COMMAND faders-names-test)
 
 # What Tools → Faders' window reads and does, through the real plugin (test/panel.c, headless).
@@ -343,9 +345,9 @@ foreach(scenario model legacy duplicate validate capacity sharkey2 refresh cance
 endforeach()
 
 # The split fader ("Two sources: one per platform"), no OBS (src/split.c): who may tick it, what it
-# holds, when it is on, the track warnings, and the stems/status JSON against test/split/ goldens.
+# holds, when it is on, the track warnings, and the stems/status JSON against .protocol/fixtures/ goldens.
 add_executable(faders-split-unit test/split-unit.c)
-add_test(NAME split-unit COMMAND faders-split-unit "${CMAKE_SOURCE_DIR}/test/split")
+add_test(NAME split-unit COMMAND faders-split-unit "${CMAKE_SOURCE_DIR}/.protocol/fixtures")
 
 # The split fader through the real plugin: Tools → Faders' checkbox, lists, track and status lines,
 # gating by plan and platforms, save/load/duplicate, downgrade and upgrade (test/split.c, no hub).

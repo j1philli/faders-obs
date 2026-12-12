@@ -17,6 +17,7 @@ OBS_INTEL_SHA256="${OBS_INTEL_SHA256:-f8d8afe3dffdc86efa0698c02ff0c997866bac3e62
 OPUS_VERSION="1.5.2"
 OPUS_SHA256="65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
 cd "$(dirname "$0")/.."
+bash scripts/ci/sync-protocol.sh --ensure
 mkdir -p .deps && cd .deps
 
 fetch_obs() { # <dmg flavour> <destination> <sha256>

@@ -1,4 +1,5 @@
-# Byte-for-byte protocol and debug report fixtures, including on autocrlf checkouts.
+# Byte-for-byte debug report fixtures, including on autocrlf checkouts.
 test/report/*.md text eol=lf
-test/split/*.json text eol=lf
-test/split/*.tsv text eol=lf
+
+# Git Bash runs the same protocol bootstrap on native Windows.
+scripts/ci/sync-protocol.sh text eol=lf

@@ -172,7 +172,7 @@ The signed `main` builds become a draft GitHub release, which is published by ha
 
 ### Windows x64
 
-From an x64 Developer PowerShell with clang-cl, Ninja and CMake 3.24+ on PATH,
+From an x64 Developer PowerShell with Git for Windows, clang-cl, Ninja and CMake 3.24+ on PATH,
 run the dependency step once. For the UI suite, point `-QtTestRoot` at an
 official Qt 6.11.1 MSVC x64 installation with Qt Test and the offscreen plugin.
 OBS's bundled Qt builds the plugin but does not include Qt Test.
@@ -210,14 +210,19 @@ On Windows this same command also checks that a connection can sit idle for
 Run it on Windows before releasing a transport change. To include the idle
 check on macOS, append `--idle`.
 
-The hub and plugin both read the name pairs in `test/split/name-pairs.tsv`.
+The hub and plugin both read the name pairs in `.protocol/fixtures/name-pairs.tsv`.
 When updating Unicode, regenerate the locale-independent lowercase table with
 the hub's pinned Node version using `node scripts/lowercase.mjs > src/lowercase.inc`.
 Run the timeline test and the cross-repository protocol check after an update.
 
-The shared [wire protocol](PROTOCOL.md) and [split rules](PROTOCOL-SPLIT.md)
-are maintained in the Faders repo. Run `bash scripts/ci/check-protocol.sh ../faders-obs`
-from that repo to compare the documents and native fixtures.
+The [wire protocol](PROTOCOL.md), [split rules](PROTOCOL-SPLIT.md) and test vectors live in
+[faders-protocol](https://github.com/j1philli/faders-protocol). CI fetches the latest
+`main` on every build and records the commit in `.protocol/REVISION`. Run
+`bash scripts/ci/sync-protocol.sh` to refresh locally, or pass a full commit SHA
+to replay a build. Local build helpers fetch missing files and reuse the snapshot.
+Run sync before running CTest directly on a fresh checkout. The installed plugin
+never downloads this data. The timeline test compares the production serializer's
+output byte for byte with the shared audio chunk.
 
 `test/mock-hub.mjs` is a small stand-in for the Faders hub (same protocol, see `PROTOCOL.md`):
 

@@ -542,8 +542,35 @@ static void check_ring(void)
 	bfree(r);
 }
 
+// Exercise the production serializer with deterministic packets, independently of libopus.
+static void check_wire_chunk(void)
+{
+	struct fdr_uplink *u = bzalloc(sizeof(*u));
+	u->seq0 = 1000;
+	u->chunk_stems = 2;
+	u->chunk_peak[0] = 0.5f;
+	const uint8_t packet[] = {0xfc, 0xff, 0xfe};
+	for (int f = 0; f < FRAMES_PER_CHUNK; f++) {
+		memcpy(u->packets[0][f], packet, sizeof(packet));
+		u->packet_len[0][f] = sizeof(packet);
+	}
+	finish_chunk(u);
+	struct chunk *chunk = &u->backlog[0];
+	FILE *file = fopen(FDR_CHUNK_FIXTURE, "rb");
+	uint8_t *expected = bmalloc(chunk->len + 1);
+	size_t n = file ? fread(expected, 1, chunk->len + 1, file) : 0;
+	bool matches = file && !ferror(file) && n == chunk->len && !memcmp(expected, chunk->data, n);
+	if (file)
+		fclose(file);
+	result(matches, "serialized chunk matches faders-protocol", "%zu bytes", n);
+	bfree(expected);
+	bfree(chunk->data);
+	bfree(u);
+}
+
 int main(void)
 {
+	check_wire_chunk();
 	check_ring();
 	if (!obs_startup("en-US", NULL, NULL))
 		return 1;

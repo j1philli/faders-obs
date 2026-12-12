@@ -9,10 +9,12 @@
 // --rest-audible: the "Everything else" stem must carry audio (the headless host puts a source on
 //   the streamed track only); otherwise it may be silent (0 frames) or absent.
 // Exits non-zero on failure (used by CI).
+import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 const { values: args } = parseArgs({
   options: {
+    capture: { type: "string" }, // save a live announcement and audio for player replay
     server: { type: "string", default: "ws://localhost:8787" },
     channel: { type: "string" },
     seconds: { type: "string", default: "20" },
@@ -27,6 +29,7 @@ const seconds = Number(args.seconds);
 const expectStems = Number(args.stems);
 const chunks = [];
 let phase = "live";
+let announcement;
 let announced = null;
 let stemsBeforeAudio = false;
 const ws = new WebSocket(`${args.server}/listen/${args.channel}`);
@@ -37,6 +40,7 @@ ws.onmessage = (ev) => {
     if (m.type === "backlog" || m.type === "live") phase = m.type;
     if (m.type === "stems") {
       announced = m.stems;
+      if (args.capture) announcement = m;
       if (chunks.length === 0) stemsBeforeAudio = true;
     }
     return;
@@ -58,6 +62,10 @@ ws.onmessage = (ev) => {
       off += 2 + len;
     }
     stems.push({ id, frames, bytes, mono });
+  }
+  if (args.capture && announcement && stems[0]?.frames === 25) {
+    writeFileSync(args.capture, JSON.stringify({ announcement, chunk: Buffer.from(ev.data).toString("base64") }));
+    args.capture = undefined;
   }
   chunks.push({ seq: v.getUint32(2, true), size: ev.data.byteLength, parsedAll: off === ev.data.byteLength, stems });
 };

@@ -11,6 +11,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Git for Windows supplies Bash. Fetch the exact same bytes as the macOS and hub jobs.
+$GitRoot = Split-Path (Split-Path (Get-Command git.exe).Source)
+$GitBash = Join-Path $GitRoot 'bin\bash.exe'
+if (!(Test-Path $GitBash)) { throw 'Install Git for Windows to fetch the protocol fixtures.' }
+Push-Location $Repo
+try {
+    & $GitBash scripts/ci/sync-protocol.sh --ensure
+    if ($LASTEXITCODE) { throw 'Fetching the shared Faders protocol failed' }
+} finally {
+    Pop-Location
+}
 # Windows PowerShell 5.1 can leave PSScriptRoot empty in parameter defaults.
 if (!$Deps) { $Deps = Join-Path $Repo '.deps' }
 if (!$BuildRoot) { $BuildRoot = Join-Path $Repo 'build-win-tests' }
