@@ -15,6 +15,7 @@
 #include "review.hpp"
 #include "palette.hpp"
 #include "dragdrop.hpp"
+#include "meter.hpp"
 
 extern "C" {
 #include "../names.h"
@@ -417,6 +418,20 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 
 	applyTheme();
 
+	// Meters: polled at meter rate while the window shows (never per audio callback); only the
+	// chips on screen are metered, worked out again a moment after anything moves.
+	meterTimer_ = new QTimer(this);
+	meterTimer_->setInterval(METER_INTERVAL_MS);
+	connect(meterTimer_, &QTimer::timeout, this, &Window::pollMeters);
+	watchTimer_ = new QTimer(this);
+	watchTimer_->setSingleShot(true);
+	watchTimer_->setInterval(80);
+	connect(watchTimer_, &QTimer::timeout, this, &Window::updateWatched);
+	connect(lanesScroll_->verticalScrollBar(), &QScrollBar::valueChanged, watchTimer_, qOverload<>(&QTimer::start));
+	connect(rest_, &Lane::expandedChanged, watchTimer_, qOverload<>(&QTimer::start));
+	connect(rest_, &Lane::visibilityChanged, watchTimer_, qOverload<>(&QTimer::start));
+	connect(lockedToggle_, &QToolButton::clicked, watchTimer_, qOverload<>(&QTimer::start));
+
 	// The plugin says when something changed; many changes at once are read once.
 	refreshTimer_ = new QTimer(this);
 	refreshTimer_->setSingleShot(true);
@@ -437,6 +452,14 @@ void Window::applyTheme()
 void Window::changeEvent(QEvent *event)
 {
 	QWidget::changeEvent(event);
+	if (event->type() == QEvent::WindowStateChange && meterTimer_) {
+		if (isMinimized())
+			stopMeters(); // not every platform hides a minimized window
+		else if (isVisible() && !meterTimer_->isActive()) {
+			meterTimer_->start();
+			watchTimer_->start();
+		}
+	}
 	if (event->type() == QEvent::PaletteChange && !inThemeChange_) {
 		inThemeChange_ = true;
 		applyTheme();
@@ -553,6 +576,8 @@ void Window::refresh()
 	review_->setSources(snap_);
 	if (!focusedChip.isEmpty())
 		focusChip(focusedChip);
+	if (isVisible())
+		watchTimer_->start(); // chips came and went
 	QStringList still;
 	for (const auto &u : selected_)
 		if (snap_.find(u))
@@ -759,6 +784,8 @@ void Window::applyLanes()
 			if (dragging_ || autoScrollY_ >= 0)
 				movedUnderDrag_ = true;
 		});
+		connect(l, &Lane::expandedChanged, watchTimer_, qOverload<>(&QTimer::start));
+		connect(l, &Lane::visibilityChanged, watchTimer_, qOverload<>(&QTimer::start));
 		connect(l, &Lane::dragHover, this, [this](const QPoint &global) { autoScrollAt(lanesScroll_->viewport()->mapFromGlobal(global)); });
 		connect(l, &Lane::dragLeftLane, this, &Window::stopAutoScroll);
 		lanes_.push_back(l);
@@ -917,6 +944,7 @@ void Window::setFaders(const QStringList &names)
 
 void Window::showReview()
 {
+	watchTimer_->start(); // the lanes go out of view: their chips aren't metered
 	review_->setSources(snap_);
 	review_->setConfirmation(QString(), false); // a confirmation from the lanes would be stale here
 	pages_->setCurrentWidget(review_);
@@ -924,6 +952,7 @@ void Window::showReview()
 
 void Window::showLanes()
 {
+	watchTimer_->start();
 	pages_->setCurrentIndex(0);
 }
 
@@ -1166,6 +1195,7 @@ void Window::focusChip(const QString &uuid)
 			lockedToggle_->setText(QStringLiteral("▾"));
 		}
 		c->setFocus(Qt::OtherFocusReason);
+		watchTimer_->start();
 		return;
 	}
 }
@@ -1620,19 +1650,99 @@ void Window::moveEvent(QMoveEvent *event)
 void Window::resizeEvent(QResizeEvent *event)
 {
 	QWidget::resizeEvent(event);
+	if (watchTimer_)
+		watchTimer_->start(); // more or fewer chips fit
 	emit stateChanged();
 }
 
 void Window::showEvent(QShowEvent *event)
 {
 	QWidget::showEvent(event);
+	meterTimer_->start();
+	watchTimer_->start();
 	emit stateChanged();
 }
 
 void Window::hideEvent(QHideEvent *event)
 {
 	QWidget::hideEvent(event);
+	stopMeters();
 	emit stateChanged();
+}
+
+// Hidden or minimized: no polling and no source meters (each volmeter costs a little audio-thread
+// work), and no old levels when it comes back.
+void Window::stopMeters()
+{
+	meterTimer_->stop();
+	watchTimer_->stop();
+	if (!watched_.isEmpty()) {
+		watched_.clear();
+		backend_->watchSources({});
+	}
+	for (int i = -1; i < int(lanes_.size()); i++)
+		lane(i)->setMeterLevel(0);
+	for (auto it = chips_.cbegin(); it != chips_.cend(); ++it)
+		if (it.value())
+			it.value()->setMeterLevel(0);
+}
+
+Window::~Window()
+{
+	if (!watched_.isEmpty())
+		backend_->watchSources({});
+}
+
+void Window::pollMeters()
+{
+	const QVector<float> lv = backend_->laneLevels();
+	const int n = int(lanes_.size());
+	// Faders first, then Everything else; nothing (not sending) lets every meter fall.
+	const bool have = lv.size() == n + 1;
+	for (int i = 0; i < n; i++) {
+		const bool shown = have && i < snap_.faders.size() && !snap_.faders[i].locked;
+		lanes_[i]->setMeterShown(shown);
+		if (shown)
+			lanes_[i]->setMeterLevel(meterStep(lanes_[i]->meterLevel(), lv[i]));
+	}
+	rest_->setMeterShown(have);
+	if (have)
+		rest_->setMeterLevel(meterStep(rest_->meterLevel(), lv[n]));
+	if (watched_.isEmpty())
+		return;
+	const QHash<QString, float> peaks = backend_->sourceLevels();
+	for (const auto &u : watched_)
+		if (Chip *c = chips_.value(u))
+			c->setMeterLevel(meterStep(c->meterLevel(), peaks.value(u, 0.0f)));
+}
+
+// The chips a person can see now: in an open lane (and an open locked group), not hidden by Show
+// all or a filter, and inside the scrolled view.
+void Window::updateWatched()
+{
+	if (!isVisible())
+		return;
+	QWidget *vp = lanesScroll_->viewport();
+	const QRect view = vp->rect();
+	QStringList now;
+	for (auto it = chips_.cbegin(); pages_->currentIndex() == 0 && !isMinimized() && it != chips_.cend(); ++it) {
+		Chip *c = it.value();
+		if (!c || !c->isVisibleTo(this) || pages_->currentIndex() != 0)
+			continue;
+		const QRect r(c->mapTo(vp, QPoint(0, 0)), c->size());
+		if (view.intersects(r))
+			now << it.key();
+	}
+	now.sort();
+	if (now == watched_)
+		return;
+	// Chips leaving the view stop showing a level.
+	for (const auto &u : watched_)
+		if (!now.contains(u))
+			if (Chip *c = chips_.value(u))
+				c->setMeterLevel(0);
+	watched_ = now;
+	backend_->watchSources(watched_);
 }
 
 } // namespace fdr

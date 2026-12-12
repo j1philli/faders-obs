@@ -27,6 +27,9 @@ public:
 	QString text() const { return text_; }
 	bool isNew() const { return new_; }
 	bool isSelected() const { return selected_; }
+	// Its source's level (0…1 on the meter scale), as a thin line along its bottom edge.
+	double meterLevel() const { return meter_; }
+	void setMeterLevel(double level);
 	void setSelected(bool on);
 	// name, NEW, whether ✕ is offered and where it plays (for the spoken name).
 	void set(const QString &text, bool isNew, bool removable, const QString &where);
@@ -66,6 +69,8 @@ private:
 	bool new_ = false, removable_ = false, hover_ = false, pressedRemove_ = false, selected_ = false;
 	QPoint pressPos_;
 	bool pressed_ = false;
+	double meter_ = 0;
+	QString meterWords_;
 };
 
 } // namespace fdr

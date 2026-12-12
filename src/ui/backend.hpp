@@ -14,7 +14,9 @@
 #pragma once
 #include "model.hpp"
 
+#include <QHash>
 #include <QObject>
+#include <QVector>
 
 namespace fdr {
 
@@ -36,6 +38,14 @@ public:
 	virtual void setKey(const QString &key) = 0;
 	virtual void setEnabled(bool on) = 0;
 	virtual void setOnlyLive(bool on) = 0;
+
+	// Meters, polled 15–20 times a second while the window shows. Each fader's peak (linear) since
+	// the last read then Everything else's; empty while nothing is sent. Never blocks.
+	virtual QVector<float> laneLevels() = 0;
+	// Meter exactly these sources (the chips on screen); none while the window is hidden.
+	virtual void watchSources(const QStringList &uuids) = 0;
+	// The watched sources' peaks since the last read.
+	virtual QHash<QString, float> sourceLevels() = 0;
 
 signals:
 	// Something the window shows changed: read snapshot() again (the window coalesces).

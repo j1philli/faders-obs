@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "mixer.h"
+#include "atomic-peak.h"
 #include "placement.h"
 #include "splitmix.h"
 #include "logring.h"
@@ -104,6 +105,10 @@ struct fdr_mixer {
 	int requested_count;
 	int max_stems; // plan allowance; faders past it fold into REST
 	int n_wire;    // faders actually sent (≤ n_faders)
+	// Meters: each layer's running peak since the window last read it (float bits), and how many
+	// layers the last tick had. Written by the audio thread, taken by the UI (no lock either way).
+	volatile long level_bits[FDR_MAX_STEMS];
+	volatile long level_n;
 	struct snapshot *snap;
 	struct fade fade;
 	obs_weak_source_t *dropped[MAX_ENTRIES];
@@ -679,6 +684,11 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		m->st.fader_sq[f] += energy(acc[f][0], acc[f][1]);
 	}
 
+	// The meters' running peaks (what each layer carries, gated and faded like the stream).
+	for (int f = 0; f <= n_wire; f++)
+		fdr_peak_raise(&m->level_bits[f], peak_of(acc[f][1], peak_of(acc[f][0], 0)));
+	os_atomic_set_long(&m->level_n, n_wire + 1);
+
 	// Interleave and hand over: faders 0..n_wire-1, then Everything else.
 	for (int f = 0; f <= n_wire; f++) {
 		for (size_t i = 0; i < FRAMES; i++) {
@@ -884,8 +894,12 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	memcpy(m->names, names, sizeof(names));
 	m->n_faders = n;
 	m->n_wire = wire;
-	if (changed || split_changed)
+	if (changed || split_changed) {
+		// Reset at publication so a late tick on the old layout cannot refill the meters.
+		for (int i = 0; i < FDR_MAX_STEMS; i++)
+			os_atomic_set_long(&m->level_bits[i], 0);
 		announce(m);
+	}
 	bool warn = snap->overflow && !m->overflow_warned;
 	m->overflow_warned = m->overflow_warned || snap->overflow;
 	pthread_mutex_unlock(&m->mu);
@@ -1229,6 +1243,20 @@ static int cmp_u64(const void *a, const void *b)
 {
 	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
 	return x < y ? -1 : x > y;
+}
+
+int fdr_mixer_take_levels(fdr_mixer_t *m, float *out, int max)
+{
+	if (!m)
+		return 0;
+	int n = (int)os_atomic_load_long(&m->level_n);
+	if (n > max)
+		n = max;
+	if (n > FDR_MAX_STEMS)
+		n = FDR_MAX_STEMS;
+	for (int i = 0; i < n; i++)
+		out[i] = fdr_peak_take(&m->level_bits[i]);
+	return n;
 }
 
 void fdr_mixer_stats_json(fdr_mixer_t *m, struct dstr *out)

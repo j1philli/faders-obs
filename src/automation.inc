@@ -293,6 +293,74 @@ UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)
 UI_PROC(proc_panel_set)
 
+// Meters, for the headless tests: faders_panel_levels(out json {running, levels: [{peak}]}),
+// faders_panel_watch(in "\n"-joined uuids), faders_panel_source_levels(out json {sources: [{uuid,
+// peak}]}), and faders_test_hold_lock(in ms): another thread holds the plugin's lock that long.
+static void proc_panel_levels_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	float lv[FDR_MAX_STEMS];
+	bool running;
+	int n = fdr_panel_levels(lv, FDR_MAX_STEMS, &running);
+	struct dstr json = {0};
+	dstr_printf(&json, "{\"running\":%s,\"levels\":[", running ? "true" : "false");
+	for (int i = 0; i < n; i++)
+		dstr_catf(&json, "%s{\"peak\":%.6f}", i ? "," : "", lv[i]);
+	dstr_cat(&json, "]}");
+	calldata_set_string(cd, "json", json.array);
+	dstr_free(&json);
+}
+static void proc_panel_watch_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char *list = bstrdup(calldata_string(cd, "uuids") ? calldata_string(cd, "uuids") : "");
+	const char *uuids[FDR_MAX_AUDIO_SOURCES];
+	int n = 0;
+	for (char *line = list; *list && n < FDR_MAX_AUDIO_SOURCES;) {
+		char *nl = strchr(line, '\n');
+		uuids[n++] = line;
+		if (!nl)
+			break;
+		*nl = 0;
+		line = nl + 1;
+	}
+	fdr_panel_watch(uuids, n);
+	bfree(list);
+}
+static void proc_panel_source_levels_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	const char *uuids[FDR_MAX_AUDIO_SOURCES];
+	float peaks[FDR_MAX_AUDIO_SOURCES];
+	int n = fdr_panel_source_levels(uuids, peaks, FDR_MAX_AUDIO_SOURCES);
+	struct dstr json = {0};
+	dstr_copy(&json, "{\"sources\":[");
+	for (int i = 0; i < n; i++)
+		dstr_catf(&json, "%s{\"uuid\":\"%s\",\"peak\":%.6f}", i ? "," : "", uuids[i], peaks[i]);
+	dstr_cat(&json, "]}");
+	calldata_set_string(cd, "json", json.array);
+	dstr_free(&json);
+}
+UI_PROC(proc_panel_levels)
+UI_PROC(proc_panel_watch)
+UI_PROC(proc_panel_source_levels)
+
+static void *hold_lock_thread(void *param)
+{
+	long ms = (long)(intptr_t)param;
+	pthread_mutex_lock(&uplink_mu);
+	os_sleep_ms((uint32_t)ms);
+	pthread_mutex_unlock(&uplink_mu);
+	return NULL;
+}
+static void proc_test_hold_lock(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	pthread_t t;
+	if (pthread_create(&t, NULL, hold_lock_thread, (void *)(intptr_t)calldata_int(cd, "ms")) == 0)
+		pthread_detach(t);
+}
+
 static void proc_panel_changes(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);

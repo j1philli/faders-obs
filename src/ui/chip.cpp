@@ -17,8 +17,10 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QStyle>
+#include <cmath>
 
 #include "theme.hpp"
+#include "meter.hpp"
 
 namespace fdr {
 
@@ -59,6 +61,20 @@ void Chip::set(const QString &text, bool isNew, bool removable, const QString &w
 	updateAccessibleName();
 	updateGeometry();
 	update();
+}
+
+void Chip::setMeterLevel(double level)
+{
+	if (std::abs(level - meter_) < 0.01 && !(level == 0 && meter_ != 0))
+		return; // nothing a pixel would show: no repaint
+	meter_ = level;
+	const QString words = meterWords(level);
+	if (words != meterWords_) { // 6 dB steps: not spoken 16 times a second
+		meterWords_ = words;
+		setAccessibleDescription(QStringLiteral("level %1").arg(words));
+	}
+	if (isVisible())
+		update(); // only chips on screen paint
 }
 
 void Chip::setSelected(bool on)
@@ -167,6 +183,12 @@ void Chip::paintEvent(QPaintEvent *)
 		p.setFont(tf);
 		p.drawText(tag, Qt::AlignCenter, newWord());
 		p.setFont(font());
+	}
+	if (meter_ > 0) { // the level: a 2 px line along the bottom edge, below the text
+		const qreal w = (width() - 6) * meter_;
+		p.setPen(Qt::NoPen);
+		p.setBrush(selected_ ? t.hiText : t.ok);
+		p.drawRoundedRect(QRectF(3, height() - 3, w, 2), 1, 1);
 	}
 	if (removable_) {
 		const QRect rr = removeRect().adjusted(4, 4, -4, -4);
