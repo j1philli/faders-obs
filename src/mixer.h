@@ -45,6 +45,27 @@ static inline void fdr_read_ticked_at(obs_data_t *priv, long long out[6])
 		out[t] = obs_data_get_int(priv, key);
 	}
 }
+// Writing placements while the mixer reads them. A source's placement is several private settings
+// (the ones above and split.h's FDR_PLATFORM_SETTING), and one action can write several sources and
+// the settings (track map, fader names). The mixer reads them on its own thread (a rebuild, every
+// 50 ms when something changed): it must never see half of an action, nor read an obs_data while
+// it is written (not thread-safe in libobs).
+//
+// So every write of those settings, and everything else the same action changes, goes between
+// fdr_place_begin and fdr_place_end, on one thread (nestable: an inner pair is part of the outer
+// one). Meanwhile:
+//   - a mixer rebuild on another thread doesn't wait: it keeps the source list it has and is owed
+//     (the mixer's thread does it once the action ends);
+//   - a rebuild the action itself causes (fdr_mixer_rebuild, fdr_mixer_set_faders) is owed too, not
+//     done halfway.
+// fdr_place_end (the outermost) returns true when a rebuild is owed: call fdr_mixer_rebuild then
+// (or the mixer's thread does it within 50 ms).
+// Lock order: fdr_place_begin first, before any other lock (the plugin's uplink_mu, the mixer's,
+// splitmix's, the uplink's) and never inside a libobs callback that holds libobs locks
+// (obs_enum_sources, a signal handler): a rebuild holds the placement lock while it takes those. The
+// rebuild only ever try-locks it, and the audio thread never takes it.
+void fdr_place_begin(void);
+bool fdr_place_end(void);
 // Test hook (private setting, bool): include the source even if the gate says no. Used to
 // inject a mismatch and watch the oracle drop it.
 #define FDR_FORCE_SETTING "faders_test_force"

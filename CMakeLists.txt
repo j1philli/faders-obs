@@ -198,6 +198,21 @@ else()
   target_compile_options(faders-oracle-streak PRIVATE ${CLANG_CL_SHIM})
 endif()
 
+# The mixer never reads half of a placement write (test/place-race.c): src/mixer.c compiled in, a
+# write landed halfway through a rebuild's read, rebuilds asked for halfway through a batch.
+add_executable(faders-place-race test/place-race.c src/placement.c src/split.c src/splitmix.c src/logring.c)
+target_include_directories(faders-place-race PRIVATE ${OBS_INCLUDES} "${CMAKE_SOURCE_DIR}/src")
+target_link_libraries(faders-place-race PRIVATE Threads::Threads)
+target_compile_definitions(faders-place-race PRIVATE FADERS_GRAPHICS_MODULE="${GRAPHICS_MODULE}")
+if(APPLE)
+  target_link_options(faders-place-race PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
+  target_link_libraries(faders-place-race PRIVATE "-framework libobs")
+else()
+  target_link_libraries(faders-place-race PRIVATE ${OBS_IMPORT_LIBS})
+  target_compile_options(faders-place-race PRIVATE ${CLANG_CL_SHIM})
+endif()
+add_test(NAME place-race COMMAND faders-place-race)
+
 # A stem layout change keeps every stem on the same timeline (test/uplink-timeline.c): the real
 # uplink compiled in, no thread, no clock, no network; chunks decoded with libopus.
 add_executable(faders-uplink-timeline test/uplink-timeline.c src/fader-settings.c src/names.c src/split.c src/placement.c src/logring.c)

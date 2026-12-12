@@ -41,8 +41,9 @@ void fdr_splitmix_set_stream_track(fdr_splitmix_t *s, int stream_track);
 bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wire);
 // Whether the mixer leaves this source out of its faders (it then plays in Twitch's Everything
 // else): the split fader's YouTube source, and anything else saved on the split fader besides its
-// Twitch source. Mixer lock held.
-bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src);
+// Twitch source. saved and platform_tag: its placement settings, as the mixer read them (one read,
+// mixer.h). Mixer lock held.
+bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src, const char *saved, const char *platform_tag);
 // Whether a source saved on `saved_fader` with this platform tag is one of the split fader's own
 // (split.h's fdr_split_held: a track's box never takes it). Mixer lock held.
 bool fdr_splitmix_holds(fdr_splitmix_t *s, const char *saved_fader, const char *platform_tag);
