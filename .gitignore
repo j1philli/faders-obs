@@ -12,3 +12,7 @@ faders-obs-*.exe
 build-qt/
 build-win-msvc/
 build-win-tests/
+
+# Materialized wire contract (scripts/ci/sync-protocol.sh)
+/.protocol/
+/.protocol-fetch.*/

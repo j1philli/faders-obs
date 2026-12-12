@@ -358,7 +358,7 @@ static void send_stems(struct fdr_uplink *u)
 	pthread_mutex_unlock(&u->mu);
 	if (!send || n < 1)
 		return;
-	// Without a split this is exactly the message from before it (test/split/stems-off.json).
+	// Without a split this is exactly the message from before it (.protocol/fixtures/stems-off.json).
 	char text[MAX_STEMS * (FDR_STEM_NAME_MAX * 2 + 96) + 64];
 	struct dstr msg = {0};
 	if (fdr_stems_json(text, sizeof(text), stems, n))

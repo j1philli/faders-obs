@@ -16,6 +16,7 @@ if [ ! -x /usr/lib/llvm-20/bin/lld-link ] || ! command -v bsdtar >/dev/null; the
   apt-get update -qq
   apt-get install -y -qq --no-install-recommends clang-20 lld-20 llvm-20 cmake ninja-build git curl unzip libarchive-tools ca-certificates python3 nsis >/dev/null
 fi
+bash scripts/ci/sync-protocol.sh
 export LLVM_BIN=/usr/lib/llvm-20/bin
 sign=()
 if [ -n "${AZURE_SIGNING_ACCOUNT:-}" ]; then

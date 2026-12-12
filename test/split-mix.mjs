@@ -21,7 +21,7 @@ const root = resolve(import.meta.dirname, "..");
 const temp = await mkdtemp(`${tmpdir()}/faders-split-mix-`);
 const basePort = Number(process.env.FADERS_SPLIT_MIX_PORT || 18795);
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
-const golden = async (name) => (await readFile(resolve(root, "test/split", name), "utf8")).trim();
+const golden = async (name) => (await readFile(resolve(root, ".protocol/fixtures", name), "utf8")).trim();
 let failures = 0;
 const check = (ok, name, detail) => {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name.padEnd(56)} ${detail ?? ""}`);

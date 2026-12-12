@@ -6,6 +6,7 @@
 # Run scripts/fetch-deps.sh first.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash scripts/ci/sync-protocol.sh --ensure
 
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build build --config Release
