@@ -15,6 +15,7 @@
 #pragma once
 #include "model.hpp"
 
+#include <QTreeView>
 #include <QWidget>
 
 class QComboBox;
@@ -22,12 +23,25 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSortFilterProxyModel;
-class QTreeView;
 class QAbstractItemView;
 
 namespace fdr {
 
 class SourcesModel;
+
+class SourcesView : public QTreeView {
+	Q_OBJECT
+
+public:
+	using QTreeView::QTreeView;
+
+signals:
+	void dragStarted();
+	void dragFinished();
+
+protected:
+	void startDrag(Qt::DropActions supported) override;
+};
 
 class SourcesPalette : public QWidget {
 	Q_OBJECT
@@ -47,6 +61,8 @@ public:
 signals:
 	void moveMenuRequested(const QStringList &uuids, const QPoint &globalPos);
 	void selectionChanged();
+	void dragStarted();
+	void dragFinished();
 
 private:
 	void applyFilter();
