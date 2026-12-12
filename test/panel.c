@@ -900,7 +900,28 @@ static void scenario_boxes(void)
 	track_row(b, &bvia, &state, &blane);
 	result(!*track_fader(6) && !bvia && blane == 2 && !strcmp(saved_of(b), "Music") && !strcmp(mixer_of("Cam B"), "Music"),
 	       "boxes 24 removing a member from OBS retires the box even with the window closed", "via %d lane %d", bvia, blane);
+	// Undo can't resurrect a box that lost one of its members since it broke.
+	obs_source_t *other = make("ffmpeg_source", "Other");
+	obs_source_set_audio_mixers(other, 0x20);
+	ok = move_track(6, "f:Voice") && move(other, "f:Music");
+	snprintf(journal, sizeof(journal), "%s", undo);
+	drop(other);
+	pump_for(300);
+	undone = restore(journal);
+	result(ok && !undone && *error && !*track_fader(6) && !strcmp(saved_of(b), "Voice"),
+	       "boxes 25 no partial box on Undo after a member disappeared", "undone %d, track %s, B %s", undone, track_fader(6), saved_of(b));
+
+	// An OBS collection switch is teardown, not someone removing sources from a box.
+	ok = move_track(6, "f:Music");
+	calldata_t event = {0};
+	calldata_set_int(&event, "event", OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGING);
+	call("faders_frontend_event", &event);
 	drop(b);
+	pump_for(300);
+	calldata_set_int(&event, "event", OBS_FRONTEND_EVENT_SCENE_COLLECTION_CHANGED);
+	call("faders_frontend_event", &event);
+	calldata_free(&event);
+	result(ok && !strcmp(track_fader(6), "Music"), "boxes 26 collection teardown keeps track placements", "track %s", track_fader(6));
 	drop(duet);
 	drop(mic);
 	drop(spotify);

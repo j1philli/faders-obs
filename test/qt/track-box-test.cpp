@@ -360,6 +360,18 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
 	}
 
+	void changedMembershipDuringConfirmationCancelsMove()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QTimer::singleShot(0, &w, [&] { b.byName(QStringLiteral("Mic"))->tracks = 1; });
+		DialogAnswer yes(QStringLiteral("Move"));
+		QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
+		QVERIFY(yes.shown && !b.moves && b.trackFaders[2].isEmpty());
+	}
+
 	void overlappingTracksCannotBePlacedTogether()
 	{
 		FakeBackend b;
