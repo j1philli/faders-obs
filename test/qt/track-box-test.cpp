@@ -293,6 +293,70 @@ private slots:
 		QVERIFY2(yes.text.contains(QStringLiteral("and 4 more")) && !yes.text.contains(QStringLiteral("Cam 11")), qPrintable(yes.text));
 	}
 
+	// A fader renamed by a script (not the window): Undo still puts the source back on it, renamed.
+	void undoFollowsAScriptsRename()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Mic")}, QStringLiteral("f:Game")));
+		QString error;
+		QVERIFY(b.setFaders({QStringLiteral("Dialogue"), QStringLiteral("Game"), QStringLiteral("Music")}, &error));
+		w.refresh();
+		QVERIFY(w.undo());
+		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Dialogue"));
+	}
+
+	// Undo never puts a source back onto a fader split since (Fable): that move is forgotten.
+	void splittingAFaderForgetsMovesOntoIt()
+	{
+		FakeBackend b;
+		basic(b);
+		b.add(QStringLiteral("Duet"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"));
+		b.add(QStringLiteral("Band"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"));
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Band")}, QStringLiteral("f:Voice")));
+		QString error;
+		QVERIFY(b.setSplit(QStringLiteral("Music"), true, &error));
+		w.refresh();
+		QVERIFY(!w.undo());
+		QCOMPARE(b.byName(QStringLiteral("Band"))->fader, QStringLiteral("Voice"));
+	}
+
+	// A source put in Everything else is placed: a track taking it asks first, as from a fader (Fable).
+	void aTrackTakingFromEverythingElseAsks()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		QVERIFY(w.moveSources({uuid(b, "Mic")}, QStringLiteral("x:rest")));
+		DialogAnswer no(QStringLiteral("Cancel"));
+		QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
+		QVERIFY2(no.shown && no.text.contains(QStringLiteral("Mic")) && no.text.contains(QStringLiteral("Everything else")), qPrintable(no.text));
+		QVERIFY(b.trackFaders[2].isEmpty());
+	}
+
+	// Unticking "Two sources" moves only the split's chosen YouTube source, as the plugin does; a
+	// duplicate keeps its place and tag (a leftover, holding nothing).
+	void splitOffMovesOnlyItsChosenSources()
+	{
+		FakeBackend b;
+		b.add(QStringLiteral("Tw"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("twitch"));
+		b.add(QStringLiteral("Yt"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("youtube"));
+		b.add(QStringLiteral("Yt copy"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("youtube"));
+		b.splitFader = QStringLiteral("Music");
+		QString error;
+		QVERIFY(b.setSplit(QStringLiteral("Music"), false, &error));
+		QCOMPARE(b.byName(QStringLiteral("Tw"))->fader, QStringLiteral("Music"));
+		QVERIFY(b.byName(QStringLiteral("Tw"))->platform.isEmpty());
+		QVERIFY(b.byName(QStringLiteral("Yt"))->fader.isEmpty());
+		QCOMPARE(b.byName(QStringLiteral("Yt copy"))->fader, QStringLiteral("Music"));
+		QCOMPARE(b.byName(QStringLiteral("Yt copy"))->platform, QStringLiteral("youtube"));
+	}
+
 	void thereIsNoNew()
 	{
 		FakeBackend b;

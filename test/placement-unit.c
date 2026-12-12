@@ -163,6 +163,13 @@ static void tracks(void)
 	const struct fdr_place_source later = {FDR_SAVED_FADER, "Voice", 25, 0x14, false}, latest = {FDR_SAVED_FADER, "Voice", 50, 0x3f, false};
 	result(fdr_place_track_of(&l, &map, &later) == 5 && fdr_place_track_of(&l, &map, &latest) == 0, "tracks: a source placed after a track went on is out of its box",
 	       "%d %d", fdr_place_track_of(&l, &map, &later), fdr_place_track_of(&l, &map, &latest));
+	// Ticking a track for a source in OBS is an action too (Josh: one ticked later joins): ticked for
+	// Track 3 (at 60) after it was placed (50), Track 3's box takes it again. A stamp for a track
+	// it isn't ticked for counts for nothing.
+	const struct fdr_place_source reticked = {FDR_SAVED_FADER, "Voice", 50, 0x3f, false, {0, 0, 60, 0, 0, 0}};
+	const struct fdr_place_source unticked = {FDR_SAVED_FADER, "Voice", 50, 0x3b, false, {0, 0, 60, 0, 0, 0}};
+	result(fdr_place_track_of(&l, &map, &reticked) == 3 && fdr_place_track_of(&l, &map, &unticked) == 0, "tracks: ticked for a track after being placed: in its box again",
+	       "%d %d", fdr_place_track_of(&l, &map, &reticked), fdr_place_track_of(&l, &map, &unticked));
 	// Placed at the same moment (stamps equal): in the box. Equal tracks: the lower-numbered.
 	struct fdr_track_map same = {{"Voice", "Game", NULL, NULL, NULL, NULL}, {7, 7, 0, 0, 0, 0}};
 	const struct fdr_place_source at7 = {FDR_SAVED_REST, NULL, 7, 0x3, false};

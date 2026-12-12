@@ -823,6 +823,50 @@ static void scenario_boxes(void)
 	result(ok && bvia == 4 && blane == 2, "boxes 16 a leftover platform tag is no split source: it joins a box and doesn't block a track", "ok %d \"%s\", via %d lane %d", ok, error,
 	       bvia, blane);
 	move_track(4, "x:rest");
+	pump_for(200);
+
+	// Ticked for a track later, it joins the box, even placed after the track went on (Josh: "Yes,
+	// join the box"; Fable's re-review).
+	obs_source_set_audio_mixers(mic, 0x1);
+	ok = move_track(3, "f:Music") && move(mic, "f:Voice");
+	pump_for(300);
+	int mvia_before, mlane_before;
+	track_row(mic, &mvia_before, &state, &mlane_before);
+	obs_source_set_audio_mixers(mic, 0x5);
+	pump_for(300);
+	track_row(mic, &via, &state, &lane);
+	result(ok && mvia_before == 0 && mlane_before == 0 && via == 3 && lane == 2 && !strcmp(mixer_of("Mic"), "Music"), "boxes 17 a source ticked for a track later joins its box",
+	       "ok %d \"%s\", before via %d lane %d, after via %d lane %d, mixer \"%s\"", ok, error, mvia_before, mlane_before, via, lane, mixer_of("Mic"));
+	move_track(3, "x:rest");
+	pump_for(200);
+
+	// A split fader that's removed holds nothing: its old Twitch source doesn't stop a track going on
+	// (Fable, Astra).
+	obs_data_t *dp = obs_source_get_private_settings(duet);
+	obs_data_erase(dp, "faders_platform");
+	obs_data_release(dp);
+	place(duet, "Game");
+	ok = set_split("Game", true);
+	obs_source_set_audio_mixers(duet, 0x5);
+	ok = ok && set_faders("Voice\nMusic");
+	pump_for(300);
+	bool on = move_track(3, "f:Music");
+	result(ok && on, "boxes 18 a removed split fader holds nothing: a track its old source is ticked for goes on", "ok %d, on %d \"%s\"", ok, on, error);
+	move_track(3, "x:rest");
+	set_faders("Voice\nGame\nMusic");
+	set_split("Game", false);
+	obs_source_set_audio_mixers(duet, 0x1);
+	pump_for(200);
+
+	// Undo of a move whose source is gone since says so (Astra).
+	obs_source_t *gone = make("ffmpeg_source", "Gone soon");
+	ok = move(gone, "f:Voice");
+	char gone_journal[sizeof(undo)];
+	snprintf(gone_journal, sizeof(gone_journal), "%s", undo);
+	drop(gone);
+	pump_for(200);
+	bool undone = restore(gone_journal);
+	result(ok && !undone && *error, "boxes 19 Undo says so when a source it would put back is gone", "ok %d, undone %d \"%s\"", ok, undone, error);
 	drop(a);
 	drop(b);
 	drop(duet);
