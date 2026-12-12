@@ -41,6 +41,8 @@ public:
 	// of its track's box breaks the box, in this one call. False: refused, nothing changed, *error
 	// says why. *undo (if given): what the move changed, for restore() (empty: nothing changed).
 	virtual bool move(const QString &uuid, const QString &value, QString *error, QByteArray *undo = nullptr) = 0;
+	// Clear all placements on a named fader as one move, keeping the fader and its settings.
+	virtual bool clearFader(const QString &fader, QString *error, QByteArray *undo) = 0;
 	// Undo: put back what a move changed (its *undo), as it was, unchecked.
 	virtual bool restore(const QByteArray &undo, QString *error) = 0;
 	// The whole fader list in order; a name changed in place keeps its sources.

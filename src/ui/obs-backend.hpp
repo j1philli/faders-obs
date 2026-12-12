@@ -21,6 +21,7 @@ public:
 	using Backend::Backend;
 	Snapshot snapshot() override;
 	bool move(const QString &uuid, const QString &value, QString *error, QByteArray *undo = nullptr) override;
+	bool clearFader(const QString &fader, QString *error, QByteArray *undo) override;
 	bool restore(const QByteArray &undo, QString *error) override;
 	bool setFaders(const QStringList &names, QString *error) override;
 	bool setSplit(const QString &fader, bool on, QString *error) override;

@@ -848,7 +848,12 @@ QMenu *Lane::laneMenu()
 		connect(split, &QAction::toggled, this, [this](bool on) { emit splitRequested(index_, on); });
 	}
 	menu_->addSeparator();
-	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(QString(fader_.name).replace(QLatin1Char('&'), QStringLiteral("&&"))));
+	const QString label = QString(fader_.name).replace(QLatin1Char('&'), QStringLiteral("&&"));
+	auto *clear = menu_->addAction(QStringLiteral("Clear %1").arg(label));
+	clear->setEnabled(!chips_.isEmpty()); // includes track labels, even when a track has no sources
+	clear->setToolTip(QStringLiteral("Move all sources to Everything else and take all tracks off this fader. Keep the fader and its settings."));
+	connect(clear, &QAction::triggered, this, [this, name = fader_.name] { emit clearRequested(name); });
+	auto *remove = menu_->addAction(QStringLiteral("Remove %1").arg(label));
 	connect(remove, &QAction::triggered, this, [this] { emit removeRequested(index_); });
 	return menu_;
 }

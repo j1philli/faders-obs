@@ -39,6 +39,8 @@ char *fdr_panel_snapshot(void); // JSON; bfree() it
 // nothing changed, and error says why in words for the window. *undo (bfree it; NULL if nothing
 // changed): what the move changed, for fdr_panel_restore.
 bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size, char **undo);
+// Send the fader's sources to Everything else and take its tracks off in one undoable move.
+bool fdr_panel_clear(const char *fader, char *error, size_t error_size, char **undo);
 // Put back what a move changed: its *undo from fdr_panel_move, written as it was, unchecked.
 bool fdr_panel_restore(const char *undo, char *error, size_t error_size);
 // The whole fader list, in order: renaming one in place keeps its sources. False: a name breaks a

@@ -148,6 +148,16 @@ static void proc_panel_move_ui(void *unused, calldata_t *cd)
 	calldata_set_string(cd, "undo", undo ? undo : "");
 	bfree(undo);
 }
+static void proc_panel_clear_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	char *undo = NULL;
+	calldata_set_bool(cd, "ok", fdr_panel_clear(calldata_string(cd, "fader"), error, sizeof(error), &undo));
+	calldata_set_string(cd, "error", error);
+	calldata_set_string(cd, "undo", undo ? undo : "");
+	bfree(undo);
+}
 static void proc_panel_restore_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
@@ -222,6 +232,7 @@ static void on_ui(void (*fn)(void *, calldata_t *), calldata_t *cd)
 	}
 UI_PROC(proc_panel)
 UI_PROC(proc_panel_move)
+UI_PROC(proc_panel_clear)
 UI_PROC(proc_panel_restore)
 UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)

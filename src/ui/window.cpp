@@ -782,6 +782,7 @@ void Window::applyLanes()
 			refresh();
 			return QString();
 		};
+		connect(l, &Lane::clearRequested, this, &Window::clearFader);
 		connect(l, &Lane::removeRequested, this, [this](int index) {
 			QStringList names = faderNames();
 			if (index >= 0 && index < names.size()) {
@@ -1304,6 +1305,28 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 		for (const auto &tf : beforeMove.trackFaders)
 			if (!after.trackFader(tf.track) && !moved.contains(QStringLiteral("track:%1").arg(tf.track)))
 				m.text += QStringLiteral(" Track %1 is off %2. Its other sources stay on %2.").arg(tf.track).arg(tf.fader);
+	}
+	return finishMove(m, errors);
+}
+
+void Window::clearFader(const QString &name)
+{
+	QString error;
+	QByteArray undo;
+	if (!backend_->clearFader(name, &error, &undo)) {
+		showFeedback(error);
+		return;
+	}
+	if (undo.isEmpty()) {
+		refresh();
+		return;
+	}
+	finishMove({{undo}, QStringLiteral("Cleared %1.").arg(name)}, {});
+}
+
+bool Window::finishMove(const Move &m, const QStringList &errors)
+{
+	if (!m.undo.isEmpty()) {
 		history_.push_back(m);
 		if (history_.size() > 100)
 			history_.removeFirst();
@@ -1319,7 +1342,7 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 	refresh();
 	// Said once, after focus has moved with the source (a focus change would cut it short): what
 	// moved and what didn't, together, so a refusal doesn't drown out the part that worked.
-	const QString done = moved.isEmpty() ? QString() : lastMove_->text();
+	const QString done = m.undo.isEmpty() ? QString() : lastMove_->text();
 	if (!done.isEmpty() || !refused.isEmpty())
 		announce(done.isEmpty() ? refused : refused.isEmpty() ? done : QStringLiteral("%1. Not moved: %2").arg(done, refused), !refused.isEmpty());
 	return errors.isEmpty();

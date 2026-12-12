@@ -104,6 +104,7 @@ public:
 	std::function<QString(const QString &)> commitRename;
 
 signals:
+	void clearRequested(const QString &name);
 	void removeRequested(int index);
 	void moveRequested(int index, int delta);
 	void splitRequested(int index, bool on);

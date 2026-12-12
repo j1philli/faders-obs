@@ -83,6 +83,16 @@ static bool move_track(int t, const char *value)
 	calldata_free(&cd);
 	return ok;
 }
+static bool clear_fader(const char *fader)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "fader", fader);
+	bool ok = call("faders_panel_clear", &cd) && calldata_bool(&cd, "ok");
+	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
+	snprintf(undo, sizeof(undo), "%s", calldata_string(&cd, "undo") ? calldata_string(&cd, "undo") : "");
+	calldata_free(&cd);
+	return ok;
+}
 static bool set_faders(const char *names) // "\n"-joined
 {
 	calldata_t cd = {0};
@@ -247,6 +257,10 @@ static void scenario_moves(void)
 	obs_source_release(gone);
 	ok = move(mic, "bogus");
 	result(!ok && !strcmp(row("Mic"), "Voice|ok|0"), "moves 6 not a placement value: refused", "\"%s\"", error);
+	ok = !clear_fader("Missing") && *error && !*undo && !strcmp(row("Mic"), "Voice|ok|0");
+	result(ok, "clear refuses a missing fader without changing anything", "ok %d", ok);
+	ok = clear_fader("Game") && !*undo && !strcmp(row("Mic"), "Voice|ok|0");
+	result(ok, "clear of an empty fader leaves no undo entry", "ok %d", ok);
 	drop(mic);
 	drop(spotify);
 }
@@ -326,6 +340,21 @@ static void scenario_split(void)
 	split = obs_data_get_obj(p, "split");
 	result(obs_data_get_int(split, "track") == 3 && obs_data_get_bool(split, "on"), "split 4 track picked: on", "track %lld, on %d, why \"%s\"", obs_data_get_int(split, "track"), obs_data_get_bool(split, "on"),
 	       obs_data_get_string(split, "why"));
+	obs_data_release(split);
+	obs_data_release(p);
+	ok = clear_fader("Music");
+	p = panel();
+	split = obs_data_get_obj(p, "split");
+	result(ok && !strcmp(obs_data_get_string(split, "fader"), "Music") && obs_data_get_int(split, "track") == 3 && !*obs_data_get_string(split, "twitch") &&
+		       !*obs_data_get_string(split, "youtube") && !*saved(tw) && !*saved(yt),
+	       "clear leaves both slots empty and keeps the split configuration", "ok %d", ok);
+	obs_data_release(split);
+	obs_data_release(p);
+	ok = restore(undo);
+	p = panel();
+	split = obs_data_get_obj(p, "split");
+	result(ok && obs_data_get_bool(split, "on") && !strcmp(obs_data_get_string(split, "twitch"), uuid(tw)) && !strcmp(obs_data_get_string(split, "youtube"), uuid(yt)),
+	       "undo clear returns the same sources to their platforms", "ok %d", ok);
 	obs_data_release(split);
 	obs_data_release(p);
 	ok = move(alert, "f:Music");
@@ -565,14 +594,11 @@ static void scenario_trackfader(void)
 	       "Mic via %d %s lane %d, saved Mic \"%s\" BRB \"%s\"", via, state, lane, saved(mic), saved(brb));
 	// Clear differs from taking a track off: even Mic goes to Everything else.
 	ok = move(cam, "f:Music") && move_track(6, "f:Music");
-	calldata_t clear = {0};
-	calldata_set_string(&clear, "fader", "Music");
-	ok = ok && call("faders_panel_clear", &clear) && calldata_bool(&clear, "ok");
+	ok = ok && clear_fader("Music");
 	pump_for(200);
 	result(ok && !*track_fader(3) && !*track_fader(6) && !*saved(mic) && !*saved(cam) && !*mixer_of("Mic") && !*mixer_of("Spotify") && !*mixer_of("Cam mic"),
 	       "clear removes tracks and sends every member and single source to Everything else", "clear %d", ok);
-	ok = ok && restore(calldata_string(&clear, "undo"));
-	calldata_free(&clear);
+	ok = ok && restore(undo);
 	pump_for(200);
 	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(track_fader(6), "Music") && !strcmp(saved(mic), "Voice") && !strcmp(mixer_of("Mic"), "Music") && !strcmp(saved(cam), "Music"),
 	       "one Undo restores both tracks, individual sources and underlying placements", "restore %d", ok);

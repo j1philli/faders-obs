@@ -2235,6 +2235,64 @@ bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t err
 	return ok;
 }
 
+bool fdr_panel_clear(const char *fader, char *error, size_t error_size, char **undo)
+{
+	if (undo)
+		*undo = NULL;
+	obs_data_t *settings = obs_source_get_settings(settings_source);
+	struct fader_set f;
+	current_faders(settings, &f);
+	const int lane = fdr_place_find(&f.list, fader);
+	if (lane < 0) {
+		obs_data_release(settings);
+		if (error && error_size)
+			snprintf(error, error_size, "%s", "That fader no longer exists.");
+		return false;
+	}
+	if (error && error_size)
+		*error = 0;
+	struct journal j = {obs_data_array_create()};
+	fdr_place_begin();
+	// Resolve against the original map. Taking a track off first would send its members
+	// back to earlier placements, and sequential source moves could expose a partial clear.
+	struct inputs in;
+	inputs_get(&in);
+	const long long at = next_at();
+	for (size_t i = 0; i < in.n && i < FDR_MAX_AUDIO_SOURCES; i++) {
+		char name[FDR_STEM_NAME_MAX];
+		struct fdr_place_source src;
+		place_source_of(&f, in.s[i], name, &src);
+		const int via = fdr_place_track_of(&f.list, &f.tracks, &src);
+		if (fdr_place_find(&f.list, via ? f.tracks.fader[via - 1] : name) == lane)
+			write_placement(&j, in.s[i], "", FDR_PLATFORM_ALL, at);
+	}
+	inputs_free(&in);
+	struct track_set tf;
+	track_faders_saved(settings, &tf);
+	bool tracks = false;
+	for (int t = 0; t < FDR_TRACKS; t++) {
+		if (fdr_place_find(&f.list, f.tracks.fader[t]) != lane)
+			continue;
+		journal_track(&j, &tf, t + 1);
+		tf.fader[t][0] = 0;
+		tf.at[t] = 0;
+		tracks = true;
+	}
+	if (tracks) {
+		reconcile_tracks(&j, settings, &tf);
+		write_tracks(&tf);
+	} else if (obs_data_array_count(j.undo)) {
+		mixer_reread();
+	}
+	place_end();
+	obs_data_release(settings);
+	if (undo)
+		*undo = journal_json(&j);
+	obs_data_array_release(j.undo);
+	notify_window();
+	return true;
+}
+
 // Check before writing even the first source. An old journal may cover several tracks.
 static bool journal_tracks_intact(obs_data_array_t *arr)
 {
@@ -2896,6 +2954,7 @@ bool obs_module_load(void)
 	proc_handler_add(ph, "void faders_status(out string status)", proc_status, NULL);
 	proc_handler_add(ph, "void faders_panel(out string json)", proc_panel, NULL);
 	proc_handler_add(ph, "void faders_panel_move(in string uuid, in string value, out bool ok, out string error, out string undo)", proc_panel_move, NULL);
+	proc_handler_add(ph, "void faders_panel_clear(in string fader, out bool ok, out string error, out string undo)", proc_panel_clear, NULL);
 	proc_handler_add(ph, "void faders_panel_restore(in string undo, out bool ok, out string error)", proc_panel_restore, NULL);
 	proc_handler_add(ph, "void faders_panel_set_faders(in string names, out bool ok, out string error)", proc_panel_set_faders, NULL);
 	proc_handler_add(ph, "void faders_panel_set_split(in string fader, in bool on, out bool ok, out string error)", proc_panel_set_split, NULL);

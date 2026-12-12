@@ -335,6 +335,39 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 	return done(true);
 }
 
+bool FakeBackend::clearFader(const QString &fader, QString *error, QByteArray *undo)
+{
+	const auto before = snapshot();
+	const int lane = before.laneOf(fader);
+	if (lane < 0) {
+		*error = QStringLiteral("That fader no longer exists.");
+		return false;
+	}
+	journal_ = {};
+	const auto at = ++clock;
+	for (auto &s : sources) {
+		const auto *row = before.find(s.uuid);
+		if (row->lane != lane && !(row->state == QLatin1String("extra") && asciiSame(s.fader, fader)))
+			continue;
+		journalSource(s);
+		s.fader.clear();
+		s.platform.clear();
+		s.at = at;
+	}
+	for (const auto &tf : before.trackFaders) {
+		if (tf.lane != lane)
+			continue;
+		journalTrack(tf.track);
+		trackFaders[tf.track - 1].clear();
+		trackAt[tf.track - 1] = 0;
+	}
+	if (!journal_.isEmpty())
+		*undo = QJsonDocument(QJsonObject{{QStringLiteral("undo"), journal_}}).toJson(QJsonDocument::Compact);
+	journal_ = {};
+	emit changed();
+	return true;
+}
+
 // Undo: the journal written back as it was, unchecked (plugin-main.c's fdr_panel_restore).
 bool FakeBackend::restore(const QByteArray &undo, QString *error)
 {

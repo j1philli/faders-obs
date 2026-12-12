@@ -39,6 +39,17 @@ bool ObsBackend::move(const QString &uuid, const QString &value, QString *error,
 	return ok;
 }
 
+bool ObsBackend::clearFader(const QString &fader, QString *error, QByteArray *undo)
+{
+	char e[512] = "";
+	char *journal = nullptr;
+	const bool ok = fdr_panel_clear(fader.toUtf8().constData(), e, sizeof(e), &journal);
+	*error = QString::fromUtf8(e);
+	*undo = QByteArray(journal);
+	bfree(journal);
+	return ok;
+}
+
 bool ObsBackend::restore(const QByteArray &undo, QString *error)
 {
 	char e[512] = "";

@@ -113,6 +113,8 @@ private:
 		QString text;
 	};
 
+	void clearFader(const QString &name);
+	bool finishMove(const Move &move, const QStringList &errors);
 	void keepOnScreen();
 	void applyTheme();
 	void announce(const QString &text, bool urgent = false);
