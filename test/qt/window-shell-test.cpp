@@ -16,7 +16,10 @@
 #include <QPointer>
 #include <QScreen>
 
+#include "fake-backend.hpp"
 #include "ui/window.hpp"
+
+using fdr::test::FakeBackend;
 
 class WindowShellTest : public QObject {
 	Q_OBJECT
@@ -34,7 +37,8 @@ private slots:
 	void isAWindowNotADock()
 	{
 		QWidget main;
-		fdr::Window w(&main);
+		FakeBackend b;
+		fdr::Window w(&b, &main);
 		QCOMPARE(w.windowTitle(), QStringLiteral("Faders"));
 		QVERIFY(w.isWindow());
 		QVERIFY(!qobject_cast<QDockWidget *>(&w));
@@ -45,7 +49,8 @@ private slots:
 	void doesNotBlockObs()
 	{
 		QWidget main;
-		fdr::Window w(&main);
+		FakeBackend b;
+		fdr::Window w(&b, &main);
 		w.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&w));
 		QCOMPARE(w.windowModality(), Qt::NonModal);
@@ -56,7 +61,8 @@ private slots:
 	// Josh, Dec 1: "Close only / changes apply immediately".
 	void closeIsTheOnlyWayOut()
 	{
-		fdr::Window w;
+		FakeBackend b;
+		fdr::Window w(&b);
 		const QStringList texts = buttonTexts(w);
 		QVERIFY2(texts.contains(QStringLiteral("Close")), qPrintable(texts.join(", ")));
 		for (const char *banned : {"OK", "Cancel", "Apply", "Discard", "Save", "Defaults", "Reset"})
@@ -72,7 +78,8 @@ private slots:
 
 	void closeHidesAndKeepsTheWindow()
 	{
-		QPointer<fdr::Window> w = new fdr::Window;
+		FakeBackend b;
+		QPointer<fdr::Window> w = new fdr::Window(&b);
 		w->show();
 		QVERIFY(QTest::qWaitForWindowExposed(w.data()));
 		QAbstractButton *close = nullptr;
@@ -89,7 +96,8 @@ private slots:
 	// Josh, Dec 1: "don't degrade the design or ux just to make it resizable".
 	void neverSmallerThanTheDesign()
 	{
-		fdr::Window w;
+		FakeBackend b;
+		fdr::Window w(&b);
 		const QSize design = fdr::Window::designSize();
 		QVERIFY(design.width() >= 880); // the Sources palette plus a lane of chips (c-refined-1)
 		QVERIFY(design.height() >= 600);
@@ -106,7 +114,8 @@ private slots:
 		QByteArray saved;
 		QRect was;
 		{
-			fdr::Window w;
+			FakeBackend b;
+		fdr::Window w(&b);
 			w.show();
 			QVERIFY(QTest::qWaitForWindowExposed(&w));
 			w.setGeometry(QRect(avail.left() + 40, avail.top() + 60, fdr::Window::designSize().width() + 50, fdr::Window::designSize().height() + 30));
@@ -115,7 +124,8 @@ private slots:
 			saved = w.saveState();
 			QVERIFY(!saved.isEmpty());
 		}
-		fdr::Window again;
+		FakeBackend b2;
+		fdr::Window again(&b2);
 		QVERIFY(again.restoreState(saved));
 		again.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&again));
@@ -128,14 +138,16 @@ private slots:
 	{
 		QByteArray saved;
 		{
-			fdr::Window w;
+			FakeBackend b;
+		fdr::Window w(&b);
 			w.show();
 			QVERIFY(QTest::qWaitForWindowExposed(&w));
 			w.move(40000, 30000);
 			QCoreApplication::processEvents();
 			saved = w.saveState();
 		}
-		fdr::Window again;
+		FakeBackend b2;
+		fdr::Window again(&b2);
 		again.restoreState(saved);
 		again.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&again));
@@ -152,14 +164,16 @@ private slots:
 		const QRect avail = QGuiApplication::primaryScreen()->availableGeometry();
 		QByteArray saved;
 		{
-			fdr::Window w;
+			FakeBackend b;
+			fdr::Window w(&b);
 			w.show();
 			QVERIFY(QTest::qWaitForWindowExposed(&w));
 			w.move(avail.right() - 200, avail.top() - 40);
 			QCoreApplication::processEvents();
 			saved = w.saveState();
 		}
-		fdr::Window again;
+		FakeBackend b2;
+		fdr::Window again(&b2);
 		again.restoreState(saved);
 		again.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&again));
@@ -175,7 +189,8 @@ private slots:
 		plain.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&plain));
 		const QByteArray small = plain.saveGeometry();
-		fdr::Window w;
+		FakeBackend b;
+		fdr::Window w(&b);
 		QVERIFY(w.restoreState(small));
 		QVERIFY(w.width() >= fdr::Window::designSize().width());
 		QVERIFY(w.height() >= fdr::Window::designSize().height());
@@ -183,7 +198,8 @@ private slots:
 
 	void garbageStateIsIgnored()
 	{
-		fdr::Window w;
+		FakeBackend b;
+		fdr::Window w(&b);
 		QVERIFY(!w.restoreState(QByteArray("not a geometry")));
 		QVERIFY(!w.restoreState(QByteArray()));
 		QVERIFY(w.width() >= fdr::Window::designSize().width());
@@ -192,7 +208,8 @@ private slots:
 	// Moving or resizing it is remembered without a click: the host is told to save.
 	void tellsTheHostToSave()
 	{
-		fdr::Window w;
+		FakeBackend b;
+		fdr::Window w(&b);
 		QSignalSpy spy(&w, &fdr::Window::stateChanged);
 		w.show();
 		QVERIFY(QTest::qWaitForWindowExposed(&w));

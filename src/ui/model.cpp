@@ -1,0 +1,130 @@
+/*
+ * Faders OBS plugin
+ * Copyright (C) 2026 Josh Phillips
+ *
+ * This program is free software; you can redistribute it and/or modify it under the terms of
+ * the GNU General Public License as published by the Free Software Foundation; either version 2
+ * of the License, or (at your option) any later version.
+ *
+ * SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "model.hpp"
+
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+
+namespace fdr {
+
+Tone toneFrom(const QString &name)
+{
+	if (name == QLatin1String("ok"))
+		return Tone::Ok;
+	if (name == QLatin1String("warn"))
+		return Tone::Warn;
+	if (name == QLatin1String("error"))
+		return Tone::Error;
+	if (name == QLatin1String("accent"))
+		return Tone::Accent;
+	return Tone::Neutral;
+}
+
+Snapshot Snapshot::fromJson(const QByteArray &json)
+{
+	Snapshot s;
+	const QJsonObject o = QJsonDocument::fromJson(json).object();
+	s.version = o.value(QLatin1String("version")).toString();
+	const QJsonObject st = o.value(QLatin1String("status")).toObject();
+	s.status.tone = toneFrom(st.value(QLatin1String("tone")).toString());
+	s.status.title = st.value(QLatin1String("title")).toString();
+	s.status.detailHtml = st.value(QLatin1String("detail")).toString();
+	s.status.metaHtml = st.value(QLatin1String("meta")).toString();
+	s.status.fine = st.value(QLatin1String("fine")).toString();
+	s.status.live = st.value(QLatin1String("live")).toBool();
+	for (const auto &v : o.value(QLatin1String("callouts")).toArray()) {
+		const QJsonObject c = v.toObject();
+		s.callouts.push_back({c.value(QLatin1String("id")).toString(), toneFrom(c.value(QLatin1String("tone")).toString()),
+				      c.value(QLatin1String("title")).toString(), c.value(QLatin1String("body")).toString()});
+	}
+	const QJsonObject set = o.value(QLatin1String("settings")).toObject();
+	s.key = set.value(QLatin1String("key")).toString();
+	s.enabled = set.value(QLatin1String("enabled")).toBool(true);
+	s.onlyLive = set.value(QLatin1String("only_live")).toBool(true);
+	s.plan = o.value(QLatin1String("plan")).toString();
+	s.allowance = o.value(QLatin1String("allowance")).toInt();
+	s.maxFaders = o.value(QLatin1String("max_faders")).toInt(15);
+	for (const auto &v : o.value(QLatin1String("faders")).toArray()) {
+		const QJsonObject f = v.toObject();
+		s.faders.push_back({f.value(QLatin1String("name")).toString(), f.value(QLatin1String("locked")).toBool(),
+				    f.value(QLatin1String("unlock_plan")).toString(), f.value(QLatin1String("split_gate")).toString()});
+	}
+	const QJsonObject sp = o.value(QLatin1String("split")).toObject();
+	s.split.fader = sp.value(QLatin1String("fader")).toString();
+	s.split.lane = sp.value(QLatin1String("index")).toInt(-1);
+	s.split.on = sp.value(QLatin1String("on")).toBool();
+	s.split.why = sp.value(QLatin1String("why")).toString();
+	s.split.track = sp.value(QLatin1String("track")).toInt();
+	s.split.twitch = sp.value(QLatin1String("twitch")).toString();
+	s.split.youtube = sp.value(QLatin1String("youtube")).toString();
+	s.split.infoHtml = sp.value(QLatin1String("info")).toString();
+	s.split.warningsHtml = sp.value(QLatin1String("warnings")).toString();
+	for (const auto &v : o.value(QLatin1String("sources")).toArray()) {
+		const QJsonObject x = v.toObject();
+		Source src;
+		src.uuid = x.value(QLatin1String("uuid")).toString();
+		src.name = x.value(QLatin1String("name")).toString();
+		src.kind = x.value(QLatin1String("kind")).toString();
+		src.kindName = x.value(QLatin1String("kind_name")).toString();
+		src.saved = x.value(QLatin1String("saved")).toString();
+		src.savedKind = x.value(QLatin1String("saved_kind")).toString();
+		src.state = x.value(QLatin1String("state")).toString();
+		src.platform = x.value(QLatin1String("platform")).toString();
+		src.lane = x.value(QLatin1String("lane")).toInt(-1);
+		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
+		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
+			src.scenes << (sc.isObject() ? sc.toObject().value(QLatin1String("value")).toString() : sc.toString());
+		s.sources.push_back(src);
+	}
+	s.unmixed = o.value(QLatin1String("unmixed")).toInt();
+	return s;
+}
+
+int Snapshot::newCount() const
+{
+	int n = 0;
+	for (const auto &s : sources)
+		n += s.isNew() ? 1 : 0;
+	return n;
+}
+
+int Snapshot::countIn(int lane) const
+{
+	int n = 0;
+	for (const auto &s : sources)
+		n += s.lane == lane ? 1 : 0;
+	return n;
+}
+
+const Source *Snapshot::find(const QString &uuid) const
+{
+	for (const auto &s : sources)
+		if (s.uuid == uuid)
+			return &s;
+	return nullptr;
+}
+
+QString Snapshot::placementValue(const QString &uuid) const
+{
+	const Source *s = find(uuid);
+	if (!s || s->savedKind == QLatin1String("new"))
+		return QStringLiteral("x:new");
+	if (s->savedKind == QLatin1String("rest"))
+		return QStringLiteral("x:rest");
+	if (s->platform == QLatin1String("twitch"))
+		return QStringLiteral("tw:") + s->saved;
+	if (s->platform == QLatin1String("youtube"))
+		return QStringLiteral("yt:") + s->saved;
+	return QStringLiteral("f:") + s->saved;
+}
+
+} // namespace fdr
