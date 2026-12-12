@@ -101,6 +101,18 @@ void ObsBackend::watchSources(const QStringList &uuids)
 	fdr_panel_watch(ptrs.data(), int(ptrs.size()));
 }
 
+DebugReport ObsBackend::debugReport(bool names, bool withLog)
+{
+	DebugReport r;
+	char *text = nullptr;
+	const char *error = nullptr;
+	r.ok = fdr_panel_debug_report(names, withLog, &text, &error, &r.sources, &r.logLines);
+	r.text = r.ok && text ? QString::fromUtf8(text) : QString();
+	r.error = error ? QString::fromUtf8(error) : QString();
+	bfree(text);
+	return r;
+}
+
 QHash<QString, float> ObsBackend::sourceLevels()
 {
 	std::vector<const char *> uuids(1024);

@@ -19,7 +19,8 @@
 //   - free text (source, fader and channel names, the last failure, log lines, folders) goes
 //     through the redactor (redact.h), and with names off, every source, fader and channel name
 //     is first replaced by "Source N", "Fader N" and "[channel]", wherever it appears: lists,
-//     problems, log lines and the JSON.
+//     problems, log lines and the JSON. A name the log marks (logring.h, FDR_LOGNAME) that isn't
+//     one of those (a source since deleted, a scene) is "[name]".
 // Fail closed: if the plugin key or the stream key is anywhere in the finished text, there is no
 // report, only an error.
 #pragma once
@@ -97,6 +98,10 @@ struct fdr_report_input {
 
 	const struct fdr_report_fader *faders;
 	int n_faders;
+	// Every fader name used this session (renamed or removed ones too): the log can hold them.
+	// Names off gives the ones that aren't faders now "Earlier fader N".
+	const char *const *former_faders;
+	int n_former_faders;
 	int allowance; // faders the plan sends; 0 = not known
 	const struct fdr_report_source *sources;
 	int n_sources;   // every audio input
@@ -105,6 +110,7 @@ struct fdr_report_input {
 
 	const struct fdr_log_line *log;
 	int n_log;
+	bool log_left_out; // the streamer switched the log off: say so instead of an empty section
 	uint64_t log_total;
 
 	fdr_redact_ctx redact;

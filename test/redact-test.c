@@ -180,6 +180,12 @@ int main(int argc, char **argv)
 	check(!strcmp(out, "/Users/[user]/x: al's mic, also"), "a 2-letter user name only from paths", out);
 	free(out);
 
+	// A short custom-server stream key still goes, and the leak check still catches it.
+	fdr_redact_ctx shortkey = {.stream_key = "k9x2"};
+	out = fdr_redact("Mic k9x2 and Mick9x2", &shortkey, NULL);
+	check(!strcmp(out, "Mic [REDACTED:stream-key] and Mic[REDACTED:stream-key]") && fdr_redact_leaks("Mic k9x2", &shortkey) == 1, "a 4-character stream key", out);
+	free(out);
+
 	printf("%s\n", fails ? "FAILED" : "ALL PASSED");
 	return fails ? 1 : 0;
 }
