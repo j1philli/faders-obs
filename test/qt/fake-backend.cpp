@@ -85,9 +85,29 @@ Snapshot FakeBackend::snapshot()
 	s.split.on = st.on;
 	s.split.why = QString::fromUtf8(fdr_split_why_name(st.why));
 	s.split.track = youtubeTrack;
+	s.streamTrack = streamTrack;
 	s.split.twitch = tw;
 	s.split.youtube = yt;
 
+	// Tracks on faders, as the plugin's track_faders: and the map placement.c resolves with.
+	QByteArray tbytes[6];
+	fdr_track_map tmap{};
+	tmap.stream = streamTrack;
+	for (int t = 0; t < 6; t++) {
+		tbytes[t] = trackFaders[t].toUtf8();
+		const bool none = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader); // the split fader carries no track
+		tmap.fader[t] = none ? nullptr : tbytes[t].constData();
+		if (none)
+			continue;
+		TrackFader tf;
+		tf.track = t + 1;
+		tf.fader = trackFaders[t];
+		tf.lane = fdr_place_find(&l.list, tbytes[t].constData());
+		tf.state = tf.lane < 0 ? QStringLiteral("deleted") : tf.lane >= l.list.open ? QStringLiteral("locked") : QStringLiteral("ok");
+		if (tf.lane >= 0 && faders[tf.lane] != trackFaders[t])
+			tf.fader = faders[tf.lane];
+		s.trackFaders.push_back(tf);
+	}
 	for (int i = 0; i < faders.size(); i++) {
 		Fader f;
 		f.name = faders[i];
@@ -107,14 +127,16 @@ Snapshot FakeBackend::snapshot()
 		o.kindName = src.kindName;
 		o.platform = src.platform;
 		o.scenes = src.scenes;
+		o.tracks = src.tracks;
 		const fdr_saved saved = !src.placed ? FDR_SAVED_NEW : src.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
 		o.saved = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : src.fader;
 		o.savedKind = saved == FDR_SAVED_NEW ? QStringLiteral("new") : saved == FDR_SAVED_REST ? QStringLiteral("rest") : QStringLiteral("fader");
 		const QByteArray fname = src.fader.toUtf8();
 		fdr_state state;
-		int lane = fdr_place_effective(&l.list, saved, fname.constData(), false, &state);
-		if (state == FDR_STATE_LOCKED || state == FDR_STATE_DROPPED)
-			lane = fdr_place_find(&l.list, fname.constData());
+		int via = 0;
+		int lane = fdr_place_resolve(&l.list, &tmap, saved, fname.constData(), uint32_t(src.tracks), false, &state, &via);
+		o.viaTrack = via;
+		lane = fdr_place_listed(&l.list, &tmap, lane, state, fname.constData(), via); // the plugin's own rule
 		o.state = QString::fromUtf8(fdr_state_name(state));
 		if (state == FDR_STATE_ON_FADER && !splitFader.isEmpty()) {
 			const QByteArray plat = src.platform.toUtf8();
@@ -133,6 +155,8 @@ Snapshot FakeBackend::snapshot()
 
 bool FakeBackend::move(const QString &uuid, const QString &value, QString *error)
 {
+	if (uuid.startsWith(QLatin1String("track:")))
+		return moveTrack(uuid.mid(6).toInt(), value, error);
 	FakeSource *src = nullptr;
 	for (auto &s : sources)
 		if (s.uuid == uuid)
@@ -175,11 +199,60 @@ bool FakeBackend::move(const QString &uuid, const QString &value, QString *error
 		return refuse(QStringLiteral("\"%1\" takes one Twitch source and one YouTube source.").arg(QString::fromUtf8(fader)));
 	if (!src)
 		return refuse(QStringLiteral("it no longer exists."));
-	if (kind == FDR_VALUE_KEEP)
-		return true;
+	if (kind == FDR_VALUE_KEEP) {
+		// Keep here: placed where it plays now (placement.c's fdr_place_keep, as the plugin does).
+		QByteArray tb[6];
+		fdr_track_map tmap{};
+		tmap.stream = streamTrack;
+		for (int t = 0; t < 6; t++) {
+			tb[t] = trackFaders[t].toUtf8();
+			tmap.fader[t] = trackFaders[t].isEmpty() || asciiSame(trackFaders[t], splitFader) ? nullptr : tb[t].constData();
+		}
+		const fdr_saved saved = !src->placed ? FDR_SAVED_NEW : src->fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER;
+		const QByteArray own = src->fader.toUtf8();
+		const int idx = fdr_place_resolve(&l.list, &tmap, saved, own.constData(), uint32_t(src->tracks), false, nullptr, nullptr);
+		kind = fdr_place_keep(saved, idx);
+		if (kind == FDR_VALUE_KEEP)
+			return true;
+		if (kind == FDR_VALUE_FADER)
+			snprintf(fader, sizeof(fader), "%s", l.ptrs[size_t(idx)]);
+	}
 	src->placed = kind != FDR_VALUE_NEW;
 	src->fader = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	src->platform.clear();
+	moves++;
+	emit changed();
+	return true;
+}
+
+// A track onto a fader or off it, checked like the plugin does (fdr_panel_move, plugin-main.c).
+bool FakeBackend::moveTrack(int t, const QString &value, QString *error)
+{
+	List l(faders, allowance);
+	const QByteArray v = value.toUtf8(), split = splitFader.toUtf8();
+	auto refuse = [&](const QString &why) {
+		refusals++;
+		if (error)
+			*error = why;
+		return false;
+	};
+	if (t < 1 || t > 6)
+		return refuse(QStringLiteral("There's no Track %1 in OBS.").arg(t));
+	fdr_value kind;
+	int idx;
+	char fader[FDR_PLACE_NAME_MAX];
+	const fdr_reject r = fdr_place_check(&l.list, v.constData(), &kind, fader, &idx);
+	if (r == FDR_REJECT_LOCKED)
+		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": it isn't in your plan.").arg(t).arg(value.mid(2)));
+	if (r == FDR_REJECT_MISSING)
+		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": there's no fader called that any more.").arg(t).arg(value.mid(2)));
+	if (r != FDR_OK)
+		return refuse(QStringLiteral("Couldn't put Track %1 there: that isn't a place a track can go.").arg(t));
+	if (kind == FDR_VALUE_FADER && fdr_split_check_move(split.constData(), fader) == FDR_SPLIT_REJECT_ONLY_TWO)
+		return refuse(QStringLiteral("Couldn't put Track %1 on \"%2\": it takes one Twitch source and one YouTube source, not a track.").arg(t).arg(QString::fromUtf8(fader)));
+	if (kind == FDR_VALUE_KEEP)
+		return true;
+	trackFaders[t - 1] = kind == FDR_VALUE_FADER ? QString::fromUtf8(fader) : QString();
 	moves++;
 	emit changed();
 	return true;
@@ -212,6 +285,9 @@ bool FakeBackend::setFaders(const QStringList &names, QString *error)
 						s.fader = names[i];
 				if (asciiSame(splitFader, faders[i]))
 					splitFader = names[i];
+				for (auto &t : trackFaders) // its tracks follow (follow_renames)
+					if (asciiSame(t, faders[i]))
+						t = names[i];
 			}
 	faders = names;
 	emit changed();
@@ -232,6 +308,12 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 		emit changed();
 		return true;
 	}
+	for (int t = 0; t < 6; t++) // a fader that carries a track can't be split (toggle_split)
+		if (asciiSame(trackFaders[t], fader)) {
+			if (error)
+				*error = QStringLiteral("Couldn't give \"%1\" two sources: Track %2 is on it. Take the track off first.").arg(fader).arg(t + 1);
+			return false;
+		}
 	List l(faders, allowance);
 	const QByteArray planBytes = plan.toUtf8(), split = splitFader.toUtf8(), name = fader.toUtf8();
 	fdr_account acc{planBytes.constData(), true, youtube};

@@ -22,7 +22,7 @@ transitions). Your Twitch stream is not touched.
     - A thin callout for each problem with the stream, and for an available update.
     - A banner with **Review N…** while sources are NEW (it opens Place your sources).
   - **Sources and lanes:**
-    - On the left, **Sources**: every audio source, searchable by name or scene, and a **Show** filter (All sources, New, On faders, Everything else).
+    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6; open one to see the sources ticked for it, with the stream's track marked, or Twitch's and YouTube's when a fader is split) or **All** (sources first, then the tracks), or narrows the sources to New, On faders or Everything else. A track moves like a source (number key, Move to…, drag) and the **track** goes on the fader: the sources ticked for it that you haven't placed yourself play there, as OBS ticks them now. A source you placed stays where you put it. A source a track brings is NEW (OBS ticks every track for a new source) until you keep it (Keep here pins it to that fader) or move it. The fader's lane shows the track as a chip (✕ takes it off) and its sources tagged "Track 3"; one Undo per move. Not onto a locked fader or one split per platform. A source under a track moves like anywhere else. Sources, Tracks or All is kept with the window, across OBS restarts; a status filter is for now.
     - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
     - **Everything else** sits below the faders, with NEW sources marked.
     - Faders past the plan are grouped as locked, with the plan that opens them.
@@ -41,7 +41,7 @@ transitions). Your Twitch stream is not touched.
     - The window follows OBS's theme (Yami, Grey, Light) and keeps its colours readable in each. It works on HiDPI screens.
   - **Meters:** polled about 16 times a second while the window is visible and not minimized. A lane's meter shows what its layer sends; a chip's shows its source, for the chips on screen.
 - **Placement** (`src/placement.h`):
-  - Sources start in Everything else, marked NEW, until placed. There are no rules and no track mapping.
+  - Sources start in Everything else, marked NEW, until placed. Nothing is guessed: only you place a source, or put an OBS track on a fader (below).
   - A move is checked against the faders as they are now: one to a fader that is gone or past the plan is refused, and the window says why.
   - A duplicated source keeps the original's fader (OBS copies its private settings).
   - The window reads the plugin again after each change (at most once a frame) and when audio inputs are created, renamed or removed (at most every 250 ms).
@@ -49,7 +49,7 @@ transitions). Your Twitch stream is not touched.
   - Placement: `faders_assign`, `faders_place`, `faders_placement`.
   - The window's own model: `faders_panel` (a JSON snapshot), `faders_panel_move`, `faders_panel_set_faders`, `faders_panel_set_split`, `faders_panel_set`, `faders_panel_levels` / `_watch` / `_source_levels`, and `faders_debug_report`. The headless tests drive the plugin through these.
 - **The hub:** `wss://hub.faders.tv/ingest` (the key identifies the channel). Tests point the plugin elsewhere with the `faders_configure` procedure.
-- **The virtual mixer** (`src/mixer.c`): no OBS tracks are used. The plugin mixes each fader
+- **The virtual mixer** (`src/mixer.c`): the plugin mixes each fader
   itself from the sources' own audio (what OBS already applied: volume, mute, push-to-talk,
   sync offset, scene visibility, transitions) and sends Everything else = the streamed track
   minus the faders, so what viewers hear adds up to the stream exactly. Needs stereo 48 kHz

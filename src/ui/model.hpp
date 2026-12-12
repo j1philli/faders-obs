@@ -47,7 +47,11 @@ struct Source {
 	QString platform; // on the split fader: "twitch" / "youtube"
 	int lane = -1;    // the fader it's listed under, -1 = Everything else
 	QStringList scenes;
-	bool isNew() const { return state == QLatin1String("new"); }
+	int tracks = 0;   // the OBS tracks it's ticked for (bit 0 = Track 1)
+	int viaTrack = 0; // never placed, it plays through this track on a fader (0 = no)
+	// Never placed by the streamer: NEW in Everything else, or NEW on the fader a track of its
+	// brought it to (until it's looked at: OBS ticks every track for a new source).
+	bool isNew() const { return state == QLatin1String("new") || viaTrack > 0; }
 };
 
 struct SplitView {
@@ -58,6 +62,15 @@ struct SplitView {
 	int track = 0;
 	QString twitch, youtube; // the chosen sources' uuids
 	QString infoHtml, warningsHtml;
+};
+
+// A track on a fader (the plugin's track_faders): OBS's Track `track` brings the never-placed
+// sources ticked for it to `fader`.
+struct TrackFader {
+	int track = 0;
+	QString fader;
+	int lane = -1;     // -1: the fader is gone
+	QString state;     // "ok", "locked", "deleted"
 };
 
 struct Snapshot {
@@ -73,12 +86,16 @@ struct Snapshot {
 	SplitView split;
 	QVector<Source> sources;
 	int unmixed = 0;
+	int streamTrack = 1; // the OBS track the stream carries (1–6)
+	QVector<TrackFader> trackFaders;
+	const TrackFader *trackFader(int track) const; // nullptr: on no fader
 
 	static Snapshot fromJson(const QByteArray &json);
 	int newCount() const;
 	int countIn(int lane) const; // -1 = Everything else
 	const Source *find(const QString &uuid) const;
 	// The value that puts a source back where it is now (for Undo): x:new, x:rest, f:/tw:/yt:<fader>.
+	// For "track:N", the track's fader (f:<fader>) or x:new (on none).
 	QString placementValue(const QString &uuid) const;
 };
 

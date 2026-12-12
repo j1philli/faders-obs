@@ -15,6 +15,11 @@
 //   settings  key, on/off and "only while live" apply at once
 //   changes   the window is told when sources or placements change, coalesced
 //   nodialog  the old OBS properties window is gone: none of its procedures, no properties
+//   tracks    each source says which OBS tracks it's ticked for, the snapshot says which one OBS
+//             streams, and ticking a track tells the window (Show → Tracks lists them)
+//   trackfader  a track on a fader (Josh, Dec 8): "track:N" moves like a source; a source never
+//             placed and ticked for it plays on that fader, live; its own placement always wins;
+//             not onto a locked fader; renames follow; saved with the settings
 #include "harness.h"
 
 // "<saved>|<state>|<lane>" of a source as the window sees it, e.g. "new|new|-1", "Voice|ok|0".
@@ -43,6 +48,19 @@ static bool move(obs_source_t *s, const char *value)
 {
 	calldata_t cd = {0};
 	calldata_set_string(&cd, "uuid", s ? uuid(s) : "no-such-uuid");
+	calldata_set_string(&cd, "value", value);
+	bool ok = call("faders_panel_move", &cd) && calldata_bool(&cd, "ok");
+	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
+	calldata_free(&cd);
+	return ok;
+}
+// Track t onto a fader ("f:<name>") or off it ("x:rest"), as the window moves a track row.
+static bool move_track(int t, const char *value)
+{
+	char id[16];
+	snprintf(id, sizeof(id), "track:%d", t);
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "uuid", id);
 	calldata_set_string(&cd, "value", value);
 	bool ok = call("faders_panel_move", &cd) && calldata_bool(&cd, "ok");
 	snprintf(error, sizeof(error), "%s", calldata_string(&cd, "error") ? calldata_string(&cd, "error") : "");
@@ -310,6 +328,23 @@ static void scenario_split(void)
 	result(!ok && !strcmp(obs_data_get_string(split, "fader"), "Music"), "split 6b a refused tick changes nothing", "ok %d, \"%s\", split \"%s\"", ok, error, obs_data_get_string(split, "fader"));
 	obs_data_release(split);
 	obs_data_release(p);
+	// A track can't go onto the split fader (it takes one source per platform), and a fader that
+	// carries a track can't be split.
+	ok = move_track(4, "f:Music");
+	result(!ok && strstr(error, "one Twitch source and one YouTube source, not a track"), "split 7 a track onto the split fader is refused", "ok %d, \"%s\"", ok, error);
+	ok = set_split("Music", false) && move_track(4, "f:Game") && !set_split("Game", true) && strstr(error, "Track 4");
+	result(ok, "split 8 a fader with a track on it can't be split", "\"%s\"", error);
+	move_track(4, "x:rest");
+	set_split("Music", true);
+	// Saved onto the split fader anyway (a removed fader's name taken by the split fader): no track.
+	obs_data_t *bad = obs_data_create_from_json("{\"track_faders\":[{\"track\":4,\"fader\":\"Music\"}]}");
+	obs_source_update(settings_source, bad);
+	obs_data_release(bad);
+	p = panel();
+	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
+	result(obs_data_array_count(arr) == 0, "split 9 a track saved onto the split fader counts as on none", "%zu listed", obs_data_array_count(arr));
+	obs_data_array_release(arr);
+	obs_data_release(p);
 	// Two YouTube sources saved on it (a duplicate): a new pick replaces both, so it's the one used.
 	obs_source_t *dup = make("ffmpeg_source", "Music (YouTube) 2");
 	place(dup, "Music");
@@ -380,6 +415,227 @@ static void scenario_changes(void)
 		drop(many[i]);
 }
 
+static void scenario_tracks(void)
+{
+	configure("Voice,Game,Music", false);
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "track", 2);
+	call("faders_watch_stream_track", &cd); // as if OBS streamed Track 2
+	calldata_free(&cd);
+	obs_source_t *mic = make("wasapi_input_capture", "Mic");
+	obs_source_t *music = make("ffmpeg_source", "Music bed");
+	obs_source_set_audio_mixers(mic, 0x3);    // Track 1 and 2
+	obs_source_set_audio_mixers(music, 0x22); // Track 2 and 6
+	pump_for(400);
+	obs_data_t *p = panel();
+	obs_data_t *m = source_in(p, "Mic"), *b = source_in(p, "Music bed");
+	result(m && b && obs_data_get_int(m, "tracks") == 0x3 && obs_data_get_int(b, "tracks") == 0x22, "tracks 1 each source carries the OBS tracks it's ticked for", "Mic %lld, Music bed %lld (want 3, 34)",
+	       m ? obs_data_get_int(m, "tracks") : -1, b ? obs_data_get_int(b, "tracks") : -1);
+	result(obs_data_get_int(p, "stream_track") == 2, "tracks 2 and which track OBS streams", "%lld (want 2)", obs_data_get_int(p, "stream_track"));
+	obs_data_release(m);
+	obs_data_release(b);
+	obs_data_release(p);
+	// Ticking a track in OBS (Advanced Audio Properties) tells an open window, like a rename does.
+	long before = count_proc("faders_panel_changes");
+	obs_source_set_audio_mixers(music, 0x4); // Track 3 only
+	pump_for(400);
+	long told = count_proc("faders_panel_changes") - before;
+	p = panel();
+	b = source_in(p, "Music bed");
+	result(told >= 1 && b && obs_data_get_int(b, "tracks") == 0x4, "tracks 3 ticking a track tells the window", "told %ld time(s), tracks %lld (want 4)", told, b ? obs_data_get_int(b, "tracks") : -1);
+	obs_data_release(b);
+	obs_data_release(p);
+	drop(mic);
+	drop(music);
+}
+
+// The fader the running mixer plays `name` on ("" = Everything else), as faders_mixer_stats lists
+// it, without asking for a rebuild (a track tick has to cause one on its own).
+static const char *mixer_of(const char *name)
+{
+	static char bufs[4][128];
+	static int next;
+	char *out = bufs[next++ % 4];
+	calldata_t sd = {0};
+	call("faders_mixer_stats", &sd);
+	const char *stats = calldata_string(&sd, "json") ? calldata_string(&sd, "json") : "";
+	char key[256];
+	snprintf(key, sizeof(key), "{\"name\":\"%s\",\"fader\":\"", name);
+	const char *p = strstr(stats, key);
+	if (p) {
+		p += strlen(key);
+		snprintf(out, sizeof(bufs[0]), "%.*s", (int)strcspn(p, "\""), p);
+	} else {
+		snprintf(out, sizeof(bufs[0]), "(not listed)");
+	}
+	calldata_free(&sd);
+	return out;
+}
+
+// The track a source plays through ("via_track" in the snapshot), its state and its lane.
+static void track_row(obs_source_t *src, int *via, const char **state, int *lane)
+{
+	obs_data_t *p = panel();
+	obs_data_t *s = source_in(p, obs_source_get_name(src));
+	static char st[32];
+	snprintf(st, sizeof(st), "%s", s ? obs_data_get_string(s, "state") : "-");
+	*via = s ? (int)obs_data_get_int(s, "via_track") : -1;
+	*lane = s ? (int)obs_data_get_int(s, "lane") : -9;
+	*state = st;
+	obs_data_release(s);
+	obs_data_release(p);
+}
+// Track t's fader in the snapshot's track_faders ("" = none).
+static const char *track_fader(int t)
+{
+	static char out[64];
+	out[0] = 0;
+	obs_data_t *p = panel();
+	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *x = obs_data_array_item(arr, i);
+		if (obs_data_get_int(x, "track") == t)
+			snprintf(out, sizeof(out), "%s", obs_data_get_string(x, "fader"));
+		obs_data_release(x);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(p);
+	return out;
+}
+
+static void scenario_trackfader(void)
+{
+	configure("Voice,Game,Music", true); // the mixer runs while the uplink retries
+	obs_source_t *mic = make("wasapi_input_capture", "Mic");
+	obs_source_t *spotify = make("ffmpeg_source", "Spotify");
+	obs_source_t *brb = make("ffmpeg_source", "BRB music");
+	obs_source_t *cam = make("ffmpeg_source", "Cam mic");
+	obs_source_set_audio_mixers(mic, 0x5);     // Track 1 and 3, placed on Voice
+	obs_source_set_audio_mixers(spotify, 0x4); // Track 3, never placed
+	obs_source_set_audio_mixers(brb, 0x4);     // Track 3, kept in Everything else
+	obs_source_set_audio_mixers(cam, 0x1);     // Track 1 only, never placed
+	place(mic, "Voice");
+	place(brb, "");
+	pump_for(300);
+
+	// Track 3 onto Music: one move, like a source's.
+	bool ok = panel_move_uuid("track:3", "f:Music");
+	pump_for(300);
+	int via, lane;
+	const char *state;
+	track_row(spotify, &via, &state, &lane);
+	result(ok && !strcmp(track_fader(3), "Music") && via == 3 && !strcmp(state, "track") && lane == 2, "trackfader 1 Track 3 on Music: a source never placed plays on Music through it",
+	       "ok %d (%s), track 3 on \"%s\", Spotify via %d, %s, lane %d", ok, panel_error, track_fader(3), via, state, lane);
+	result(!strcmp(mixer_of("Spotify"), "Music") && !strcmp(mixer_of("BRB music"), "") && !strcmp(mixer_of("Mic"), "Voice"), "trackfader 2 the mixer plays it on Music, and nothing else moved",
+	       "Spotify \"%s\", BRB music \"%s\", Mic \"%s\"", mixer_of("Spotify"), mixer_of("BRB music"), mixer_of("Mic"));
+	track_row(mic, &via, &state, &lane);
+	bool mic_stays = via == 0 && lane == 0 && !strcmp(state, "ok");
+	track_row(brb, &via, &state, &lane);
+	result(mic_stays && via == 0 && lane == -1 && !strcmp(state, "rest"), "trackfader 3 a source's own placement wins (Voice; Everything else)", "BRB via %d %s lane %d", via, state, lane);
+	// Live: a source ticked for Track 3 later follows it.
+	obs_source_set_audio_mixers(cam, 0x5);
+	pump_for(400);
+	track_row(cam, &via, &state, &lane);
+	result(via == 3 && lane == 2 && !strcmp(mixer_of("Cam mic"), "Music"), "trackfader 4 ticked for Track 3 later, it follows (window and mixer)", "via %d lane %d, mixer \"%s\"", via, lane, mixer_of("Cam mic"));
+	// Saved with the settings.
+	result(strstr(settings_file(), "track_faders") && strstr(settings_file(), "Music"), "trackfader 5 saved with the settings", "%s", strstr(settings_file(), "track_faders") ? "saved" : "missing");
+	// A rename follows; a fader that isn't there, or a bad track, is refused and changes nothing.
+	ok = set_faders("Voice\nGame\nTunes");
+	pump_for(300);
+	result(ok && !strcmp(track_fader(3), "Tunes"), "trackfader 6 renaming the fader keeps the track on it", "track 3 on \"%s\"", track_fader(3));
+	bool refused = !panel_move_uuid("track:2", "f:Nope") && *panel_error && !panel_move_uuid("track:7", "f:Voice") && !*track_fader(2);
+	result(refused, "trackfader 7 no such fader, no such track: refused", "\"%s\"", panel_error);
+	// Off the fader: its sources are where they'd be without it.
+	ok = panel_move_uuid("track:3", "x:rest");
+	pump_for(300);
+	track_row(spotify, &via, &state, &lane);
+	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "new") && lane == -1, "trackfader 8 off the fader: Spotify is NEW again", "track 3 on \"%s\", %s lane %d", track_fader(3), state, lane);
+	drop(mic);
+	drop(spotify);
+	drop(brb);
+	drop(cam);
+}
+
+// The rest of the rule through the real plugin and mixer (review round on #40).
+static const char *saved_of(obs_source_t *src)
+{
+	static char out[64];
+	obs_data_t *priv = obs_source_get_private_settings(src);
+	snprintf(out, sizeof(out), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	obs_data_release(priv);
+	return out;
+}
+static bool report_has(const char *text)
+{
+	calldata_t cd = {0};
+	calldata_set_bool(&cd, "names", true);
+	bool ok = call("faders_debug_report", &cd) && calldata_string(&cd, "report") && strstr(calldata_string(&cd, "report"), text);
+	calldata_free(&cd);
+	return ok;
+}
+static void scenario_trackrules(void)
+{
+	configure("Voice,Game,Music", true);
+	obs_source_t *both = make("ffmpeg_source", "Both");   // Track 2 and 3, never placed
+	obs_source_t *loose = make("ffmpeg_source", "Loose"); // Track 1 only (as make() leaves it)
+	obs_source_set_audio_mixers(both, 0x6);
+	pump_for(300);
+	// The fader as the list spells it, whatever the request's case.
+	bool ok = panel_move_uuid("track:3", "f:music") && !strcmp(track_fader(3), "Music");
+	result(ok, "trackrules 1 stored as the list spells the fader", "track 3 on \"%s\"", track_fader(3));
+	// A refused move changes no other track.
+	ok = !panel_move_uuid("track:2", "f:Nope") && !strcmp(track_fader(3), "Music") && !*track_fader(2);
+	result(ok, "trackrules 2 a refused move leaves the other tracks", "track 3 \"%s\", track 2 \"%s\"", track_fader(3), track_fader(2));
+	// Two tracks: the lowest-numbered decides, in the mixer too.
+	panel_move_uuid("track:2", "f:Game");
+	pump_for(300);
+	ok = !strcmp(mixer_of("Both"), "Game");
+	result(ok, "trackrules 3 on Tracks 2 and 3: Track 2's fader (window and mixer)", "mixer \"%s\"", mixer_of("Both"));
+	// Track 1 on Voice catches every source never placed that's ticked for it.
+	panel_move_uuid("track:1", "f:Voice");
+	pump_for(300);
+	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(mixer_of("Both"), "Game");
+	result(ok, "trackrules 4 Track 1 catches what's never placed (the lowest track still wins)", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
+	// The debug report says so.
+	result(report_has("Loose (through Track 1, not placed yet)"), "trackrules 5 the debug report lists it on Voice, through Track 1", "");
+	// Keep here: placed where it plays now.
+	ok = panel_move(loose, "x:keep") && !strcmp(saved_of(loose), "Voice");
+	result(ok, "trackrules 6 Keep here places it on the fader it plays on", "saved \"%s\"", saved_of(loose));
+	// A removed fader keeps the track's name (deleted); naming it again brings it back.
+	ok = set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
+	obs_data_t *p = panel();
+	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
+	bool deleted = false;
+	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
+		obs_data_t *x = obs_data_array_item(arr, i);
+		deleted = deleted || (obs_data_get_int(x, "track") == 3 && !strcmp(obs_data_get_string(x, "state"), "deleted"));
+		obs_data_release(x);
+	}
+	obs_data_array_release(arr);
+	obs_data_release(p);
+	result(ok && deleted, "trackrules 7 a removed fader keeps the track (deleted)", "track 3 on \"%s\"", track_fader(3));
+	drop(both);
+	drop(loose);
+}
+
+// Saved with the settings, read back at start.
+static void scenario_trackreload(void)
+{
+	if (!start("panel-trackreload", "{\"enabled\":true,\"server\":\"ws://127.0.0.1:9/ingest/panel\",\"key\":\"fdr_test_panelRKEY12\",\"only_live\":true,"
+					 "\"faders\":[{\"value\":\"Voice\"},{\"value\":\"Game\"},{\"value\":\"Music\"}],\"track_faders\":[{\"track\":3,\"fader\":\"Music\"}]}"))
+		return;
+	result(!strcmp(track_fader(3), "Music"), "trackreload 1 a saved track is on its fader after a restart", "\"%s\"", track_fader(3));
+}
+
+// Not onto a fader past the plan.
+static void scenario_tracklocked(void)
+{
+	if (!start("panel-tracklocked", FREE_SETTINGS))
+		return;
+	bool ok = panel_move_uuid("track:2", "f:Effects");
+	result(!ok && strstr(panel_error, "plan") && !*track_fader(2), "tracklocked 1 not onto a locked fader", "ok %d \"%s\"", ok, panel_error);
+}
+
 // Tools → Faders is the window: the OBS properties window it replaced, and its test hooks, are gone.
 static void scenario_nodialog(void)
 {
@@ -411,7 +667,7 @@ static void scenario_nodialog(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
-	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio");
+	bool own_start = !strcmp(which, "locked") || !strcmp(which, "split") || !strcmp(which, "lockedstudio") || !strcmp(which, "tracklocked") || !strcmp(which, "trackreload");
 	if (!own_start && !start(which, NULL))
 		return 1;
 	if (!strcmp(which, "model"))
@@ -432,6 +688,16 @@ int main(int argc, char **argv)
 		scenario_changes();
 	else if (!strcmp(which, "nodialog"))
 		scenario_nodialog();
+	else if (!strcmp(which, "tracks"))
+		scenario_tracks();
+	else if (!strcmp(which, "trackfader"))
+		scenario_trackfader();
+	else if (!strcmp(which, "tracklocked"))
+		scenario_tracklocked();
+	else if (!strcmp(which, "trackrules"))
+		scenario_trackrules();
+	else if (!strcmp(which, "trackreload"))
+		scenario_trackreload();
 	else {
 		fprintf(stderr, "usage: %s model|locked|moves|faders|split|settings|changes|nodialog\n", argv[0]);
 		return 2;

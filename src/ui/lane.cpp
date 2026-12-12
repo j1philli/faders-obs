@@ -486,7 +486,8 @@ void Lane::setChips(const QVector<Chip *> &chips, int newCount)
 			firstNames_ << c->text();
 	}
 	flow_->addWidget(showAll_btn_);
-	count_ = int(chips.size());
+	// Sources, not the tracks on this fader (a track's chip is no source).
+	count_ = int(std::count_if(chips.begin(), chips.end(), [](const Chip *c) { return !c->uuid().startsWith(QLatin1String("track:")); }));
 	new_ = newCount;
 	// A filter in use stays (moving the 21st source out mustn't wipe what you typed).
 	filterRow_->setVisible(count_ > FILTER_ABOVE || !filter_->text().isEmpty());

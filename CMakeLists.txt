@@ -271,7 +271,7 @@ else()
   target_compile_options(faders-panel PRIVATE ${CLANG_CL_SHIM})
 endif()
 add_dependencies(faders-panel faders)
-foreach(scenario model locked lockedstudio moves faders split settings changes nodialog)
+foreach(scenario model locked lockedstudio moves faders split settings changes nodialog tracks trackfader tracklocked trackrules trackreload)
   add_test(NAME panel-${scenario} COMMAND faders-panel ${scenario})
 endforeach()
 
@@ -282,7 +282,7 @@ target_compile_definitions(faders-meters PRIVATE FADERS_PLUGIN_BIN="${PLUGIN_BIN
 target_link_options(faders-meters PRIVATE "-F${FRAMEWORKS}" "-Wl,-rpath,${FRAMEWORKS}")
 target_link_libraries(faders-meters PRIVATE "-framework libobs")
 add_dependencies(faders-meters faders)
-foreach(scenario lanes sources busy)
+foreach(scenario lanes sources busy tracks)
   add_test(NAME meters-${scenario} COMMAND faders-meters ${scenario})
 endforeach()
 

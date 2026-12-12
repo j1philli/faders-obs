@@ -98,6 +98,7 @@ struct fdr_mixer {
 
 	pthread_mutex_t mu;   // guards faders, snapshot pointer swap, fade, dropped, stats
 	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
+	char tracks[FDR_TRACKS][FDR_STEM_NAME_MAX]; // a track on a fader: Track t → tracks[t - 1] ("" = none)
 	int n_faders;
 	// A rebuild collects against the requested list. Only a complete snapshot
 	// can publish new indices to the mixer and the uplink.
@@ -128,6 +129,7 @@ struct fdr_mixer {
 	os_event_t *stop_ev;
 	bool dirty; // accessed via os_atomic_*
 	uint64_t rebuild_generation;
+	volatile long settle; // rebuilds still owed after a track tick (fdr_mixer_mark_dirty)
 	uint64_t given_dur_ns;   // from the frontend's transition duration setting (0 = none)
 	uint64_t dbg_until;      // FADERS_DEBUG: log every tick until this time
 	uint64_t learned_dur_ns; // measured from the last fade: when get_time() reached 1
@@ -710,16 +712,22 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 
 // ── Main thread: assignments ────────────────────────────────────────────────────────────
 
-// Locked. Where a source plays: the fader it was put on (see placement.h), or REST: never placed
-// (NEW), placed in Everything else, or on a fader that is locked by the plan or no longer exists.
-// Nothing is guessed from the kind of source or its OBS tracks.
-static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, obs_source_t *src, enum fdr_state *state)
+// Where a source plays: the fader it was put on (see placement.h), the fader a track it's
+// ticked for was put on (only if it was never placed itself), or REST: NEW, placed in Everything
+// else, or on a fader that is locked by the plan or no longer exists. Nothing is guessed from the
+// kind of source; tracks count only where the streamer put one on a fader.
+static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], int stream, obs_source_t *src, enum fdr_state *state)
 {
 	obs_data_t *priv = obs_source_get_private_settings(src);
 	bool has = obs_data_has_user_value(priv, FDR_FADER_SETTING);
 	const char *name = obs_data_get_string(priv, FDR_FADER_SETTING);
 	enum fdr_saved saved = !has ? FDR_SAVED_NEW : *name ? FDR_SAVED_FADER : FDR_SAVED_REST;
-	int idx = fdr_place_effective(list, saved, name, false, state);
+	struct fdr_track_map tracks;
+	for (int t = 0; t < FDR_TRACKS; t++)
+		tracks.fader[t] = mapped[t];
+	tracks.stream = stream;
+	// A track on a fader brings the never-placed sources ticked for it, as OBS ticks them now.
+	int idx = fdr_place_resolve(list, &tracks, saved, name, obs_source_get_audio_mixers(src), false, state, NULL);
 	obs_data_release(priv);
 	// The split fader's YouTube source (and anything else on it but its Twitch source) is never
 	// in these lanes: splitmix.c mixes it, or it plays in Everything else.
@@ -735,6 +743,8 @@ static bool is_audio_input(obs_source_t *s)
 }
 
 struct collect {
+	int stream;
+	char tracks[FDR_TRACKS][FDR_STEM_NAME_MAX];
 	fdr_splitmix_t *split;
 	struct fdr_fader_list list;
 	struct snapshot *snap;
@@ -753,7 +763,7 @@ static bool collect_cb(void *param, obs_source_t *s)
 	memset(e, 0, sizeof(*e));
 	e->weak = obs_source_get_weak_source(s);
 	snprintf(e->name, sizeof(e->name), "%s", obs_source_get_name(s));
-	e->fader = resolve_fader(&c->list, c->split, s, NULL);
+	e->fader = resolve_fader(&c->list, c->split, c->tracks, c->stream, s, NULL);
 	obs_data_t *priv = obs_source_get_private_settings(s);
 	e->force = obs_data_get_bool(priv, FDR_FORCE_SETTING);
 	obs_data_release(priv);
@@ -865,7 +875,8 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	memcpy(names, m->requested_names, sizeof(names));
 	int n = m->requested_count;
 	int wire = n < m->max_stems ? n : m->max_stems;
-	struct collect c = {m->split, {ptrs, n, wire}, snap};
+	struct collect c = {.stream = m->stream_track, .split = m->split, .list = {ptrs, n, wire}, .snap = snap};
+	memcpy(c.tracks, m->tracks, sizeof(c.tracks));
 	pthread_mutex_unlock(&m->mu);
 	for (int i = 0; i < c.list.n; i++)
 		ptrs[i] = names[i];
@@ -1010,6 +1021,10 @@ static void *rebuild_thread(void *param)
 		pthread_mutex_unlock(&m->mu);
 		if (fdr_splitmix_poll(m->split))
 			os_atomic_set_bool(&m->dirty, true); // the hub's hello changed: the split may turn on or off
+		if (os_atomic_load_long(&m->settle) > 0) {
+			os_atomic_dec_long(&m->settle);
+			os_atomic_set_bool(&m->dirty, true);
+		}
 		if (os_atomic_exchange_bool(&m->dirty, false)) {
 			fdr_mixer_rebuild(m);
 		}
@@ -1150,6 +1165,27 @@ static void announce(struct fdr_mixer *m)
 	fdr_uplink_set_stems(m->uplink, names, n + 1, true);
 }
 
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders)
+{
+	if (!m)
+		return;
+	pthread_mutex_lock(&m->mu);
+	for (int t = 0; t < FDR_TRACKS; t++)
+		snprintf(m->tracks[t], sizeof(m->tracks[t]), "%s", faders && faders[t] ? faders[t] : "");
+	pthread_mutex_unlock(&m->mu);
+	// No rebuild here: set_faders follows with the names that go with these (one rebuild, never
+	// a snapshot with the new tracks and the old names).
+}
+
+void fdr_mixer_mark_dirty(fdr_mixer_t *m)
+{
+	if (!m)
+		return;
+	// OBS signals a track change just before it stores it: rebuild now and once more a poll later,
+	// so the rebuild that counts reads the stored ticks.
+	os_atomic_set_long(&m->settle, 2);
+}
+
 void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int max_stems)
 {
 	if (!m)
@@ -1203,7 +1239,7 @@ const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src)
 	for (int i = 0; i < m->n_faders; i++)
 		names[i] = m->names[i];
 	struct fdr_fader_list l = {names, m->n_faders, m->n_wire};
-	int idx = resolve_fader(&l, m->split, src, NULL);
+	int idx = resolve_fader(&l, m->split, m->tracks, m->stream_track, src, NULL);
 	for (int i = 0; i < m->n_dropped; i++)
 		if (obs_weak_source_references_source(m->dropped[i], src))
 			idx = REST;

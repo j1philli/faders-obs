@@ -172,7 +172,8 @@ events; the audio thread takes a strong reference per source per tick):
 3. Sum into its fader (`faders_fader` private setting by name; absent = Everything else
    (NEW, never placed); "" = Everything else; a name that is no longer a fader = Everything
    else; faders past the plan's `maxStems` fold into Everything else). Nothing is placed by
-   kind of source or by OBS track.
+   kind of source; an OBS track counts only where the streamer put it on a fader (a source never
+   placed, ticked for that track, plays there: see "Tracks on faders" below).
 4. Everything else = unclamped track − Σ faders. Σ(all stems) == the streamed track exactly.
 5. Oracle: per ~0.5 s window, the residual correlated with each included source's
    contribution; |r| > 0.5 three windows in a row. r < 0: the source isn't in the stream the
@@ -190,7 +191,17 @@ plan cap folds faders (hub `maxStems` 2 → 2 + Everything else on the wire); an
 mismatch dropped after 1.3 s; a 2.5 s Fade to Color to a silent scene and back drops nothing; the same audio from a second source warned about and left on its fader.
 
 Placement (`src/placement.c`): sources start in Everything else, marked NEW, until placed.
-There are no rules and no track mapping. A move is checked against the faders as they are
+Nothing is guessed: only the streamer places a source, or puts a track on a fader (below). A move is checked against the faders as they are
 then: one to a fader that is gone or past the plan is refused and changes nothing. In Tools → Faders a NEW source sits in the Everything else lane with a NEW tag, and on
 **Place your sources**; moving it to a fader, or **Keep here** (`x:rest`, stored as ""),
 clears the tag. The window's placement values are the ones `faders_place` takes.
+
+Tracks on faders (`placement.h`, `track_faders` in the plugin's settings): the streamer can put
+an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`; `x:rest` takes
+it off). A source's own placement always wins; a source never placed that is ticked for an
+assigned track plays on that track's fader (state `track`, `via_track` in the snapshot), live as
+OBS ticks change, the lowest-numbered assigned track first. Such a source stays NEW until the
+streamer keeps or moves it (OBS ticks every track for a new source). The mixer, the window and the
+debug report resolve placement with the same function (`fdr_place_resolve`). Not onto a locked
+fader (refused), nor onto the split fader (one source per platform); a fader carrying a track
+can't be split. Renames follow; a removed fader keeps the name (`deleted`), as for sources.

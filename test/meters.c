@@ -203,6 +203,38 @@ static void scenario_sources(void)
 	result(metered == 0, "sources 4 a source that's gone isn't metered", "%d metered", metered);
 }
 
+// A track on a fader: what viewers hear on it. A source never placed, ticked for Track 3 (on Music),
+// plays on Music only if it's also on the track the stream carries (Track 1 here).
+static bool move_track(const char *id, const char *value)
+{
+	calldata_t cd = {0};
+	calldata_set_string(&cd, "uuid", id);
+	calldata_set_string(&cd, "value", value);
+	bool ok = call("faders_panel_move", &cd) && calldata_bool(&cd, "ok");
+	calldata_free(&cd);
+	return ok;
+}
+static void scenario_tracks(void)
+{
+	setup();
+	float lv[16];
+	bool running;
+	bool ok = move_track("track:3", "f:Music");
+	obs_source_set_audio_mixers(other, 0x4); // Track 3 only: not in the stream
+	pump_for(400);
+	levels(lv, 16, &running);
+	pump_for(400);
+	int n = levels(lv, 16, &running);
+	result(ok && n == 4 && lv[2] < 0.001f, "tracks 1 on Music through Track 3, but off the stream's track: Music is silent", "Music %.3f", n > 2 ? lv[2] : -1);
+	obs_source_set_audio_mixers(other, 0x5); // Track 1 and 3: in the stream, through Track 3
+	pump_for(400);
+	levels(lv, 16, &running);
+	pump_for(400);
+	n = levels(lv, 16, &running);
+	result(n == 4 && fabsf(lv[2] - 0.25f) < 0.05f && lv[3] < 0.02f, "tracks 2 on the stream's track too: it plays on Music, not in Everything else", "Music %.3f, Everything else %.3f",
+	       n > 2 ? lv[2] : -1, n > 3 ? lv[3] : -1);
+}
+
 static void scenario_busy(void)
 {
 	setup();
@@ -235,6 +267,8 @@ int main(int argc, char **argv)
 		scenario_sources();
 	else if (!strcmp(which, "busy"))
 		scenario_busy();
+	else if (!strcmp(which, "tracks"))
+		scenario_tracks();
 	else {
 		fprintf(stderr, "usage: %s lanes|sources|busy\n", argv[0]);
 		return 2;

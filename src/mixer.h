@@ -48,6 +48,12 @@ void fdr_mixer_set_transition_duration(fdr_mixer_t *m, int duration_ms);
 // Fader names in id order (≤ FDR_MAX_FADERS, ≤ FDR_STEM_NAME_MAX chars each) and the plan's
 // allowance: faders past max_stems are folded into Everything else, never dropped.
 void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int max_stems);
+// Tracks on faders: faders[t - 1] is the fader OBS's Track t is on (NULL or "" = none; 6 entries,
+// placement.h's FDR_TRACKS). A source never placed and ticked for one plays on it. Stored only:
+// call fdr_mixer_set_faders (which rebuilds) after it.
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders);
+// Something the mixer can't see changed (a source's track ticks): rebuild soon, off this thread.
+void fdr_mixer_mark_dirty(fdr_mixer_t *m);
 // Re-read the sources and their assignments (after a change the mixer didn't see itself).
 void fdr_mixer_rebuild(fdr_mixer_t *m);
 // Fader names as configured, how many are on the wire (the rest folded), and the mismatch.

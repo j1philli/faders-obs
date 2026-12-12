@@ -48,31 +48,77 @@ static bool locked(const struct fdr_fader_list *l, int i)
 	return l->open > 0 && l->open < l->n && i >= l->open;
 }
 
-int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
+// A fader by name: on it, locked, gone, or dropped by the oracle.
+static int on_fader(const struct fdr_fader_list *l, const char *name, bool dropped, enum fdr_state on, enum fdr_state *st)
+{
+	int idx = fdr_place_find(l, name);
+	if (idx < 0) {
+		*st = FDR_STATE_DELETED;
+	} else if (locked(l, idx)) {
+		*st = FDR_STATE_LOCKED;
+		idx = -1;
+	} else if (dropped) {
+		*st = FDR_STATE_DROPPED;
+		idx = -1;
+	} else {
+		*st = on;
+	}
+	return idx;
+}
+
+int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers)
+{
+	if (!tracks)
+		return 0;
+	for (int t = 0; t < FDR_TRACKS; t++)
+		if (t + 1 != tracks->stream && (mixers & (1u << t)) && tracks->fader[t] && *tracks->fader[t])
+			return t + 1;
+	const int s = tracks->stream;
+	if (s >= 1 && s <= FDR_TRACKS && (mixers & (1u << (s - 1))) && tracks->fader[s - 1] && *tracks->fader[s - 1])
+		return s;
+	return 0;
+}
+
+int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, enum fdr_saved saved, const char *name, uint32_t mixers, bool dropped, enum fdr_state *state,
+		      int *track)
 {
 	enum fdr_state st;
-	int idx = -1;
+	int idx = -1, via = 0;
 	if (saved == FDR_SAVED_NEW) {
-		st = FDR_STATE_NEW;
+		via = fdr_place_track_of(tracks, mixers);
+		if (via)
+			idx = on_fader(l, tracks->fader[via - 1], dropped, FDR_STATE_TRACK, &st);
+		else
+			st = FDR_STATE_NEW;
 	} else if (saved == FDR_SAVED_REST || !name || !*name) {
 		st = FDR_STATE_REST;
 	} else {
-		idx = fdr_place_find(l, name);
-		if (idx < 0) {
-			st = FDR_STATE_DELETED;
-		} else if (locked(l, idx)) {
-			st = FDR_STATE_LOCKED;
-			idx = -1;
-		} else if (dropped) {
-			st = FDR_STATE_DROPPED;
-			idx = -1;
-		} else {
-			st = FDR_STATE_ON_FADER;
-		}
+		idx = on_fader(l, name, dropped, FDR_STATE_ON_FADER, &st);
 	}
 	if (state)
 		*state = st;
+	if (track)
+		*track = via;
 	return idx;
+}
+
+int fdr_place_listed(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, int effective, enum fdr_state state, const char *name, int track)
+{
+	if (state != FDR_STATE_LOCKED && state != FDR_STATE_DROPPED)
+		return effective;
+	return fdr_place_find(l, track > 0 && tracks ? tracks->fader[track - 1] : name);
+}
+
+enum fdr_value fdr_place_keep(enum fdr_saved saved, int effective)
+{
+	if (saved != FDR_SAVED_NEW)
+		return FDR_VALUE_KEEP;
+	return effective >= 0 ? FDR_VALUE_FADER : FDR_VALUE_REST;
+}
+
+int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
+{
+	return fdr_place_resolve(l, NULL, saved, name, 0, dropped, state, NULL);
 }
 
 const char *fdr_state_name(enum fdr_state s)
@@ -88,6 +134,8 @@ const char *fdr_state_name(enum fdr_state s)
 		return "locked";
 	case FDR_STATE_DELETED:
 		return "deleted";
+	case FDR_STATE_TRACK:
+		return "track";
 	case FDR_STATE_DROPPED:
 		return "dropped";
 	}
