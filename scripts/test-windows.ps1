@@ -2,15 +2,18 @@
 # Run both native suites without installing the plugin or launching OBS.
 [CmdletBinding()]
 param(
-    [string]$Deps = (Join-Path $PSScriptRoot '..\.deps'),
+    [string]$Deps,
     [string]$QtTestRoot,
     [string]$ObsRoot,
-    [string]$BuildRoot = (Join-Path $PSScriptRoot '..\build-win-tests'),
+    [string]$BuildRoot,
     [string]$ToolchainFile,
     [int]$Jobs = 4
 )
 $ErrorActionPreference = 'Stop'
 $Repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+# Windows PowerShell 5.1 can leave PSScriptRoot empty in parameter defaults.
+if (!$Deps) { $Deps = Join-Path $Repo '.deps' }
+if (!$BuildRoot) { $BuildRoot = Join-Path $Repo 'build-win-tests' }
 $Deps = (Resolve-Path $Deps).Path
 if (!$ObsRoot) { $ObsRoot = Join-Path $Deps 'win\obs' }
 $ObsRoot = (Resolve-Path $ObsRoot).Path
