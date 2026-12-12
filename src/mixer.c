@@ -99,6 +99,7 @@ struct fdr_mixer {
 	pthread_mutex_t mu;   // guards faders, snapshot pointer swap, fade, dropped, stats
 	char names[FDR_MAX_FADERS][FDR_STEM_NAME_MAX];
 	char tracks[FDR_TRACKS][FDR_STEM_NAME_MAX]; // a track on a fader: Track t → tracks[t - 1] ("" = none)
+	long long track_at[FDR_TRACKS];              // when it went on (placement.h's clock)
 	int n_faders;
 	// A rebuild collects against the requested list. Only a complete snapshot
 	// can publish new indices to the mixer and the uplink.
@@ -142,6 +143,51 @@ struct fdr_mixer {
 };
 
 static void announce(struct fdr_mixer *m);
+
+// ── Placement writes (mixer.h) ──────────────────────────────────────────────────────────
+// One lock for every placement write and every rebuild's read of them. A writer holds it for the
+// whole action (its thread's batches nest); a rebuild only try-locks it, so it never waits for a
+// writer, and the audio thread (which waits for m->mu, held by a rebuild) never waits for one either.
+#if defined(_MSC_VER) && !defined(__clang__)
+#define FDR_THREAD_LOCAL __declspec(thread)
+#else
+#define FDR_THREAD_LOCAL _Thread_local
+#endif
+static pthread_mutex_t place_mu = PTHREAD_MUTEX_INITIALIZER;
+static FDR_THREAD_LOCAL int place_depth; // this thread's open batches
+static volatile bool place_owed;         // a rebuild was put off while a batch was open
+
+void fdr_place_begin(void)
+{
+	if (place_depth++ == 0)
+		pthread_mutex_lock(&place_mu);
+}
+
+bool fdr_place_end(void)
+{
+	if (place_depth <= 0)
+		return false; // not in a batch
+	if (--place_depth > 0)
+		return false; // an inner one: the outer one is still writing
+	pthread_mutex_unlock(&place_mu);
+	return os_atomic_load_bool(&place_owed);
+}
+
+// A rebuild's read: true with the placement lock held (place_read_end after), false when a batch
+// is open (this thread's own or another's): the rebuild is then owed.
+static bool place_read_begin(void)
+{
+	if (place_depth > 0 || pthread_mutex_trylock(&place_mu) != 0) {
+		os_atomic_set_bool(&place_owed, true);
+		return false;
+	}
+	os_atomic_set_bool(&place_owed, false); // this rebuild reads everything written so far
+	return true;
+}
+static void place_read_end(void)
+{
+	pthread_mutex_unlock(&place_mu);
+}
 
 static inline bool near(uint64_t a, uint64_t b)
 {
@@ -405,7 +451,8 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 		// slot->active keeps the real state, so the next tick gates it as inactive.
 		if (ambiguous && in_a && !in_b && was_active && !active)
 			active = true;
-		if (e->fader == REST) { // Everything else: whatever the stream has of it is in the residual
+		// Everything else: whatever the stream has of it is in the residual.
+		if (e->fader == REST || e->fader >= n_wire) {
 			why[k] = 'R';
 			obs_source_release(s);
 			continue;
@@ -712,26 +759,54 @@ static void on_track(void *param, size_t mix_idx, struct audio_data *data)
 
 // ── Main thread: assignments ────────────────────────────────────────────────────────────
 
-// Where a source plays: the fader it was put on (see placement.h), the fader a track it's
-// ticked for was put on (only if it was never placed itself), or REST: NEW, placed in Everything
-// else, or on a fader that is locked by the plan or no longer exists. Nothing is guessed from the
-// kind of source; tracks count only where the streamer put one on a fader.
-static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], int stream, obs_source_t *src, enum fdr_state *state)
+// A source's placement settings, copied out in one read (mixer.h: under the placement lock, so
+// never half of a write).
+struct place_read {
+	char fader[FDR_STEM_NAME_MAX * 2];
+	char platform[32];
+	long long at;
+	long long ticked_at[FDR_TRACKS];
+	bool force;
+};
+static void read_place(obs_source_t *src, struct place_read *r)
 {
 	obs_data_t *priv = obs_source_get_private_settings(src);
-	bool has = obs_data_has_user_value(priv, FDR_FADER_SETTING);
-	const char *name = obs_data_get_string(priv, FDR_FADER_SETTING);
-	enum fdr_saved saved = !has ? FDR_SAVED_NEW : *name ? FDR_SAVED_FADER : FDR_SAVED_REST;
-	struct fdr_track_map tracks;
-	for (int t = 0; t < FDR_TRACKS; t++)
-		tracks.fader[t] = mapped[t];
-	tracks.stream = stream;
-	// A track on a fader brings the never-placed sources ticked for it, as OBS ticks them now.
-	int idx = fdr_place_resolve(list, &tracks, saved, name, obs_source_get_audio_mixers(src), false, state, NULL);
+	snprintf(r->fader, sizeof(r->fader), "%s", obs_data_get_string(priv, FDR_FADER_SETTING));
+#ifdef FDR_PLACE_TEST_HOOK
+	FDR_PLACE_TEST_HOOK(src); // test/place-race.c: a write lands here, halfway through the read
+#endif
+	snprintf(r->platform, sizeof(r->platform), "%s", obs_data_get_string(priv, FDR_PLATFORM_SETTING));
+	r->at = obs_data_get_int(priv, FDR_PLACED_AT_SETTING);
+	fdr_read_ticked_at(priv, r->ticked_at);
+	r->force = obs_data_get_bool(priv, FDR_FORCE_SETTING);
 	obs_data_release(priv);
-	// The split fader's YouTube source (and anything else on it but its Twitch source) is never
-	// in these lanes: splitmix.c mixes it, or it plays in Everything else.
-	if (idx >= 0 && fdr_splitmix_parks(split, src))
+}
+
+// Where a source plays: the fader a track it's ticked for was put on (its box, see
+// placement.h), else the fader it was put on, or REST: in Everything else, or on a fader that is
+// locked by the plan or no longer exists. Nothing is guessed from the
+// kind of source; tracks count only where the streamer put one on a fader.
+static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *split, const char mapped[][FDR_STEM_NAME_MAX], const long long *at, obs_source_t *src, const struct place_read *r, enum fdr_state *state)
+{
+	const char *name = r->fader;
+	struct fdr_track_map tracks;
+	for (int t = 0; t < FDR_TRACKS; t++) {
+		tracks.fader[t] = mapped[t];
+		tracks.at[t] = at[t];
+	}
+	// A track on a fader takes every source ticked for it, as OBS ticks them now (its box),
+	// except one placed since and the split fader's own two (placement.h).
+	// The split fader's own two are held only while it is one of the faders (a removed split fader
+	// holds nothing).
+	struct fdr_place_source s = {*name ? FDR_SAVED_FADER : FDR_SAVED_REST, name, r->at, obs_source_get_audio_mixers(src),
+				     fdr_place_find(list, name) >= 0 && fdr_splitmix_holds(split, name, r->platform), {0}};
+	memcpy(s.ticked_at, r->ticked_at, sizeof(s.ticked_at));
+	int via = 0;
+	int idx = fdr_place_resolve(list, &tracks, &s, false, state, &via);
+	// The split fader's YouTube source (and anything else saved on it but its Twitch source) is
+	// never in these lanes: splitmix.c mixes it, or it plays in Everything else. A source in a
+	// track's box plays on the box's fader, whatever it was saved on.
+	if (idx >= 0 && !via && fdr_splitmix_parks(split, src, r->fader, r->platform))
 		idx = -1;
 	return idx < 0 ? REST : idx;
 }
@@ -743,7 +818,7 @@ static bool is_audio_input(obs_source_t *s)
 }
 
 struct collect {
-	int stream;
+	long long at[FDR_TRACKS];
 	char tracks[FDR_TRACKS][FDR_STEM_NAME_MAX];
 	fdr_splitmix_t *split;
 	struct fdr_fader_list list;
@@ -763,10 +838,10 @@ static bool collect_cb(void *param, obs_source_t *s)
 	memset(e, 0, sizeof(*e));
 	e->weak = obs_source_get_weak_source(s);
 	snprintf(e->name, sizeof(e->name), "%s", obs_source_get_name(s));
-	e->fader = resolve_fader(&c->list, c->split, c->tracks, c->stream, s, NULL);
-	obs_data_t *priv = obs_source_get_private_settings(s);
-	e->force = obs_data_get_bool(priv, FDR_FORCE_SETTING);
-	obs_data_release(priv);
+	struct place_read r;
+	read_place(s, &r);
+	e->fader = resolve_fader(&c->list, c->split, c->tracks, c->at, s, &r, NULL);
+	e->force = r.force;
 	c->snap->n++;
 	return true;
 }
@@ -865,6 +940,11 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 {
 	if (!m)
 		return;
+	// Placements are read whole or not at all (mixer.h): while a batch of writes is open the source
+	// list stays as it is, and the rebuild is owed (the rebuild thread or the batch's end does it).
+	// The split's refresh reads them too (the split fader's sources), so it is inside.
+	if (!place_read_begin())
+		return;
 	struct snapshot *snap = bzalloc(sizeof(*snap));
 	pthread_mutex_lock(&m->mu);
 	// libobs may block during enumeration. Copy the routing inputs under the
@@ -875,8 +955,9 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	memcpy(names, m->requested_names, sizeof(names));
 	int n = m->requested_count;
 	int wire = n < m->max_stems ? n : m->max_stems;
-	struct collect c = {.stream = m->stream_track, .split = m->split, .list = {ptrs, n, wire}, .snap = snap};
+	struct collect c = {.split = m->split, .list = {ptrs, n, wire}, .snap = snap};
 	memcpy(c.tracks, m->tracks, sizeof(c.tracks));
+	memcpy(c.at, m->track_at, sizeof(c.at));
 	pthread_mutex_unlock(&m->mu);
 	for (int i = 0; i < c.list.n; i++)
 		ptrs[i] = names[i];
@@ -885,6 +966,7 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	pthread_mutex_lock(&m->mu);
 	if (generation != m->rebuild_generation) {
 		pthread_mutex_unlock(&m->mu);
+		place_read_end();
 		free_snapshot(snap);
 		return;
 	}
@@ -914,6 +996,7 @@ void fdr_mixer_rebuild(fdr_mixer_t *m)
 	bool warn = snap->overflow && !m->overflow_warned;
 	m->overflow_warned = m->overflow_warned || snap->overflow;
 	pthread_mutex_unlock(&m->mu);
+	place_read_end();
 	if (warn)
 		fdr_log(LOG_WARNING, "more than %d audio sources: the ones past that are left in Everything else", MAX_ENTRIES);
 	track_transition(m);
@@ -1025,9 +1108,8 @@ static void *rebuild_thread(void *param)
 			os_atomic_dec_long(&m->settle);
 			os_atomic_set_bool(&m->dirty, true);
 		}
-		if (os_atomic_exchange_bool(&m->dirty, false)) {
+		if (os_atomic_exchange_bool(&m->dirty, false) || os_atomic_load_bool(&place_owed))
 			fdr_mixer_rebuild(m);
-		}
 	}
 	return NULL;
 }
@@ -1165,13 +1247,15 @@ static void announce(struct fdr_mixer *m)
 	fdr_uplink_set_stems(m->uplink, names, n + 1, true);
 }
 
-void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders)
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders, const long long *at)
 {
 	if (!m)
 		return;
 	pthread_mutex_lock(&m->mu);
-	for (int t = 0; t < FDR_TRACKS; t++)
+	for (int t = 0; t < FDR_TRACKS; t++) {
 		snprintf(m->tracks[t], sizeof(m->tracks[t]), "%s", faders && faders[t] ? faders[t] : "");
+		m->track_at[t] = at ? at[t] : 0;
+	}
 	pthread_mutex_unlock(&m->mu);
 	// No rebuild here: set_faders follows with the names that go with these (one rebuild, never
 	// a snapshot with the new tracks and the old names).
@@ -1234,16 +1318,16 @@ const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src)
 {
 	if (!m || !src)
 		return NULL;
+	// As the source list has it (what plays now): placements aren't read here, off a rebuild, where
+	// a write could be halfway (mixer.h).
 	pthread_mutex_lock(&m->mu);
-	const char *names[FDR_MAX_FADERS];
-	for (int i = 0; i < m->n_faders; i++)
-		names[i] = m->names[i];
-	struct fdr_fader_list l = {names, m->n_faders, m->n_wire};
-	int idx = resolve_fader(&l, m->split, m->tracks, m->stream_track, src, NULL);
-	for (int i = 0; i < m->n_dropped; i++)
-		if (obs_weak_source_references_source(m->dropped[i], src))
-			idx = REST;
-	const char *name = idx == REST ? NULL : m->names[idx];
+	int idx = REST;
+	for (int i = 0; m->snap && i < m->snap->n; i++)
+		if (obs_weak_source_references_source(m->snap->e[i].weak, src)) {
+			idx = m->snap->e[i].fader;
+			break;
+		}
+	const char *name = idx == REST || idx >= m->n_wire ? NULL : m->names[idx];
 	pthread_mutex_unlock(&m->mu);
 	return name;
 }
@@ -1258,19 +1342,6 @@ bool fdr_mixer_is_dropped(fdr_mixer_t *m, obs_source_t *src)
 		dropped = obs_weak_source_references_source(m->dropped[i], src);
 	pthread_mutex_unlock(&m->mu);
 	return dropped;
-}
-
-void fdr_mixer_assign(fdr_mixer_t *m, obs_source_t *src, const char *fader)
-{
-	if (!src)
-		return;
-	obs_data_t *priv = obs_source_get_private_settings(src);
-	if (!fader)
-		obs_data_erase(priv, FDR_FADER_SETTING);
-	else
-		obs_data_set_string(priv, FDR_FADER_SETTING, fader);
-	obs_data_release(priv);
-	fdr_mixer_rebuild(m);
 }
 
 // ── Test hook ───────────────────────────────────────────────────────────────────────────

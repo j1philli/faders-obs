@@ -34,7 +34,7 @@ class SourcesShowTest : public QObject {
 		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
 		b.add(QStringLiteral("Game Capture"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
 		b.add(QStringLiteral("Spotify"), QStringLiteral("ffmpeg_source"));
-		b.add(QStringLiteral("BRB music"), QStringLiteral("ffmpeg_source"), QString(), true);
+		b.add(QStringLiteral("BRB music"), QStringLiteral("ffmpeg_source"));
 		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"));
 		b.byName(QStringLiteral("Spotify"))->tracks = 0x3;
 		b.byName(QStringLiteral("BRB music"))->tracks = 0x2;
@@ -88,7 +88,7 @@ private slots:
 		for (int i = 0; i < c->count(); i++)
 			if (!c->itemText(i).isEmpty())
 				items << c->itemText(i);
-		QCOMPARE(items, (QStringList{QStringLiteral("Sources (5)"), QStringLiteral("Tracks"), QStringLiteral("All"), QStringLiteral("New (2)"), QStringLiteral("On faders (2)"), QStringLiteral("Everything else (3)")}));
+		QCOMPARE(items, (QStringList{QStringLiteral("Sources (5)"), QStringLiteral("Tracks"), QStringLiteral("All"), QStringLiteral("On faders (2)"), QStringLiteral("Everything else (3)")}));
 		QVERIFY(c->currentText().startsWith(QStringLiteral("Sources"))); // the list as it always was
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 5);
 		QVERIFY2(!column(w, 0).join(QLatin1Char('|')).contains(QStringLiteral("Track")), qPrintable(column(w, 0).join(QLatin1Char('|'))));
@@ -117,10 +117,12 @@ private slots:
 			 qPrintable(names.join(QLatin1Char('|'))));
 		QVERIFY(column(w, 1).join(QString()).isEmpty()); // the Fader column is for its sources
 		// Its sources, under it, with where each one plays.
-		QCOMPARE(children(w, 2), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Spotify  NEW")}));
-		QCOMPARE(children(w, 3), QStringList{QStringLiteral("Alert Box  NEW")});
+		QCOMPARE(children(w, 2), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Spotify")}));
+		QCOMPARE(children(w, 3), QStringList{QStringLiteral("Alert Box")});
 		QAbstractItemModel *m = w.sourcesPalette()->view()->model();
-		QCOMPARE(m->index(0, 1, track(w, 2)).data().toString(), QStringLiteral("Everything else"));
+		// BRB music is on Track 2 only, and the stream carries Track 1: it's in no layer at all.
+		QCOMPARE(m->index(0, 1, track(w, 2)).data().toString(), QStringLiteral("Not in your stream"));
+		QCOMPARE(m->index(1, 1, track(w, 2)).data().toString(), QStringLiteral("Everything else")); // Spotify: Tracks 1 and 2
 		// For a screen reader: the count in the name, the sources in the description.
 		QCOMPARE(track(w, 2).data(Qt::AccessibleTextRole).toString(), QStringLiteral("Track 2, 2 sources"));
 		QCOMPARE(track(w, 2).data(Qt::AccessibleDescriptionRole).toString(), QStringLiteral("BRB music, Spotify"));
@@ -161,7 +163,7 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Spotify"))->fader, QStringLiteral("Music"));
 		QCOMPARE(b.byName(QStringLiteral("BRB music"))->fader, QString()); // only what was picked
 		QVERIFY(w.undo());
-		QVERIFY(!b.byName(QStringLiteral("Spotify"))->placed);
+		QVERIFY(b.byName(QStringLiteral("Spotify"))->fader.isEmpty());
 		// Picked under two tracks, it moves once.
 		p->select({QStringLiteral("track:1/") + uuid(b, "Spotify"), QStringLiteral("track:2/") + uuid(b, "Spotify")});
 		QCOMPARE(p->selectedUuids(), QStringList{uuid(b, "Spotify")});
@@ -171,7 +173,7 @@ private slots:
 		QCOMPARE(fdr::sourcesFromMime(mime.get()), QStringList{uuid(b, "Spotify")});
 		// Dragged from under two tracks at once, it's carried once.
 		const QModelIndex under1 = m->index(m->rowCount(track(w, 1)) - 1, 0, track(w, 1)); // Spotify, last under Track 1
-		QCOMPARE(under1.data().toString(), QStringLiteral("Spotify  NEW"));
+		QCOMPARE(under1.data().toString(), QStringLiteral("Spotify"));
 		std::unique_ptr<QMimeData> both(m->mimeData({under1, m->index(1, 0, track(w, 2))}));
 		QCOMPARE(fdr::sourcesFromMime(both.get()), QStringList{uuid(b, "Spotify")});
 	}
@@ -224,8 +226,8 @@ private slots:
 		basic(b);
 		fdr::Window w(&b);
 		show(w);
-		QVERIFY(choose(w, QStringLiteral("New")));
-		QCOMPARE(column(w, 0), (QStringList{QStringLiteral("Alert Box  NEW"), QStringLiteral("Spotify  NEW")}));
+		QVERIFY(choose(w, QStringLiteral("On faders")));
+		QCOMPARE(w.sourcesPalette()->visibleRows(), 2);
 		QVERIFY(choose(w, QStringLiteral("Everything else")));
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 3);
 	}
@@ -241,10 +243,10 @@ private slots:
 		QStringList names = column(w, 0);
 		QCOMPARE(names.size(), 2);
 		QVERIFY(names[0].startsWith(QStringLiteral("Track 1")) && names[1].startsWith(QStringLiteral("Track 2")));
-		QCOMPARE(children(w, 2), QStringList{QStringLiteral("Spotify  NEW")}); // under it, just what was searched for
+		QCOMPARE(children(w, 2), QStringList{QStringLiteral("Spotify")}); // under it, just what was searched for
 		w.sourcesPalette()->searchField()->setText(QStringLiteral("track 3"));
 		QCOMPARE(w.sourcesPalette()->visibleRows(), 1);
-		QCOMPARE(children(w, 1), QStringList{QStringLiteral("Alert Box  NEW")}); // the only row now; its name matched, so all of its sources
+		QCOMPARE(children(w, 1), QStringList{QStringLiteral("Alert Box")}); // the only row now; its name matched, so all of its sources
 	}
 
 	void theYouTubeTrackIsMarkedOnlyWhileSplit()
@@ -254,10 +256,8 @@ private slots:
 		b.faders = {QStringLiteral("Voice"), QStringLiteral("Game"), QStringLiteral("Music")};
 		b.splitFader = QStringLiteral("Music");
 		b.youtubeTrack = 3;
-		b.byName(QStringLiteral("Spotify"))->placed = true;
 		b.byName(QStringLiteral("Spotify"))->fader = QStringLiteral("Music");
 		b.byName(QStringLiteral("Spotify"))->platform = QStringLiteral("twitch");
-		b.byName(QStringLiteral("Alert Box"))->placed = true;
 		b.byName(QStringLiteral("Alert Box"))->fader = QStringLiteral("Music");
 		b.byName(QStringLiteral("Alert Box"))->platform = QStringLiteral("youtube");
 		fdr::Window w(&b);
@@ -281,7 +281,7 @@ private slots:
 			show(w);
 			QVERIFY(choose(w, QStringLiteral("Tracks")));
 			// A status filter is for now: it doesn't replace Tracks as what's kept.
-			QVERIFY(choose(w, QStringLiteral("New")));
+			QVERIFY(choose(w, QStringLiteral("Everything else")));
 			state = w.saveState();
 		}
 		{

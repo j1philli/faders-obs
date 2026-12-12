@@ -15,21 +15,22 @@ transitions). Your Twitch stream is not touched.
   - **The window:**
     - Its own window, not a dock. Parented to OBS's main window, never modal, with Close and no OK or Cancel: every change applies at once.
     - At least 880 × 600. It remembers where it was.
-    - On the first start after installing, with nothing placed, it opens once on **Place your sources**: the NEW sources grouped by kind, each with **Move to…** and **Keep here**. Settings is open while there's no key.
+    - On the first start after installing it opens once, on the faders: every source starts in Everything else. Settings is open while there's no key.
   - **Top to bottom:**
     - A one-line status bar: connected as which channel, LIVE, how many viewers are mixing, the plan, faders used. Or what's wrong and how to fix it.
     - **Settings** opens **Send audio to Faders** (on/off), **Plugin key** (with a link to the portal) and **Only connect while I'm live**.
     - A thin callout for each problem with the stream, and for an available update.
-    - A banner with **Review N…** while sources are NEW (it opens Place your sources).
   - **Sources and lanes:**
-    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6; open one to see the sources ticked for it, with the stream's track marked, or Twitch's and YouTube's when a fader is split) or **All** (sources first, then the tracks), or narrows the sources to New, On faders or Everything else. A track moves like a source (number key, Move to…, drag) and the **track** goes on the fader: the sources ticked for it that you haven't placed yourself play there, as OBS ticks them now. A source you placed stays where you put it. A source a track brings is NEW (OBS ticks every track for a new source) until you keep it (Keep here pins it to that fader) or move it. The fader's lane shows the track as a chip (✕ takes it off) and its sources tagged "Track 3"; one Undo per move. Not onto a locked fader or one split per platform. A source under a track moves like anywhere else. Sources, Tracks or All is kept with the window, across OBS restarts; a status filter is for now.
-    - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line.
-    - **Everything else** sits below the faders, with NEW sources marked.
+    - On the left, **Sources**: every audio source, searchable by name or scene. **Show** picks **Sources** (the default), **Tracks** (OBS's audio tracks 1–6; open one to see the sources ticked for it, with the stream's track marked, or Twitch's and YouTube's when a fader is split) or **All** (sources first, then the tracks), or narrows the sources to On faders or Everything else.
+    - Move a whole track with a number key, **Move to…** or a drag. A border labelled **Track 3**, for example, groups its sources on the fader. Faders asks before moving sources from other faders. Sources in **Everything else** move without a warning. The ✕ on the track label moves all its sources to **Everything else**. Use **Undo** to recover the assignments changed by the original move. Sources added to the track later in OBS go to **Everything else** when you undo that move.
+    - Move one source out, remove it from OBS or untick it for that track and the border disappears. The remaining sources stay on the same fader individually. The same thing happens if another track takes a shared source. **Undo** restores the group after a move. To group the whole track again, choose it from **Tracks**. Locked faders and faders split by platform can’t take a track. A source under a track moves like anywhere else. Sources, Tracks or All is kept with the window, across OBS restarts; a status filter is for now.
+    - On the right, a lane per fader: number, name, how many sources, a live meter and a ⋯ menu (rename, reorder, clear, remove, two sources: one per platform). The lane's sources are chips, each with its own meter line. **Clear** moves all the fader’s sources to **Everything else** and takes its tracks off, keeping the fader and its settings. **Undo** restores them together.
+    - **Everything else** sits below the faders.
     - Faders past the plan are grouped as locked, with the plan that opens them.
   - **Moving sources:**
     - Drag chips or Sources rows onto a lane.
     - Or select (click, Ctrl/⌘ or Shift click, Space, Ctrl/⌘+A) and press 1–9 for a fader, or 0 or Delete for Everything else. **Move to…** does the same.
-    - Every move is said in words, with **Undo** (Ctrl/⌘+Z). A refused move says why.
+    - Above the faders, **Move to…**, **To Everything else**, **Deselect** and **Undo** (Ctrl/⌘+Z) stay in place. **Deselect** leaves every source where it is. The line below the buttons shows the selection and the last move, or explains why a move was refused.
   - **The footer:** the version, links, **Debug info…** and **Close**.
   - **Debug info…:**
     - A preview of exactly what would be shared, with switches for source and channel names and for the recent plugin log (both on by default).
@@ -41,13 +42,13 @@ transitions). Your Twitch stream is not touched.
     - The window follows OBS's theme (Yami, Grey, Light) and keeps its colours readable in each. It works on HiDPI screens.
   - **Meters:** polled about 16 times a second while the window is visible and not minimized. A lane's meter shows what its layer sends; a chip's shows its source, for the chips on screen.
 - **Placement** (`src/placement.h`):
-  - Sources start in Everything else, marked NEW, until placed. Nothing is guessed: only you place a source, or put an OBS track on a fader (below).
+  - Sources start in Everything else until placed. Nothing is guessed: only you place a source, or put an OBS track on a fader (below).
   - A move is checked against the faders as they are now: one to a fader that is gone or past the plan is refused, and the window says why.
   - A duplicated source keeps the original's fader (OBS copies its private settings).
   - The window reads the plugin again after each change (at most once a frame) and when audio inputs are created, renamed or removed (at most every 250 ms).
 - **Scripting:**
   - Placement: `faders_assign`, `faders_place`, `faders_placement`.
-  - The window's own model: `faders_panel` (a JSON snapshot), `faders_panel_move`, `faders_panel_set_faders`, `faders_panel_set_split`, `faders_panel_set`, `faders_panel_levels` / `_watch` / `_source_levels`, and `faders_debug_report`. The headless tests drive the plugin through these.
+  - The window's own model: `faders_panel` (a JSON snapshot), `faders_panel_move` (with a journal for Undo) and `faders_panel_restore`, `faders_panel_set_faders`, `faders_panel_set_split`, `faders_panel_set`, `faders_panel_levels` / `_watch` / `_source_levels`, and `faders_debug_report`. The headless tests drive the plugin through these.
 - **The hub:** `wss://hub.faders.tv/ingest` (the key identifies the channel). Tests point the plugin elsewhere with the `faders_configure` procedure.
 - **The virtual mixer** (`src/mixer.c`): the plugin mixes each fader
   itself from the sources' own audio (what OBS already applied: volume, mute, push-to-talk,
@@ -76,7 +77,7 @@ transitions). Your Twitch stream is not touched.
 - Scriptable, on the global proc handler: `faders_configure(server, key, faders, only_live)`
   (`faders` = "Voice,Game,Music,Discord"), `faders_assign(source, fader, out ok, out error)`
   (a fader name or "" for Everything else; checked like a pick in the window),
-  `faders_place(source, value, out ok, out error)` (`f:<fader>`, `x:rest`, `x:new`, `x:keep`),
+  `faders_place(source, value, out ok, out error)` (`f:<fader>`, `x:rest`),
   `faders_placement(source, out saved, out effective, out state)`, `faders_watch_stream_track(track)`,
   `faders_transition_duration(ms)`, `faders_rebuild()`, `faders_status(out status)` and
   `faders_mixer_stats(out json)` (levels per fader and residual, gate decisions, timing).
@@ -156,7 +157,7 @@ cmake -S . -B build -A x64; cmake --build build --config Release --target faders
 .\scripts\install-windows.ps1                 # (as admin) → %ProgramData%\obs-studio\plugins\faders
 ```
 
-Installer: `makensis -DVERSION=0.5.3 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.5.3-windows.exe installer/windows/faders.nsi`
+Installer: `makensis -DVERSION=0.6.0 -DDLL=<path>/faders.dll -DOUTFILE=<path>/faders-obs-0.6.0-windows.exe installer/windows/faders.nsi`
 (NSIS 3, on Windows or Linux). The installer art in `installer/` is generated from the Faders
 brand kit.
 
@@ -169,11 +170,40 @@ The signed `main` builds become a draft GitHub release, which is published by ha
 
 ## Test without the OBS GUI
 
+### Windows x64
+
+From an x64 Developer PowerShell with clang-cl, Ninja and CMake 3.24+ on PATH,
+run the dependency step once. For the UI suite, point `-QtTestRoot` at an
+official Qt 6.11.1 MSVC x64 installation with Qt Test and the offscreen plugin.
+OBS's bundled Qt builds the plugin but does not include Qt Test.
+
+```powershell
+powershell -NoProfile -File .\scripts\fetch-deps-windows.ps1
+.\scripts\test-windows.ps1 -QtTestRoot C:\Qt\6.11.1\msvc2022_64
+```
+
+The runner builds both suites in `build-win-tests`, fails if either suite has no
+tests, and runs CTest with an isolated libobs runtime and offscreen Qt. No OBS
+installation, admin rights or profile setup is needed for the tests. Git keeps the
+byte-compared fixtures in LF format even with `core.autocrlf=true`.
+
+For cached dependencies, pass `-Deps` with the same layout as `.deps` and optionally
+`-ObsRoot` for the extracted OBS release. The default Qt Test root is `<Deps>\qt6-test`.
+With a portable LLVM and xwin SDK, set `LLVM_BIN` and `XWIN` and pass
+`-ToolchainFile .\cmake\clang-cl-xwin.cmake`. The release cross-build keeps tests off.
+For a plugin-only native build use `-DBUILD_TESTING=OFF`.
+
+### macOS
+
 After the build, run `ctest --test-dir build --output-on-failure --no-tests=error`
 for the registered tests, including the panel migrations and native wire examples.
+Run the separate Qt suite as shown in the macOS build section.
+
+### Additional transport checks
+
 After `npm ci`, run `node test/ws-flood.mjs --test build/faders-wstest` for 100
 connection and shutdown cycles. On Windows, pass the built
-`build/Release/faders-wstest.exe` instead. The transport test starts its own
+`build-win-tests/plugin/faders-wstest.exe` from the native runner instead. The transport test starts its own
 loopback server and fails on a timeout or a callback that outlives the socket.
 On Windows this same command also checks that a connection can sit idle for
 60 seconds, receive an echo, and cancel pending reads and a blocked send.

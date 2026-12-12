@@ -12,11 +12,10 @@
 // ── Scripting / automation procedures (also used by the headless tests) ─────────────────
 // faders_configure(server, key, faders, only_live): faders = comma list ("Voice,Game,Music").
 // faders_assign(source, fader → ok, error): fader name, "" = Everything else. Checked like a pick.
-// faders_place(source, value → ok, error): a placement value (placement.h): "f:<fader>", "x:rest",
-//   "x:new" (back to not placed), "x:keep".
-// faders_placement(source → saved, effective, state, platform): saved = "new" / "rest" / the
-//   fader's name; effective = the fader it plays on ("" = Everything else); state = "new", "rest",
-//   "ok", "locked", "deleted", "dropped", or on the split fader "parked" (its YouTube source while
+// faders_place(source, value → ok, error): a placement value (placement.h): "f:<fader>", "x:rest".
+// faders_placement(source → saved, effective, state, platform): saved = "rest" / the fader's
+//   name; effective = the fader it plays on ("" = Everything else); state = "rest", "ok",
+//   "locked", "deleted", "dropped", "track" (in a track's box), or on the split fader "parked" (its YouTube source while
 //   the split is off) or "extra" (anything else saved on it); platform = "twitch", "youtube", "".
 // faders_place also takes "tw:<fader>" / "yt:<fader>": the split fader's Twitch / YouTube source.
 // faders_watch_stream_track(track) · faders_status(out status) · faders_mixer_stats(out json)
@@ -58,7 +57,9 @@ static void place_proc(calldata_t *cd, const char *value)
 	obs_source_t *src = obs_get_source_by_name(calldata_string(cd, "source"));
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct dstr error = {0};
-	bool ok = place_source(settings, src, value, &error);
+	fdr_place_begin(); // one batch (mixer.h)
+	bool ok = place_source(NULL, settings, src, value, &error);
+	place_end();
 	calldata_set_bool(cd, "ok", ok);
 	calldata_set_string(cd, "error", error.array ? error.array : "");
 	dstr_free(&error);
@@ -66,7 +67,7 @@ static void place_proc(calldata_t *cd, const char *value)
 	obs_source_release(src);
 }
 
-static void proc_assign(void *unused, calldata_t *cd)
+static void proc_assign_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	const char *fader = calldata_string(cd, "fader");
@@ -78,7 +79,7 @@ static void proc_assign(void *unused, calldata_t *cd)
 	place_proc(cd, value);
 }
 
-static void proc_place(void *unused, calldata_t *cd)
+static void proc_place_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	place_proc(cd, calldata_string(cd, "value"));
@@ -91,8 +92,8 @@ static void proc_placement(void *unused, calldata_t *cd)
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct fader_set f;
 	current_faders(settings, &f);
-	enum fdr_saved saved = FDR_SAVED_NEW;
-	enum fdr_state state = FDR_STATE_NEW;
+	enum fdr_saved saved = FDR_SAVED_REST;
+	enum fdr_state state = FDR_STATE_REST;
 	char name[FDR_STEM_NAME_MAX] = "";
 	int idx = src ? effective_placement(&f, src, &saved, name, &state) : -1;
 	// On the split fader: the YouTube source while it's off ("parked") and anything else saved on
@@ -108,7 +109,7 @@ static void proc_placement(void *unused, calldata_t *cd)
 		}
 		split_view_free(&v);
 	}
-	calldata_set_string(cd, "saved", saved == FDR_SAVED_NEW ? "new" : saved == FDR_SAVED_REST ? "rest" : name);
+	calldata_set_string(cd, "saved", saved == FDR_SAVED_REST ? "rest" : name);
 	calldata_set_string(cd, "effective", idx >= 0 ? f.names[idx] : "");
 	calldata_set_string(cd, "state", state_name);
 	calldata_set_string(cd, "platform", src ? fdr_platform_name(platform_of(src)) : "");
@@ -141,7 +142,27 @@ static void proc_panel_move_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	char error[512];
-	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error)));
+	char *undo = NULL;
+	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error), &undo));
+	calldata_set_string(cd, "error", error);
+	calldata_set_string(cd, "undo", undo ? undo : "");
+	bfree(undo);
+}
+static void proc_panel_clear_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	char *undo = NULL;
+	calldata_set_bool(cd, "ok", fdr_panel_clear(calldata_string(cd, "fader"), error, sizeof(error), &undo));
+	calldata_set_string(cd, "error", error);
+	calldata_set_string(cd, "undo", undo ? undo : "");
+	bfree(undo);
+}
+static void proc_panel_restore_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_restore(calldata_string(cd, "undo"), error, sizeof(error)));
 	calldata_set_string(cd, "error", error);
 }
 static void proc_panel_set_faders_ui(void *unused, calldata_t *cd)
@@ -211,9 +232,14 @@ static void on_ui(void (*fn)(void *, calldata_t *), calldata_t *cd)
 	}
 UI_PROC(proc_panel)
 UI_PROC(proc_panel_move)
+UI_PROC(proc_panel_clear)
+UI_PROC(proc_panel_restore)
 UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)
 UI_PROC(proc_panel_set)
+// Scripts place from any thread: on the UI thread, like the window (the placement clock is its).
+UI_PROC(proc_assign)
+UI_PROC(proc_place)
 
 // Meters, for the headless tests: faders_panel_levels(out json {running, levels: [{peak}]}),
 // faders_panel_watch(in "\n"-joined uuids), faders_panel_source_levels(out json {sources: [{uuid,

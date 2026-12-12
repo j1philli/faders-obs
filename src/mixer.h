@@ -20,6 +20,7 @@
 // and a push of every stem to the uplink.
 #pragma once
 #include <obs.h>
+#include <stdio.h>
 #include <util/dstr.h>
 #include "uplink.h"
 #include "splitmix.h"
@@ -27,9 +28,44 @@
 typedef struct fdr_mixer fdr_mixer_t;
 
 // Private setting on an audio source: which fader it belongs to, by name. "" = placed in
-// Everything else; absent = NEW: never placed, it plays in Everything else (see placement.h).
+// Everything else; absent = never placed, also Everything else (see placement.h).
 // Nothing is ever placed for the streamer: not by kind of source, not by OBS track.
 #define FDR_FADER_SETTING "faders_fader"
+// Private setting (int): when it was last placed, on the plugin's placement clock (placement.h:
+// the last action wins between a source's own placement and a track's box). Absent = 0.
+#define FDR_PLACED_AT_SETTING "faders_placed_at"
+// Private settings (int) "faders_ticked_at_1".."_6": when it was last ticked for each track in OBS
+// (placement.h: one ticked for a track later joins its box). Absent = 0.
+#define FDR_TICKED_AT_PREFIX "faders_ticked_at_"
+static inline void fdr_read_ticked_at(obs_data_t *priv, long long out[6])
+{
+	for (int t = 0; t < 6; t++) {
+		char key[32];
+		snprintf(key, sizeof(key), FDR_TICKED_AT_PREFIX "%d", t + 1);
+		out[t] = obs_data_get_int(priv, key);
+	}
+}
+// Writing placements while the mixer reads them. A source's placement is several private settings
+// (the ones above and split.h's FDR_PLATFORM_SETTING), and one action can write several sources and
+// the settings (track map, fader names). The mixer reads them on its own thread (a rebuild, every
+// 50 ms when something changed): it must never see half of an action, nor read an obs_data while
+// it is written (not thread-safe in libobs).
+//
+// So every write of those settings, and everything else the same action changes, goes between
+// fdr_place_begin and fdr_place_end, on one thread (nestable: an inner pair is part of the outer
+// one). Meanwhile:
+//   - a mixer rebuild on another thread doesn't wait: it keeps the source list it has and is owed
+//     (the mixer's thread does it once the action ends);
+//   - a rebuild the action itself causes (fdr_mixer_rebuild, fdr_mixer_set_faders) is owed too, not
+//     done halfway.
+// fdr_place_end (the outermost) returns true when a rebuild is owed: call fdr_mixer_rebuild then
+// (or the mixer's thread does it within 50 ms).
+// Lock order: fdr_place_begin first, before any other lock (the plugin's uplink_mu, the mixer's,
+// splitmix's, the uplink's) and never inside a libobs callback that holds libobs locks
+// (obs_enum_sources, a signal handler): a rebuild holds the placement lock while it takes those. The
+// rebuild only ever try-locks it, and the audio thread never takes it.
+void fdr_place_begin(void);
+bool fdr_place_end(void);
 // Test hook (private setting, bool): include the source even if the gate says no. Used to
 // inject a mismatch and watch the oracle drop it.
 #define FDR_FORCE_SETTING "faders_test_force"
@@ -49,9 +85,10 @@ void fdr_mixer_set_transition_duration(fdr_mixer_t *m, int duration_ms);
 // allowance: faders past max_stems are folded into Everything else, never dropped.
 void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int max_stems);
 // Tracks on faders: faders[t - 1] is the fader OBS's Track t is on (NULL or "" = none; 6 entries,
-// placement.h's FDR_TRACKS). A source never placed and ticked for one plays on it. Stored only:
-// call fdr_mixer_set_faders (which rebuilds) after it.
-void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders);
+// placement.h's FDR_TRACKS), at[t - 1] when it was put there (the placement clock). A source
+// ticked for one plays on it (its box) unless placed since. Stored only: call
+// fdr_mixer_set_faders (which rebuilds) after it.
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders, const long long *at);
 // Something the mixer can't see changed (a source's track ticks): rebuild soon, off this thread.
 void fdr_mixer_mark_dirty(fdr_mixer_t *m);
 // Re-read the sources and their assignments (after a change the mixer didn't see itself).
@@ -65,9 +102,6 @@ const char *fdr_mixer_fader_name(fdr_mixer_t *m, int i);
 const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src);
 // Whether the oracle dropped this source for the stream (it then plays in Everything else).
 bool fdr_mixer_is_dropped(fdr_mixer_t *m, obs_source_t *src);
-// Set a source's saved placement (fader name, "" for Everything else, NULL for NEW) and rebuild.
-// Unchecked: callers check the move first (fdr_place_check).
-void fdr_mixer_assign(fdr_mixer_t *m, obs_source_t *src, const char *fader);
 
 // The split fader's side of the mixer (splitmix.h): configure it with fdr_splitmix_set, then
 // fdr_mixer_rebuild (fdr_mixer_set_faders rebuilds too).

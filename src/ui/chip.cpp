@@ -66,20 +66,6 @@ QAccessibleInterface *chipAccessible(const QString &, QObject *object)
 
 namespace {
 constexpr int PAD_X = 8, PAD_Y = 3, GAP = 5, REMOVE = 14;
-QString newWord()
-{
-	return QStringLiteral("NEW");
-}
-QFont tagFont(const QFont &base)
-{
-	QFont f = base;
-	if (f.pointSizeF() > 0)
-		f.setPointSizeF(f.pointSizeF() * 0.8);
-	else if (f.pixelSize() > 0)
-		f.setPixelSize(std::max(8, int(f.pixelSize() * 0.8)));
-	f.setBold(true);
-	return f;
-}
 } // namespace
 
 Chip::Chip(const QString &uuid, QWidget *parent) : QWidget(parent), uuid_(uuid)
@@ -88,14 +74,18 @@ Chip::Chip(const QString &uuid, QWidget *parent) : QWidget(parent), uuid_(uuid)
 	setFocusPolicy(Qt::StrongFocus);
 	setAttribute(Qt::WA_Hover);
 	setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+	if (heading()) { // a track's box: its label, in bold
+		QFont f = font();
+		f.setBold(true);
+		setFont(f);
+	}
 }
 
-void Chip::set(const QString &text, bool isNew, bool removable, const QString &where)
+void Chip::set(const QString &text, bool removable, const QString &where)
 {
-	if (text == text_ && isNew == new_ && removable == removable_ && where == where_)
+	if (text == text_ && removable == removable_ && where == where_)
 		return;
 	text_ = text;
-	new_ = isNew;
 	removable_ = removable;
 	where_ = where;
 	updateAccessibleName();
@@ -148,8 +138,6 @@ void Chip::updateAccessibleName()
 	if (selected_)
 		name += QStringLiteral(", selected");
 #endif
-	if (new_)
-		name += QStringLiteral(", NEW");
 	if (!where_.isEmpty())
 		name += QStringLiteral(", ") + where_;
 	setAccessibleName(name);
@@ -161,8 +149,6 @@ QSize Chip::sizeHint() const
 	int w = PAD_X * 2 + fm.horizontalAdvance(text_) + 2; // + rounding slack
 	if (selected_)
 		w += fm.horizontalAdvance(QStringLiteral("✓")) + GAP;
-	if (new_)
-		w += GAP + QFontMetrics(tagFont(font())).horizontalAdvance(newWord()) + 8;
 	if (removable_)
 		w += GAP + REMOVE;
 	return QSize(std::min(w, 320), fm.height() + PAD_Y * 2 + 2);
@@ -183,12 +169,15 @@ void Chip::paintEvent(QPaintEvent *)
 	const Theme &t = Theme::cached(pal); // the c-refined chip: --chip fill, --chip-b border, 3 px corners
 	const QRectF r = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
 	// Selected: a ✓, a fill and an outline, never colour alone (c-refined-4).
+	// A box's label is the box's heading: no chip around it until it's hovered or selected.
 	QColor fill = selected_ ? t.hi : t.chip;
 	if (hover_ && !selected_)
 		fill = t.dark ? fill.lighter(118) : fill.darker(104);
-	p.setPen(QPen(selected_ ? (t.dark ? t.hi.lighter(160) : t.hi.darker(130)) : t.chipBorder, 1));
-	p.setBrush(fill);
-	p.drawRoundedRect(r, 3, 3);
+	if (!heading() || selected_ || hover_) {
+		p.setPen(QPen(selected_ ? (t.dark ? t.hi.lighter(160) : t.hi.darker(130)) : t.chipBorder, 1));
+		p.setBrush(fill);
+		p.drawRoundedRect(r, 3, 3);
+	}
 	if (hasFocus()) { // 2 px ring in the theme's highlight colour
 		p.setPen(QPen(selected_ ? t.text : t.focus, 2));
 		p.setBrush(Qt::NoBrush);
@@ -198,10 +187,7 @@ void Chip::paintEvent(QPaintEvent *)
 	const QFontMetrics fm(font());
 	const int right = removable_ ? removeRect().left() - GAP : width() - PAD_X;
 	const int check = selected_ ? fm.horizontalAdvance(QStringLiteral("✓")) + GAP : 0;
-	int tagWidth = 0;
-	if (new_)
-		tagWidth = QFontMetrics(tagFont(font())).horizontalAdvance(newWord()) + 8 + GAP;
-	const QString shown = fm.elidedText(text_, Qt::ElideRight, std::max(10, right - x - tagWidth - check));
+	const QString shown = fm.elidedText(text_, Qt::ElideRight, std::max(10, right - x - check));
 	const int baseline = (height() + fm.ascent() - fm.descent()) / 2;
 	// A filter's match, marked behind the text.
 	const int at = match_.isEmpty() ? -1 : shown.indexOf(match_, 0, Qt::CaseInsensitive);
@@ -217,21 +203,10 @@ void Chip::paintEvent(QPaintEvent *)
 		p.drawText(x, baseline, QStringLiteral("✓"));
 		x += fm.horizontalAdvance(QStringLiteral("✓")) + GAP;
 	}
-	p.setPen(selected_ ? t.hiText : t.text);
+	p.setPen(selected_ ? t.hiText : heading() && !hover_ ? t.fresh : t.text);
 	p.setFont(font());
 	p.drawText(x, baseline, shown);
 	x += fm.horizontalAdvance(shown) + GAP;
-	if (new_) {
-		const QFont tf = tagFont(font());
-		const QFontMetrics tfm(tf);
-		const QRect tag(x, (height() - tfm.height()) / 2 - 1, tfm.horizontalAdvance(newWord()) + 8, tfm.height() + 2);
-		p.setPen(QPen(t.fresh, 1));
-		p.setBrush(Qt::NoBrush);
-		p.drawRoundedRect(QRectF(tag).adjusted(0.5, 0.5, -0.5, -0.5), 2, 2);
-		p.setFont(tf);
-		p.drawText(tag, Qt::AlignCenter, newWord());
-		p.setFont(font());
-	}
 	if (meter_ > 0) { // the level: a 2 px line along the bottom edge, below the text
 		const qreal w = (width() - 6) * meter_;
 		p.setPen(Qt::NoPen);

@@ -21,10 +21,10 @@ Names are left out: sources are "Source 1", "Source 2"…, faders "Fader 1"…, 
 - **Fader 3**: Source 3 (Twitch), Source 10 (dropped for this stream), Source 11 (YouTube)
 - **Fader 4**: Source 4
 - **Fader 5** — not in your plan, plays in Everything else: Source 5
-- **Everything else**: 4 sources, 2 new — Source 6, Source 7 (new), Source 8 (new), Source 9 (its fader "Removed fader 1" is gone)
+- **Everything else**: 4 sources — Source 6, Source 7, Source 8, Source 9 (its fader "Removed fader 1" is gone)
 
 **Audio sources**: 11 — 3 browser_source, 3 ffmpeg_source, 2 wasapi_process_output_capture, 1 coreaudio_input_capture, 1 game_capture, 1 wasapi_input_capture
-Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
+Muted 1 · monitor only 1 · not on Track 1 2
 
 **Recent plugin log** (last 9 of 9, UTC)
 
@@ -65,7 +65,7 @@ Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
   {"name": "Fader 5", "on_wire": false, "sources": ["Source 5"]}
  ],
  "allowance": 4,
- "sources": {"audio_total": 11, "listed": 11, "truncated": false, "past_limit": 0, "new": 2, "muted": 1, "monitor_only": 1, "not_on_stream_track": 2,
+ "sources": {"audio_total": 11, "listed": 11, "truncated": false, "past_limit": 0, "muted": 1, "monitor_only": 1, "not_on_stream_track": 2,
   "by_kind": {"browser_source": 3, "ffmpeg_source": 3, "wasapi_process_output_capture": 2, "coreaudio_input_capture": 1, "game_capture": 1, "wasapi_input_capture": 1},
   "list": [
    {"i": 1, "name": "Source 1", "kind": "wasapi_input_capture", "saved": "Fader 1", "plays": "Fader 1", "state": "ok", "tracks": [1, 2]},
@@ -74,8 +74,8 @@ Not placed yet 2 · muted 1 · monitor only 1 · not on Track 1 2
    {"i": 4, "name": "Source 4", "kind": "wasapi_process_output_capture", "saved": "Fader 4", "plays": "Fader 4", "state": "ok", "tracks": [1, 2], "monitoring": "monitor and output"},
    {"i": 5, "name": "Source 5", "kind": "browser_source", "saved": "Fader 5", "plays": "Everything else", "state": "locked", "tracks": [1]},
    {"i": 6, "name": "Source 6", "kind": "coreaudio_input_capture", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [], "muted": true},
-   {"i": 7, "name": "Source 7", "kind": "browser_source", "saved": "new", "plays": "Everything else", "state": "new", "tracks": [1]},
-   {"i": 8, "name": "Source 8", "kind": "ffmpeg_source", "saved": "new", "plays": "Everything else", "state": "new", "tracks": [1], "monitoring": "monitor only"},
+   {"i": 7, "name": "Source 7", "kind": "browser_source", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [1]},
+   {"i": 8, "name": "Source 8", "kind": "ffmpeg_source", "saved": "rest", "plays": "Everything else", "state": "rest", "tracks": [1], "monitoring": "monitor only"},
    {"i": 9, "name": "Source 9", "kind": "ffmpeg_source", "saved": "Removed fader 1", "plays": "Everything else", "state": "deleted", "tracks": [1]},
    {"i": 10, "name": "Source 10", "kind": "ffmpeg_source", "saved": "Fader 3", "plays": "Everything else", "state": "dropped", "tracks": [1]},
    {"i": 11, "name": "Source 11", "kind": "browser_source", "saved": "Fader 3", "plays": "Fader 3", "state": "ok", "tracks": [3]}

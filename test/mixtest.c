@@ -28,6 +28,7 @@
 #include <callback/calldata.h>
 #include <callback/proc.h>
 #include <pthread.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -155,7 +156,7 @@ static void assign(const char *source, const char *fader)
 // thread waits for the UI thread's next turn (pump_ui).
 static pthread_t ui_thread;
 static pthread_mutex_t ui_mu = PTHREAD_MUTEX_INITIALIZER;
-static struct {
+static struct queued_ui_task {
 	obs_task_t task;
 	void *param;
 } ui_queue[256];
@@ -168,7 +169,7 @@ static void ui_task_handler(obs_task_t task, void *param, bool wait)
 	}
 	pthread_mutex_lock(&ui_mu);
 	if (ui_queued < (int)(sizeof(ui_queue) / sizeof(*ui_queue)))
-		ui_queue[ui_queued++] = (typeof(ui_queue[0])){task, param};
+		ui_queue[ui_queued++] = (struct queued_ui_task){task, param};
 	pthread_mutex_unlock(&ui_mu);
 	(void)wait;
 }
@@ -180,7 +181,7 @@ static void pump_ui(void)
 			pthread_mutex_unlock(&ui_mu);
 			return;
 		}
-		typeof(ui_queue[0]) t = ui_queue[0];
+		struct queued_ui_task t = ui_queue[0];
 		memmove(ui_queue, ui_queue + 1, sizeof(ui_queue[0]) * (size_t)--ui_queued);
 		pthread_mutex_unlock(&ui_mu);
 		t.task(t.param);
@@ -389,7 +390,7 @@ static uint64_t next_tick_done(void)
 	tick_done.armed = true;
 	uint64_t want = tick_done.done + 1;
 	struct timespec dl;
-	clock_gettime(CLOCK_REALTIME, &dl);
+	timespec_get(&dl, TIME_UTC);
 	dl.tv_sec += 1;
 	while (tick_done.done < want)
 		if (pthread_cond_timedwait(&tick_done.cv, &tick_done.mu, &dl) != 0)
@@ -558,7 +559,7 @@ int main(int argc, char **argv)
 	assign("game", "Game");
 	assign("music", "Music");
 	assign("discord", "Discord");
-	// "extra" is never placed: it is NEW and plays in Everything else.
+	// "extra" is never placed: it plays in Everything else.
 
 	const double R_VOICE = TONE_RMS(A_VOICE), R_GAME = TONE_RMS(A_GAME), R_MUSIC = TONE_RMS(A_MUSIC), R_DISCORD = TONE_RMS(A_DISCORD), R_EXTRA = TONE_RMS(A_EXTRA);
 
@@ -671,11 +672,11 @@ int main(int argc, char **argv)
 
 	// ── 6f-6h: Tools → Faders, one lane per fader ───────────────────────────────────────
 	// Each fader is a lane, in order, with its source in it. Nothing is called Auto and no OBS
-	// track is offered: "extra", never placed, is NEW in Everything else.
+	// track is offered: "extra", never placed, is in Everything else (no NEW: Josh, Dec 11).
 	panel_read();
 	bool laid_out = panel_fader("Voice") == 0 && panel_fader("Game") == 1 && panel_fader("Music") == 2 && panel_fader("Discord") == 3 && panel_in_lane("Voice", "voice") &&
-			panel_in_lane("Game", "game") && panel_in_lane("Music", "music") && panel_in_lane("Discord", "discord") && !strcmp(panel_state_of(extra), "new") &&
-			panel_lane_of(extra) == -1 && panel_count_state("new") == 1 && !strstr(panel_json, "OBS Track") && !strstr(panel_json, "Auto");
+			panel_in_lane("Game", "game") && panel_in_lane("Music", "music") && panel_in_lane("Discord", "discord") && !strcmp(panel_state_of(extra), "rest") &&
+			panel_lane_of(extra) == -1 && panel_count_state("new") == 0 && !strstr(panel_json, "OBS Track") && !strstr(panel_json, "Auto");
 	result(laid_out, "6f window: a lane per fader, each with its source", "Voice [%s] Game [%s] Music [%s] Discord [%s]; extra %s in lane %d; %d NEW; Auto %d, OBS Track %d", panel_lane("Voice"),
 	       panel_lane("Game"), panel_lane("Music"), panel_lane("Discord"), panel_state_of(extra), panel_lane_of(extra), panel_count_state("new"), strstr(panel_json, "Auto") != NULL,
 	       strstr(panel_json, "OBS Track") != NULL);
@@ -693,7 +694,7 @@ int main(int argc, char **argv)
 	long told_by_remove = panel_changes() - told_before_remove;
 	bool told_after_remove = told_since(told_before_remove);
 	window(800, 600);
-	// Taken off, it is placed in Everything else: no longer NEW.
+	// Taken off, it is back in Everything else.
 	panel_read();
 	result(picked && listed_on_voice && removed && close_to(voice_plus, sqrt(R_VOICE * R_VOICE + R_EXTRA * R_EXTRA), 0.03) && rest_added < -60.0 && close_to(fader_rms("Voice"), R_VOICE, 0.03) &&
 		       close_to(rest_rms(), R_EXTRA, 0.03) && panel_in_rest("extra") && !strcmp(panel_state_of(extra), "rest") && panel_count_state("new") == 0,

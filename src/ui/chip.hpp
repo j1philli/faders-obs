@@ -8,8 +8,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
-// One source in a lane: its name, NEW as a word when it was never placed, and a ✕ that sends it
-// to Everything else (on a fader's lane). Right-click, M, Shift+F10 or the Menu key open Move to….
+// One source in a lane: its name and a ✕ that sends it to Everything else (on a fader's lane); or a
+// track's label at the top of its box ("Track 3", ✕ takes the track off). Right-click, M, Shift+F10 or the Menu key open Move to….
 // Painted by hand (hundreds of these stay cheap); colours come from the palette, so they follow
 // OBS's theme.
 #pragma once
@@ -30,14 +30,14 @@ public:
 
 	QString uuid() const { return uuid_; }
 	QString text() const { return text_; }
-	bool isNew() const { return new_; }
 	bool isSelected() const { return selected_; }
+	bool heading() const { return uuid_.startsWith(QLatin1String("track:")); } // a track's box label
 	// Its source's level (0…1 on the meter scale), as a thin line along its bottom edge.
 	double meterLevel() const { return meter_; }
 	void setMeterLevel(double level);
 	void setSelected(bool on);
-	// name, NEW, whether ✕ is offered and where it plays (for the spoken name).
-	void set(const QString &text, bool isNew, bool removable, const QString &where);
+	// Its name, whether ✕ is offered and where it plays (for the spoken name).
+	void set(const QString &text, bool removable, const QString &where);
 	// Mark the part of the name a lane filter matched ("" = none).
 	void setHighlight(const QString &match);
 
@@ -71,7 +71,7 @@ private:
 	void updateAccessibleName();
 
 	QString uuid_, text_, where_, match_;
-	bool new_ = false, removable_ = false, hover_ = false, pressedRemove_ = false, selected_ = false;
+	bool removable_ = false, hover_ = false, pressedRemove_ = false, selected_ = false;
 	QPoint pressPos_;
 	bool pressed_ = false;
 	double meter_ = 0;

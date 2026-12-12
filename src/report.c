@@ -389,7 +389,7 @@ static bool is_state(const struct fdr_report_source *s, const char *state)
 
 static bool is_rest(const struct fdr_report_source *s)
 {
-	return is_state(s, "new") || is_state(s, "rest") || is_state(s, "deleted") || is_state(s, "parked") || is_state(s, "extra");
+	return is_state(s, "rest") || is_state(s, "deleted") || is_state(s, "parked") || is_state(s, "extra");
 }
 
 static const char *split_why(const char *why)
@@ -414,6 +414,16 @@ static const char *split_why(const char *why)
 }
 
 // One warning code (split.c) in words, as Tools → Faders says it.
+// Listed under this fader, as the window lists it: on it, locked on it or dropped from it, or in a
+// track's box there (placement.h's fdr_place_listed).
+static bool listed_on(const struct fdr_report_source *s, const char *fader)
+{
+	if (!(is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped") || is_state(s, "track")))
+		return false;
+	const char *on = s->listed ? s->listed : is_state(s, "track") ? s->plays : s->saved;
+	return on && !strcmp(on, fader);
+}
+
 static void split_warning(struct out *o, const char *code, size_t n, int stream_track, int youtube_track)
 {
 	if (n == 26 && !strncmp(code, "twitch-source-not-on-track", n))
@@ -450,7 +460,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		int gone = 0;
 		for (int i = 0; i < ns; i++) {
 			const char *saved = in->sources[i].saved;
-			if (saved && *saved && strcmp(saved, "new") && strcmp(saved, "rest") && !alias_of(&c.names, saved)) {
+			if (saved && *saved && strcmp(saved, "rest") && !alias_of(&c.names, saved)) {
 				snprintf(a, sizeof(a), "Removed fader %d", ++gone);
 				alias_add(&c.names, saved, a);
 			}
@@ -478,8 +488,8 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		fader[i] = in->names ? text(&c, in->faders[i].name) : alias_text(&c, "Fader", i);
 	for (int i = 0; i < ns; i++) {
 		src[i] = in->names ? text(&c, in->sources[i].name) : alias_text(&c, "Source", i);
-		const char *sv = in->sources[i].saved ? in->sources[i].saved : "new";
-		saved[i] = !strcmp(sv, "new") || !strcmp(sv, "rest") ? dup_str(sv) : fader_text(&c, sv);
+		const char *sv = in->sources[i].saved ? in->sources[i].saved : "rest";
+		saved[i] = !strcmp(sv, "rest") ? dup_str(sv) : fader_text(&c, sv);
 		plays[i] = fader_text(&c, in->sources[i].plays);
 	}
 	char *channel = in->names || !in->channel || !*in->channel ? text(&c, in->channel) : dup_str("[channel]");
@@ -511,15 +521,13 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 	int track = in->stream_track ? in->stream_track : in->stream_audio_track ? in->stream_audio_track : 1;
 
 	// Counts over every audio input.
-	int n_new = 0, n_via_track = 0, n_muted = 0, n_monitor_only = 0, n_off_track = 0;
+	int n_muted = 0, n_monitor_only = 0, n_off_track = 0;
 	struct kind_count *kinds = calloc((size_t)ns + 1, sizeof(*kinds));
 	int n_kinds = 0;
 	if (!kinds)
 		abort();
 	for (int i = 0; i < ns; i++) {
 		const struct fdr_report_source *s = &in->sources[i];
-		n_new += is_state(s, "new");
-		n_via_track += is_state(s, "track"); // never placed either: on a fader through a track
 		n_muted += s->muted;
 		n_monitor_only += s->monitoring && !strcmp(s->monitoring, "monitor only");
 		n_off_track += !s->on_stream_track;
@@ -666,16 +674,14 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		int k = 0;
 		for (int i = 0; i < ns; i++) {
 			const struct fdr_report_source *s = &in->sources[i];
-			bool here = ((is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped")) && s->saved && !strcmp(s->saved, in->faders[f].name)) ||
-				    (is_state(s, "track") && s->plays && !strcmp(s->plays, in->faders[f].name));
-			if (!here)
+			if (!listed_on(s, in->faders[f].name))
 				continue;
 			out_str(&o, k++ ? ", " : "");
 			out_text(&o, src[i]);
 			if (is_state(s, "dropped"))
 				out_str(&o, " (dropped for this stream)");
-			else if (is_state(s, "track"))
-				out_fmt(&o, " (through Track %d, not placed yet)", s->via_track);
+			else if (s->via_track > 0)
+				out_fmt(&o, " (in Track %d's box)", s->via_track);
 			else if (split_ticked && !strcmp(sp->fader, in->faders[f].name) && sp->twitch_source && !strcmp(s->name, sp->twitch_source))
 				out_str(&o, " (Twitch)");
 			else if (split_ticked && !strcmp(sp->fader, in->faders[f].name) && sp->youtube_source && !strcmp(s->name, sp->youtube_source))
@@ -688,17 +694,13 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		for (int i = 0; i < ns; i++)
 			rest += is_rest(&in->sources[i]);
 		out_fmt(&o, "- **Everything else**: %d source%s", rest, rest == 1 ? "" : "s");
-		if (n_new)
-			out_fmt(&o, ", %d new", n_new);
 		for (int i = 0; i < ns && k < FDR_REPORT_MAX_NAMED; i++) {
 			const struct fdr_report_source *s = &in->sources[i];
 			if (!is_rest(s))
 				continue;
 			out_str(&o, k++ ? ", " : " — ");
 			out_text(&o, src[i]);
-			if (is_state(s, "new")) {
-				out_str(&o, " (new)");
-			} else if (is_state(s, "deleted")) {
+			if (is_state(s, "deleted")) {
 				out_str(&o, " (its fader \"");
 				out_text(&o, saved[i]);
 				out_str(&o, "\" is gone)");
@@ -723,7 +725,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 	out_fmt(&o, "\n**Audio sources**: %d", in->audio_total);
 	for (int j = 0; j < n_kinds; j++)
 		out_fmt(&o, "%s%d %s", j ? ", " : " — ", kinds[j].n, kinds[j].kind);
-	out_fmt(&o, "\nNot placed yet %d · muted %d · monitor only %d · not on Track %d %d\n", n_new + n_via_track, n_muted, n_monitor_only, track, n_off_track);
+	out_fmt(&o, "\nMuted %d · monitor only %d · not on Track %d %d\n", n_muted, n_monitor_only, track, n_off_track);
 
 	// ── Log ──
 	if (in->log_left_out) {
@@ -839,7 +841,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		int k = 0;
 		for (int i = 0; i < ns; i++) {
 			const struct fdr_report_source *s = &in->sources[i];
-			if (!(is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped")) || !s->saved || strcmp(s->saved, in->faders[f].name))
+			if (!listed_on(s, in->faders[f].name))
 				continue;
 			out_str(&o, k++ ? ", " : "");
 			out_json(&o, src[i]);
@@ -848,8 +850,8 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 	}
 	out_fmt(&o, "%s],\n \"allowance\": %d,\n", nf ? "\n " : "", in->allowance);
 	int listed = ns < FDR_REPORT_MAX_LISTED ? ns : FDR_REPORT_MAX_LISTED;
-	out_fmt(&o, " \"sources\": {\"audio_total\": %d, \"listed\": %d, \"truncated\": %s, \"past_limit\": %d, \"new\": %d, \"muted\": %d, \"monitor_only\": %d, \"not_on_stream_track\": %d,\n  \"by_kind\": {",
-		in->audio_total, listed, listed < ns ? "true" : "false", in->past_limit, n_new, n_muted, n_monitor_only, n_off_track);
+	out_fmt(&o, " \"sources\": {\"audio_total\": %d, \"listed\": %d, \"truncated\": %s, \"past_limit\": %d, \"muted\": %d, \"monitor_only\": %d, \"not_on_stream_track\": %d,\n  \"by_kind\": {",
+		in->audio_total, listed, listed < ns ? "true" : "false", in->past_limit, n_muted, n_monitor_only, n_off_track);
 	for (int j = 0; j < n_kinds; j++) {
 		out_str(&o, j ? ", " : "");
 		out_json(&o, kinds[j].kind);

@@ -12,7 +12,7 @@
 // headless (the window's model, test/panel-model.h). Real libobs and the real plugin, no hub (the
 // model is built from the settings alone, so nothing connects). Sources are silent stand-ins registered under real source ids
 // (wasapi_input_capture: an Audio Input Capture, e.g. of a virtual cable; browser_source), so the
-// streamer's placements are all that put them anywhere (a source never placed is NEW). Each test prints one PASS/FAIL line per case and exits non-zero
+// streamer's placements are all that put them anywhere (a source never placed is in Everything else). Each test prints one PASS/FAIL line per case and exits non-zero
 // if any fails.
 #pragma once
 #include <obs.h>
@@ -85,14 +85,14 @@ static inline void place(obs_source_t *s, const char *fader)
 	obs_data_set_string(priv, "faders_fader", fader);
 	obs_data_release(priv);
 }
-// Where a source is stored as being: a fader name, "" (Everything else) or "(new)" (never placed).
+// Where a source is stored as being: a fader name, "" (Everything else) or "(never placed)".
 static inline const char *placed(obs_source_t *s)
 {
 	static char bufs[4][64];
 	static int next;
 	char *out = bufs[next++ % 4];
 	obs_data_t *priv = obs_source_get_private_settings(s);
-	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(never placed)");
 	obs_data_release(priv);
 	return out;
 }

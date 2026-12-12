@@ -85,6 +85,45 @@ static void gate(void)
 	       "gate: the window's words", "\"%s\" / \"%s\" / \"%s\"", fdr_split_gate_text(FDR_SPLIT_GATE_PLAN), fdr_split_gate_text(FDR_SPLIT_GATE_YOUTUBE), fdr_split_gate_text(FDR_SPLIT_GATE_OTHER));
 }
 
+// Free's "Two sources: one per platform" is an upgrade offer (Josh, Dec 9): only on Free, only for
+// the plan gate, and for the plan that actually opens it there: Pro on an open fader or the fourth,
+// Studio on the fifth to eighth (the lane's unlock plan), none past what any plan opens. Pro and
+// Studio tick it as before; an unknown plan (no key yet, never online) and a missing YouTube
+// connection still say why it's off.
+static void upgrade(void)
+{
+	static const struct fdr_account UNKNOWN = {"", true, true}, FREE_NO_YT = {"free", true, false};
+	const struct {
+		const struct fdr_account *a;
+		bool locked;
+		const char *unlock;
+		const char *want;
+		const char *why;
+	} cases[] = {
+		{&FREE, false, "", "Pro", "Free, an open fader: Pro"},
+		{&FREE_NO_YT, false, "", "Pro", "Free without YouTube: the plan comes first, Pro"},
+		{&FREE, true, "Pro", "Pro", "Free, the fourth fader (locked, Pro opens it): Pro"},
+		{&FREE, true, "Studio", "Studio", "Free, a fifth to eighth fader (locked, Studio opens it): Studio"},
+		{&FREE, true, "studio", "Studio", "the unlock plan in any case"},
+		{&FREE, true, "", NULL, "Free, a fader no plan opens: no offer"},
+		{&FREE, true, NULL, NULL, "Free, a locked fader without an unlock plan: no offer"},
+		{&PRO, false, "", NULL, "Pro: ticks as before"},
+		{&STUDIO, false, "", NULL, "Studio: ticks as before"},
+		{&PRO_NO_YT, false, "", NULL, "Pro without YouTube: connect YouTube, no offer"},
+		{&UNKNOWN, false, "", NULL, "plan not known yet: no offer"},
+		{&PARTNER, false, "", NULL, "a plan that no longer exists: no offer"},
+	};
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		enum fdr_split_gate g = fdr_split_gate(cases[i].a, &FADERS, "", "Music");
+		const char *got = fdr_split_upgrade_plan(cases[i].a, g, cases[i].locked, cases[i].unlock);
+		bool ok = cases[i].want ? got && !strcmp(got, cases[i].want) : !got;
+		char name[128];
+		snprintf(name, sizeof(name), "upgrade: %s", cases[i].why);
+		result(ok, name, "%s (gate \"%s\")", got ? got : "no offer", fdr_split_gate_text(g));
+	}
+	result(!fdr_split_upgrade_plan(NULL, FDR_SPLIT_GATE_PLAN, false, ""), "upgrade: no account, no offer", "ok");
+}
+
 static void tick_and_moves(void)
 {
 	result(fdr_split_check_tick(&PRO, &FADERS, "", "Music", 0) == FDR_SPLIT_OK && fdr_split_check_tick(&PRO, &FADERS, "", "Music", 1) == FDR_SPLIT_OK,
@@ -270,10 +309,22 @@ static void wire(void)
 	result(fdr_stems_json(json, 40, stems, n) == 0, "stems JSON: refuses to cut a message short", "ok");
 }
 
+// Held by the split (placement.h: a box never takes it): a platform tag on a source saved on the
+// split fader there is now. A leftover tag elsewhere holds nothing (Fable, Astra; Dec 11).
+static void held(void)
+{
+	result(fdr_split_held("Music", "music", "twitch") && fdr_split_held("Music", "Music", "youtube"), "held: the split fader's tagged sources", "");
+	result(!fdr_split_held("Music", "Voice", "twitch") && !fdr_split_held("", "Music", "twitch") && !fdr_split_held(NULL, "Music", "twitch"), "held: a tag off the split fader, or no split",
+	       "");
+	result(!fdr_split_held("Music", "Music", "") && !fdr_split_held("Music", "Music", "bogus") && !fdr_split_held("Music", NULL, "twitch"), "held: untagged on the split fader (an extra)", "");
+}
+
 int main(int argc, char **argv)
 {
 	golden_dir = argc > 1 ? argv[1] : "test/split";
 	gate();
+	held();
+	upgrade();
 	tick_and_moves();
 	effective();
 	warnings();

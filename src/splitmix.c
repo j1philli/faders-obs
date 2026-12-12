@@ -293,15 +293,11 @@ bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wir
 	return relayout;
 }
 
-bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src)
+bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src, const char *saved, const char *platform_tag)
 {
 	if (!s || !src)
 		return false;
-	obs_data_t *priv = obs_source_get_private_settings(src);
-	char saved[FDR_STEM_NAME_MAX * 2];
-	snprintf(saved, sizeof(saved), "%s", obs_data_get_string(priv, FDR_FADER_SETTING));
-	enum fdr_platform p = fdr_platform_parse(obs_data_get_string(priv, FDR_PLATFORM_SETTING));
-	obs_data_release(priv);
+	enum fdr_platform p = fdr_platform_parse(platform_tag);
 	pthread_mutex_lock(&s->mu);
 	bool chosen = (p == FDR_PLATFORM_TWITCH && s->tw && obs_weak_source_references_source(s->tw, src)) ||
 		      (p == FDR_PLATFORM_YOUTUBE && s->yt && obs_weak_source_references_source(s->yt, src));
@@ -309,6 +305,16 @@ bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src)
 	pthread_mutex_unlock(&s->mu);
 	// Only the chosen Twitch source plays on the fader in the mixer's lanes.
 	return role != FDR_SPLIT_ROLE_NONE && role != FDR_SPLIT_ROLE_TWITCH;
+}
+
+bool fdr_splitmix_holds(fdr_splitmix_t *s, const char *saved_fader, const char *platform_tag)
+{
+	if (!s)
+		return false;
+	pthread_mutex_lock(&s->mu);
+	bool held = fdr_split_held(s->fader, saved_fader, platform_tag);
+	pthread_mutex_unlock(&s->mu);
+	return held;
 }
 
 bool fdr_splitmix_announce(fdr_splitmix_t *s, const char *const *names, int n_wire)

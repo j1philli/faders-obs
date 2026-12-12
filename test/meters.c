@@ -258,7 +258,12 @@ static void scenario_busy(void)
 int main(int argc, char **argv)
 {
 	const char *which = argc > 1 ? argv[1] : "";
-	setenv("FADERS_TEST_HOOKS", "1", 1); // faders_test_hold_lock
+	// Enable faders_test_hold_lock in this process only.
+#ifdef _WIN32
+	_putenv_s("FADERS_TEST_HOOKS", "1");
+#else
+	setenv("FADERS_TEST_HOOKS", "1", 1);
+#endif
 	if (!start(which, NULL))
 		return 1;
 	if (!strcmp(which, "lanes"))

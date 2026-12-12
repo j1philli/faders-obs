@@ -9,6 +9,10 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "model.hpp"
+extern "C" {
+#include "../placement.h"
+#include "../split.h"
+}
 
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -56,7 +60,8 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 	for (const auto &v : o.value(QLatin1String("faders")).toArray()) {
 		const QJsonObject f = v.toObject();
 		s.faders.push_back({f.value(QLatin1String("name")).toString(), f.value(QLatin1String("locked")).toBool(),
-				    f.value(QLatin1String("unlock_plan")).toString(), f.value(QLatin1String("split_gate")).toString()});
+				    f.value(QLatin1String("unlock_plan")).toString(), f.value(QLatin1String("split_gate")).toString(),
+				    f.value(QLatin1String("split_upgrade")).toString()});
 	}
 	const QJsonObject sp = o.value(QLatin1String("split")).toObject();
 	s.split.fader = sp.value(QLatin1String("fader")).toString();
@@ -82,6 +87,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
 		src.tracks = x.value(QLatin1String("tracks")).toInt();
 		src.viaTrack = x.value(QLatin1String("via_track")).toInt();
+		src.monitorOnly = x.value(QLatin1String("monitor_only")).toBool();
 		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
 		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
 			src.scenes << (sc.isObject() ? sc.toObject().value(QLatin1String("value")).toString() : sc.toString());
@@ -102,20 +108,57 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 	return s;
 }
 
-int Snapshot::newCount() const
-{
-	int n = 0;
-	for (const auto &s : sources)
-		n += s.isNew() ? 1 : 0;
-	return n;
-}
-
 int Snapshot::countIn(int lane) const
 {
 	int n = 0;
 	for (const auto &s : sources)
 		n += s.lane == lane ? 1 : 0;
 	return n;
+}
+
+int Snapshot::laneOf(const QString &fader) const
+{
+	const QByteArray want = fader.toUtf8();
+	for (int i = 0; i < faders.size(); i++)
+		if (fdr_place_same_name(faders[i].name.toUtf8().constData(), want.constData()))
+			return i; // as the plugin compares names (ASCII letters without case)
+	return -1;
+}
+
+bool Snapshot::splitHeld(const Source &s) const
+{
+	return fdr_split_held(split.fader.toUtf8().constData(), s.savedKind == QLatin1String("fader") ? s.saved.toUtf8().constData() : "", s.platform.toUtf8().constData());
+}
+
+QVector<Snapshot::Taken> Snapshot::tracksWouldTake(const QVector<int> &tracks, int lane) const
+{
+	QVector<Taken> out;
+	// A move the plugin refuses takes nothing (so nothing is asked): a fader that's gone, locked or
+	// split, or a track a split fader's source is ticked for (plugin-main.c's place_track; the
+	// window moves each track on its own, so one refused leaves the others).
+	if (lane < 0 || lane >= faders.size() || faders[lane].locked || (lane == split.lane && !split.fader.isEmpty()))
+		return out;
+	uint32_t going = 0;
+	for (int t : tracks) {
+		if (t < 1 || t > FDR_TRACKS)
+			continue;
+		bool refused = false;
+		for (const auto &s : sources)
+			refused = refused || ((splitHeld(s) || s.state == QLatin1String("unmixed")) && (s.tracks & (1 << (t - 1))));
+		if (!refused)
+			going |= 1u << (t - 1);
+	}
+	// Put on now, they're the last action (placement.h): each takes every source ticked for it
+	// but the split fader's own, whatever box or fader it's in.
+	for (const auto &s : sources) {
+		if (s.uuid.startsWith(QLatin1String("track:")) || splitHeld(s) || !(uint32_t(s.tracks) & going))
+			continue;
+		if (s.lane == lane || s.lane < 0)
+			continue; // already there, or in Everything else, however it got there
+		const QString on = faders.value(s.lane).name;
+		out.push_back({&s, s.viaTrack > 0 ? QStringLiteral("in Track %1's box on %2").arg(s.viaTrack).arg(on) : QStringLiteral("on %1").arg(on)});
+	}
+	return out;
 }
 
 const Source *Snapshot::find(const QString &uuid) const
@@ -134,17 +177,37 @@ const TrackFader *Snapshot::trackFader(int track) const
 	return nullptr;
 }
 
+QString Snapshot::notInStreamWhy(const Source &s) const
+{
+	if (s.uuid.startsWith(QLatin1String("track:")))
+		return QString(); // a track's row, not a source
+	if (s.monitorOnly)
+		return QStringLiteral("is Monitor Only");
+	if (streamTrack < 1 || streamTrack > 6)
+		return QString(); // not known: say nothing
+	int bits = 1 << (streamTrack - 1);
+	const bool youtube = split.on && split.track >= 1 && split.track <= 6 && split.track != streamTrack;
+	if (youtube)
+		bits |= 1 << (split.track - 1);
+	if (s.tracks & bits)
+		return QString();
+	return youtube ? QStringLiteral("isn't on Track %1 or Track %2 (YouTube's)").arg(streamTrack).arg(split.track) : QStringLiteral("isn't on Track %1").arg(streamTrack);
+}
+
+bool Snapshot::inStream(const Source &s) const
+{
+	return notInStreamWhy(s).isEmpty();
+}
+
 QString Snapshot::placementValue(const QString &uuid) const
 {
 	if (uuid.startsWith(QLatin1String("track:"))) {
 		const TrackFader *t = trackFader(uuid.mid(6).toInt());
 		// On a fader that's gone: nothing a move could restore (it would be refused), so off.
-		return t && t->lane >= 0 ? QStringLiteral("f:") + t->fader : QStringLiteral("x:new");
+		return t && t->lane >= 0 ? QStringLiteral("f:") + t->fader : QStringLiteral("x:rest");
 	}
 	const Source *s = find(uuid);
-	if (!s || s->savedKind == QLatin1String("new"))
-		return QStringLiteral("x:new");
-	if (s->savedKind == QLatin1String("rest"))
+	if (!s || s->savedKind != QLatin1String("fader"))
 		return QStringLiteral("x:rest");
 	if (s->platform == QLatin1String("twitch"))
 		return QStringLiteral("tw:") + s->saved;

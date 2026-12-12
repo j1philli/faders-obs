@@ -28,7 +28,7 @@ class MetersTest : public QObject {
 	{
 		b.add(QStringLiteral("Mic"), QStringLiteral("coreaudio_input_capture"), QStringLiteral("Voice"));
 		b.add(QStringLiteral("Game Capture"), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
-		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"), QString(), true);
+		b.add(QStringLiteral("Alert Box"), QStringLiteral("browser_source"));
 		b.add(QStringLiteral("Spotify"), QStringLiteral("ffmpeg_source"));
 	}
 	static QString uuid(FakeBackend &b, const char *name) { return b.byName(QString::fromUtf8(name))->uuid; }
@@ -130,10 +130,6 @@ private slots:
 		filter->setText(QStringLiteral("Game 2"));
 		QTRY_VERIFY(!b.watched.contains(uuid(b, "Game 00"))); // filtered out: not metered
 		QVERIFY(b.watched.contains(uuid(b, "Game 21")));
-		w.showReview();
-		QTRY_VERIFY(b.watched.isEmpty()); // the lanes are out of view
-		w.showLanes();
-		QTRY_VERIFY(!b.watched.isEmpty());
 	}
 
 	void resizingChangesWhatsMetered()
@@ -192,7 +188,7 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), true, QStringLiteral("twitch"));
+		b.add(QStringLiteral("Music (Twitch)"), QStringLiteral("ffmpeg_source"), QStringLiteral("Music"), QStringLiteral("twitch"));
 		b.splitFader = QStringLiteral("Music");
 		b.lanes = {0.0f, 0.0f, 0.5f, 0.0f};
 		fdr::Window w(&b);

@@ -24,7 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+#include "test-process.h"
 
 #define FAKE_KEY "fdr_live_FAKEheadlessKEY0123456789abcd"
 
@@ -118,11 +118,18 @@ static obs_source_t *make(const char *kind, const char *name)
 	return s;
 }
 
+// OBS runs UI tasks on its UI thread; here there's one thread: run them at once.
+static void run_ui_task(obs_task_t task, void *param, bool wait)
+{
+	UNUSED_PARAMETER(wait);
+	task(param);
+}
+
 int main(void)
 {
 	char config_dir[512];
 	const char *tmp = getenv("TMPDIR") ? getenv("TMPDIR") : "/tmp";
-	snprintf(config_dir, sizeof(config_dir), "%s/faders-debug-report-%d-%llu", tmp, (int)getpid(), (unsigned long long)os_gettime_ns());
+	snprintf(config_dir, sizeof(config_dir), "%s/faders-debug-report-%d-%llu", tmp, test_process_id(), (unsigned long long)os_gettime_ns());
 	if (!obs_startup("en-US", config_dir, NULL))
 		return 1;
 	struct obs_video_info ovi = {
@@ -137,6 +144,7 @@ int main(void)
 	for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
 		obs_register_source(&kinds[i]);
 	obs_module_t *mod = NULL;
+	obs_set_ui_task_handler(run_ui_task);
 	if (obs_open_module(&mod, FADERS_PLUGIN_BIN, FADERS_PLUGIN_DATA) != MODULE_SUCCESS || !obs_init_module(mod))
 		return 1;
 	calldata_t cd = {0};
@@ -160,7 +168,7 @@ int main(void)
 	if (getenv("FADERS_DUMP_REPORT"))
 		printf("%s\n", report);
 	obs_data_t *json = json_block();
-	result(report_ok && has("## Faders debug info") && has("Nothing was uploaded") && has("**Voice**: Podcast Mic") && has("Spotify Premium (new)") && has("\"Podcast Mic\" → Voice") &&
+	result(report_ok && has("## Faders debug info") && has("Nothing was uploaded") && has("**Voice**: Podcast Mic") && has("Everything else**: 1 source — Spotify Premium") && has("\"Podcast Mic\" → Voice") &&
 		       has("loaded (version ") && !has(FAKE_KEY) && json && obs_data_get_int(json, "schema") >= 1,
 	       "names on: sources, faders and the plugin's log; no key; valid JSON", "ok %d, %zu bytes, JSON %s; error \"%s\"", report_ok, strlen(report), json ? "valid" : "INVALID", report_error);
 	obs_data_release(json);

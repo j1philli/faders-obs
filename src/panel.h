@@ -19,11 +19,11 @@
 //   faders [{name, locked, unlock_plan ("Pro"/"Studio"/""), split_gate ("" = may split, else
 //   why not)}],
 //   split {fader, index, on, why, track, twitch (uuid), youtube (uuid), info (HTML), warnings (HTML)},
-//   sources [{uuid, name, kind, kind_name, saved ("new"/"rest"/a fader), state, lane, platform,
-//   scenes [names]}], unmixed
+//   sources [{uuid, name, kind, kind_name, saved ("rest"/a fader), saved_kind, state, lane, platform,
+//   tracks, via_track (the track whose box it's in, 0 = none), monitor_only, scenes [names]}], unmixed
 // A source's lane is the fader it's listed under (where it was put, also when that fader is
 // locked, the mixer dropped it, or it is the split fader's YouTube source while the split is
-// off), or -1 for Everything else. state: "new", "rest", "ok",
+// off), or -1 for Everything else. state: "rest", "ok", "track",
 // "locked", "deleted", "dropped", "parked", "extra" (placement.h, split.h), "unmixed" (past the
 // mixer's limit: always plays in Everything else).
 #pragma once
@@ -36,8 +36,13 @@ extern "C" {
 
 char *fdr_panel_snapshot(void); // JSON; bfree() it
 // A move (placement.h values, plus "tw:<fader>" / "yt:<fader>" for the split fader). False: refused,
-// nothing changed, and error says why in words for the window.
-bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size);
+// nothing changed, and error says why in words for the window. *undo (bfree it; NULL if nothing
+// changed): what the move changed, for fdr_panel_restore.
+bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size, char **undo);
+// Send the fader's sources to Everything else and take its tracks off in one undoable move.
+bool fdr_panel_clear(const char *fader, char *error, size_t error_size, char **undo);
+// Put back what a move changed: its *undo from fdr_panel_move, written as it was, unchecked.
+bool fdr_panel_restore(const char *undo, char *error, size_t error_size);
 // The whole fader list, in order: renaming one in place keeps its sources. False: a name breaks a
 // rule (src/names.h), nothing changed.
 bool fdr_panel_set_faders(const char *const *names, int n, char *error, size_t error_size);

@@ -14,7 +14,8 @@
 //
 //   window     every fader may split; once ticked: the two source slots, the YouTube track,
 //              "Counts as 1 fader.", the per-platform status lines; one fader only
-//   free       Free: every fader says "Needs Pro or Studio"; a tick changes nothing
+//   free       Free: every fader says "Needs Pro or Studio" and offers the upgrade; a tick
+//              changes nothing; Studio and Pro: no upgrade offer
 //   noyoutube  no YouTube on the account: "Connect YouTube to use this"
 //   onlytwo    the split fader holds its Twitch and YouTube sources and nothing else
 //   roundtrip  save/load and duplicate keep it; the settings keep the fader and the track
@@ -109,6 +110,20 @@ static const char *gate(int i)
 	obs_data_array_t *arr = obs_data_get_array(panel_now, "faders");
 	obs_data_t *f = arr && i >= 0 && (size_t)i < obs_data_array_count(arr) ? obs_data_array_item(arr, (size_t)i) : NULL;
 	snprintf(out, sizeof(bufs[0]), "%s", f ? obs_data_get_string(f, "split_gate") : "(no such fader)");
+	obs_data_release(f);
+	obs_data_array_release(arr);
+	return out;
+}
+// On Free, "Two sources: one per platform" on fader index i is an upgrade offer: the plan it
+// offers ("Pro", "Studio"), "" = none.
+static const char *upgrade_offer(int i)
+{
+	static char bufs[8][32];
+	static int next;
+	char *out = bufs[next++ % 8];
+	obs_data_array_t *arr = obs_data_get_array(panel_now, "faders");
+	obs_data_t *f = arr && i >= 0 && (size_t)i < obs_data_array_count(arr) ? obs_data_array_item(arr, (size_t)i) : NULL;
+	snprintf(out, sizeof(bufs[0]), "%s", f ? obs_data_get_string(f, "split_upgrade") : "");
 	obs_data_release(f);
 	obs_data_array_release(arr);
 	return out;
@@ -303,6 +318,8 @@ static void scenario_free(void)
 	panel_read();
 	result(checkbox_disabled(0, "Needs Pro or Studio") && checkbox_disabled(1, "Needs Pro or Studio") && checkbox_disabled(2, "Needs Pro or Studio"),
 	       "free 1 every fader: \"Needs Pro or Studio\"", "Voice \"%s\" | Game \"%s\" | Music \"%s\"", checkbox(0), checkbox(1), checkbox(2));
+	result(!strcmp(upgrade_offer(0), "Pro") && !strcmp(upgrade_offer(1), "Pro") && !strcmp(upgrade_offer(2), "Pro"), "free 1b every fader offers Pro (Josh, Dec 9)",
+	       "Voice \"%s\" | Game \"%s\" | Music \"%s\"", upgrade_offer(0), upgrade_offer(1), upgrade_offer(2));
 	tick(2, true);
 	result(!*settings_string("split_fader") && !checkbox_on(2), "free 2 a tick on Free changes nothing", "saved \"%s\", feedback \"%s\"", settings_string("split_fader"), panel_error);
 	set_account("studio", "twitch,youtube");
@@ -310,6 +327,10 @@ static void scenario_free(void)
 	bool boxes = !checkbox_disabled(0, NULL) && !checkbox_disabled(2, NULL);
 	bool ok = boxes && tick(2, true) && !strcmp(settings_string("split_fader"), "Music");
 	result(ok, "free 3 Studio: every fader may split again, and it ticks", "Voice \"%s\", Music \"%s\", saved \"%s\"", checkbox(0), checkbox(2), settings_string("split_fader"));
+	result(!*upgrade_offer(0) && !*upgrade_offer(2), "free 4 Studio: no upgrade offer", "Voice \"%s\" | Music \"%s\"", upgrade_offer(0), upgrade_offer(2));
+	set_account("pro", "twitch,youtube");
+	panel_read();
+	result(!*upgrade_offer(0) && !*upgrade_offer(2), "free 5 Pro: no upgrade offer", "Voice \"%s\" | Music \"%s\"", upgrade_offer(0), upgrade_offer(2));
 }
 
 static void scenario_noyoutube(void)
@@ -345,16 +366,16 @@ static void scenario_onlytwo(void)
 	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(tag(spotify), "twitch") && !strcmp(slot("twitch"), "Spotify") && !strcmp(slot("youtube"), "(none)"),
 	       "onlytwo 2 its one source becomes the Twitch source", "saved \"%s\", Spotify %s/%s, twitch list \"%s\"", settings_string("split_fader"), saved(spotify), tag(spotify), slot("twitch"));
 	bool dropped = panel_move_to(other, "Music");
-	result(!dropped && strcmp(saved(other), "(new)") == 0 && strstr(panel_error, "Twitch") && strstr(panel_error, "YouTube"), "onlytwo 3 a drop on the split fader in the window is refused, with why",
+	result(!dropped && strcmp(saved(other), "(never placed)") == 0 && strstr(panel_error, "Twitch") && strstr(panel_error, "YouTube"), "onlytwo 3 a drop on the split fader in the window is refused, with why",
 	       "taken %d, saved %s, \"%s\"", dropped, saved(other), panel_error);
 	bool moved = place_value(other, "f:Music");
-	result(!moved && strcmp(saved(other), "(new)") == 0 && strstr(place_error, "Twitch") && strstr(place_error, "YouTube"), "onlytwo 4 moving another source onto it is refused, with why",
+	result(!moved && strcmp(saved(other), "(never placed)") == 0 && strstr(place_error, "Twitch") && strstr(place_error, "YouTube"), "onlytwo 4 moving another source onto it is refused, with why",
 	       "taken %d, saved %s, \"%s\"", moved, saved(other), place_error);
 	bool tw_by_value = place_value(ytm, "yt:Music");
 	result(tw_by_value && !strcmp(saved(ytm), "Music") && !strcmp(tag(ytm), "youtube"), "onlytwo 5 yt:Music picks the YouTube source",
 	       "taken %d (%s), YT Music %s/%s", tw_by_value, place_error, saved(ytm), tag(ytm));
 	bool wrong = place_value(other, "tw:Voice");
-	result(!wrong && strcmp(saved(other), "(new)") == 0, "onlytwo 6 a platform pick for another fader is refused", "taken %d \"%s\"", wrong, place_error);
+	result(!wrong && strcmp(saved(other), "(never placed)") == 0, "onlytwo 6 a platform pick for another fader is refused", "taken %d \"%s\"", wrong, place_error);
 	// A new Twitch pick replaces the old one, which goes to Everything else.
 	panel_read();
 	pick_slot(other, "tw:Music");

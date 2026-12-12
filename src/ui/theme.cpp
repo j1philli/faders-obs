@@ -83,7 +83,7 @@ Theme Theme::from(const QPalette &p)
 	t.hiText = p.color(QPalette::HighlightedText);
 	t.hiSoft = mix(t.win, t.hi, t.dark ? 0.2 : 0.16);
 	t.focus = t.dark ? t.hi.lighter(135) : t.hi;
-	t.fresh = t.dark ? mix(t.hi, QColor(Qt::white), 0.45) : t.hi.darker(110); // NEW
+	t.fresh = t.dark ? mix(t.hi, QColor(Qt::white), 0.45) : t.hi.darker(110); // a track's box, Upgrade…
 	t.lock = t.muted;
 	t.chip = t.dark ? mix(t.alt, t.btn, 0.45) : t.base;
 	t.chipBorder = t.dark ? mix(t.border2, t.text, 0.05) : t.border2;
@@ -92,12 +92,12 @@ Theme Theme::from(const QPalette &p)
 	t.warn = QColor(t.dark ? "#e0a83a" : "#8a5700");
 	t.err = QColor(t.dark ? "#ff5c6c" : "#c62833");
 	// Every theme reads (test/qt/theme-test.cpp): text 4.5:1, rings, glyphs and meters 3:1, on
-	// whatever each sits on. Light themes' pale highlight (Yami Light) would make a ring and NEW
+	// whatever each sits on. Light themes' pale highlight (Yami Light) would make a ring and a box
 	// you can't see, so those go darker until they read.
 	t.muted = readable(t.muted, {t.win, t.alt}, 4.5, t.dark);
 	t.lock = readable(t.lock, {t.win, t.alt}, 3, t.dark);
 	t.focus = readable(t.focus, {t.win, t.alt, t.chip}, 3, t.dark);
-	t.fresh = readable(t.fresh, {t.alt, t.chip, t.win, t.hiSoft}, 4.5, t.dark); // lanes, chips, Upgrade…, the NEW banner
+	t.fresh = readable(t.fresh, {t.alt, t.win}, 4.5, t.dark); // a track's box on a lane, Upgrade… on the window
 	t.err = readable(t.err, {t.win, t.alt}, 4.5, t.dark);
 	t.ok = readable(t.ok, {t.alt, t.border}, 3, t.dark); // a meter's fill on its track
 	t.warn = readable(t.warn, {t.alt, t.border}, 3, t.dark);
@@ -128,8 +128,7 @@ QString Theme::styleSheet() const
 {
 	return QStringLiteral(
 		       "#statusBar, #settingsPanel { border-bottom: 1px solid %1; }"
-		       "#banner { background: %2; border-bottom: 1px solid %1; }"
-		       "#feedbackBar { background: %2; border-bottom: 1px solid %1; }"
+		       "QLabel#feedback { color: %13; }"
 		       "#palette { border-right: 1px solid %1; }"
 		       "QFrame#lane { border: 1px solid %3; border-radius: 4px; background: %4; }"
 		       "QFrame#lane[locked=\"true\"], QFrame#lockedGroup { border: 1px dashed %3; border-radius: 4px; background: transparent; }"
@@ -144,18 +143,22 @@ QString Theme::styleSheet() const
 		       "QPushButton[primary=\"true\"]:disabled { background: transparent; color: %6; border: 1px solid %1; }"
 		       "QPushButton[primary=\"true\"] QLabel:disabled { color: %6; }"
 		       "QLabel[muted=\"true\"] { color: %6; }"
-		       "QLabel[tag=\"new\"] { color: %7; border: 1px solid %7; border-radius: 2px; padding: 0 3px; font-weight: bold; }"
+		       "QFrame#trackBox { border: 1px solid %7; border-radius: 6px; background: transparent; }"
 		       "QLabel[tag=\"live\"] { color: white; background: %8; border-radius: 2px; padding: 0 3px; font-weight: bold; }"
 		       "QPushButton[primary=\"true\"] { background: %5; color: %9; border: 1px solid %5; border-radius: 3px; padding: 2px 9px; }"
 		       "QPushButton[flat=\"true\"], QToolButton[flat=\"true\"] { background: transparent; border: none; color: %10; padding: 0 4px; }"
-		       "#confirmBar { background: %11; border-bottom: 1px solid %1; }"
+		       "QFrame#actionDivider { background: %3; }"
+		       "QPushButton[placementAction=\"true\"] { background: %11; color: %10; border: 1px solid %3; border-radius: 3px; padding: 3px 9px; }"
+		       "QPushButton[placementAction=\"true\"][primary=\"true\"] { background: %5; color: %9; border-color: %5; }"
+		       "QPushButton[placementAction=\"true\"]:enabled:hover { border-color: %15; }"
+		       "QPushButton[placementAction=\"true\"]:enabled:pressed { background: %2; color: %10; }"
+		       "QPushButton[placementAction=\"true\"]:focus { border: 2px solid %15; padding: 2px 8px; }"
+		       "QPushButton[placementAction=\"true\"]:disabled { background: transparent; color: %6; border-color: %1; }"
 		       "QPushButton#showAll { background: transparent; border: 1px solid %12; border-radius: 3px; padding: 1px 8px; color: %10; }"
 		       "QToolButton#settingsToggle { padding: 1px 8px; }"
-		       "QPushButton#upgrade { color: %7; text-decoration: underline; }"
-		       "#reviewHeader { border-bottom: 1px solid %1; }"
-		       "QFrame#reviewRow { border: 1px solid transparent; border-radius: 3px; }")
+		       "QPushButton#upgrade { color: %7; text-decoration: underline; }")
 		.arg(c(border), c(hiSoft), c(border2), c(alt), c(hi), c(muted), c(fresh), c(live), c(hiText))
-		.arg(c(text2), c(dark ? QColor("#1d3329") : QColor("#e5f5eb")), c(chipBorder))
+		.arg(c(text2), c(btn), c(chipBorder))
 		.arg(c(err), c(mix(win, err, dark ? 0.18 : 0.1)), c(focus)); // the drop target: the ring's colour, which reads
 }
 

@@ -95,6 +95,17 @@ const char *fdr_split_gate_text(enum fdr_split_gate g)
 	return "";
 }
 
+const char *fdr_split_upgrade_plan(const struct fdr_account *a, enum fdr_split_gate g, bool locked, const char *unlock)
+{
+	if (!a || g != FDR_SPLIT_GATE_PLAN || !a->plan || strcmp(a->plan, "free") != 0)
+		return NULL;
+	if (!locked)
+		return "Pro";
+	if (unlock && same_name(unlock, "Studio"))
+		return "Studio";
+	return unlock && same_name(unlock, "Pro") ? "Pro" : NULL;
+}
+
 enum fdr_split_reject fdr_split_check_tick(const struct fdr_account *a, const struct fdr_fader_list *faders, const char *split, const char *fader, int sources_on_fader)
 {
 	int i = fdr_place_find(faders, fader);
@@ -271,6 +282,11 @@ enum fdr_split_role fdr_split_role(const struct fdr_split_state *s, const char *
 	if (platform == FDR_PLATFORM_TWITCH)
 		return FDR_SPLIT_ROLE_TWITCH;
 	return s && s->on ? FDR_SPLIT_ROLE_YOUTUBE : FDR_SPLIT_ROLE_PARKED;
+}
+
+bool fdr_split_held(const char *split, const char *saved_fader, const char *platform_tag)
+{
+	return has_split(split) && saved_fader && same_name(split, saved_fader) && fdr_platform_parse(platform_tag) != FDR_PLATFORM_ALL;
 }
 
 const char *fdr_split_role_name(enum fdr_split_role r)
