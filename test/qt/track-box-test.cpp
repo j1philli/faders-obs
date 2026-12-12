@@ -83,7 +83,7 @@ private slots:
 		QVERIFY(label && music->isAncestorOf(label));
 		QCOMPARE(label->text(), QStringLiteral("Track 3"));
 		QCOMPARE(chipNames(music), (QStringList{QStringLiteral("BRB music"), QStringLiteral("Mic"), QStringLiteral("Spotify"), QStringLiteral("Track 3")}));
-		// Mic is placed on Voice, but the whole track is on Music.
+		// Mic moved from Voice with the whole track to Music.
 		QVERIFY(!w.lane(0)->chip(uuid(b, "Mic")));
 		QVERIFY2(w.lane(2)->chip(uuid(b, "Mic"))->accessibleName().contains(QStringLiteral("Track 3")), qPrintable(w.lane(2)->chip(uuid(b, "Mic"))->accessibleName()));
 		// Live: a source ticked for Track 3 later joins the box.
@@ -109,11 +109,11 @@ private slots:
 		QVERIFY(w.lane(-1)->chip(uuid(b, "Spotify")));
 		const QString said = w.findChild<QLabel *>(QStringLiteral("lastMove"))->text();
 		QVERIFY2(said.contains(QStringLiteral("Track 3")) && said.contains(QStringLiteral("Music")), qPrintable(said));
-		// Undo: the box is back, and so is what each source had underneath.
+		// Undo restores the group. Only the track owns these placements.
 		QVERIFY(w.undo());
 		QVERIFY(box(w.lane(2), 3));
 		QCOMPARE(b.trackFaders[2], QStringLiteral("Music"));
-		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
+		QVERIFY(b.byName(QStringLiteral("Mic"))->fader.isEmpty());
 		QVERIFY(b.byName(QStringLiteral("BRB music"))->fader.isEmpty());
 	}
 
@@ -130,6 +130,53 @@ private slots:
 		QCOMPARE(b.trackFaders[2], QStringLiteral("Music"));
 	}
 
+	void removingAConfirmedTrackDoesNotUndoTheMove()
+	{
+		FakeBackend b;
+		basic(b);
+		b.byName(QStringLiteral("BRB music"))->fader = QStringLiteral("Game");
+		b.byName(QStringLiteral("Spotify"))->fader = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		const QString track = QStringLiteral("track:3");
+		{
+			DialogAnswer yes(QStringLiteral("Move"));
+			QVERIFY(w.moveSources({track}, QStringLiteral("f:Music")));
+			QVERIFY(yes.shown);
+		}
+		auto *label = w.lane(2)->chip(track);
+		QVERIFY(label);
+		emit label->removeRequested(track);
+		QVERIFY(!w.lane(2)->chip(track));
+		for (auto name : {"Mic", "BRB music", "Spotify"})
+			QVERIFY2(w.lane(-1)->chip(uuid(b, name)), name);
+		QVERIFY(w.findChild<QLabel *>("lastMove")->text().contains(QStringLiteral("Everything else")));
+		QVERIFY(w.undo()); // undo removal
+		QVERIFY(box(w.lane(2), 3));
+		QVERIFY(b.byName(QStringLiteral("Mic"))->fader.isEmpty());
+		QVERIFY(w.undo()); // only an explicit undo of the original move restores the old faders
+		QVERIFY(w.lane(0)->chip(uuid(b, "Mic")));
+		QVERIFY(w.lane(1)->chip(uuid(b, "BRB music")));
+		QVERIFY(w.lane(2)->chip(uuid(b, "Spotify")));
+	}
+
+	void selectedTrackCanGoToEverythingElse()
+	{
+		FakeBackend b;
+		basic(b);
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		auto *label = w.lane(2)->chip(QStringLiteral("track:3"));
+		QVERIFY(label);
+		QTest::mouseClick(label, Qt::LeftButton);
+		auto *rest = w.findChild<QAbstractButton *>("selectionToRest");
+		QVERIFY(rest && rest->isEnabled());
+		rest->click();
+		QVERIFY(b.trackFaders[2].isEmpty());
+		QVERIFY(w.lane(-1)->chip(uuid(b, "Mic")));
+	}
+
 	void puttingATrackOnAsksWhenItTakesPlacedSources()
 	{
 		FakeBackend b;
@@ -144,6 +191,7 @@ private slots:
 			QVERIFY(!no.text.contains(QStringLiteral("BRB music")) && !no.text.contains(QStringLiteral("Everything else")));
 			QVERIFY2(no.text.contains(QStringLiteral("Mic")) && no.text.contains(QStringLiteral("Voice")), qPrintable(no.text));
 			QVERIFY(b.trackFaders[2].isEmpty());
+			QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
 		}
 		{
 			DialogAnswer yes(QStringLiteral("Move"));
@@ -246,7 +294,7 @@ private slots:
 		QVERIFY(b.trackFaders[2].isEmpty());
 		QVERIFY(w.undo());
 		QCOMPARE(b.trackFaders[2], QStringLiteral("Music"));
-		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
+		QVERIFY(b.byName(QStringLiteral("Mic"))->fader.isEmpty());
 	}
 
 	// Up and Down go by where chips are on screen, through boxes and the loose sources below them.
@@ -357,7 +405,7 @@ private slots:
 		QVERIFY(w.undo());
 		QVERIFY(!box(w.lane(1), 2));
 		QVERIFY(box(w.lane(2), 3)->isAncestorOf(w.lane(2)->chip(uuid(b, "Spotify"))));
-		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
+		QVERIFY(b.byName(QStringLiteral("Mic"))->fader.isEmpty());
 	}
 
 	void aDeferredDropCannotRecreateABrokenBox()

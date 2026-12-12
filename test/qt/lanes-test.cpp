@@ -396,7 +396,7 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
-		b.sources[0].tracks = 4; // Mic has Voice underneath its box on Game.
+		b.sources[0].tracks = 4; // Mic joins the track on Game from Voice.
 		b.trackFaders[2] = QStringLiteral("Game");
 		b.trackFaders[4] = QStringLiteral("Game"); // empty track
 		for (int i = 0; i < 22; ++i)
@@ -419,7 +419,7 @@ private slots:
 		QVERIFY(!action(w.lane(-1)->laneMenu(), QStringLiteral("Clear")));
 		QVERIFY(w.undo());
 		QCOMPARE(game->count(), 25);
-		QCOMPARE(b.sources[0].fader, QStringLiteral("Voice"));
+		QVERIFY(b.sources[0].fader.isEmpty());
 		QCOMPARE(b.trackFaders[2], QStringLiteral("Game"));
 		QCOMPARE(b.trackFaders[4], QStringLiteral("Game"));
 		QVERIFY(!w.undo());

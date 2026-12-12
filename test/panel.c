@@ -20,7 +20,7 @@
 //   trackfader  a track on a fader (Josh, Dec 8): "track:N" moves like a source; every source
 //             ticked for it plays on that fader, live; not onto a locked fader; renames follow;
 //             saved with the settings
-//   boxes     the track's box (Josh, Dec 11): own placements kept underneath, a split fader's
+//   boxes     the track's box (Josh, Dec 11): replaces individual placements, a split fader's
 //             sources never taken, taking one out breaks the box, and there's no NEW
 #include "harness.h"
 
@@ -578,7 +578,9 @@ static void scenario_trackfader(void)
 	pump_for(300);
 
 	// Track 3 onto Music: one move, like a source's.
-	bool ok = panel_move_uuid("track:3", "f:Music");
+	bool ok = move_track(3, "f:Music");
+	char initial[sizeof(undo)];
+	snprintf(initial, sizeof(initial), "%s", undo);
 	pump_for(300);
 	int via, lane;
 	const char *state;
@@ -590,9 +592,9 @@ static void scenario_trackfader(void)
 	       mixer_of("Spotify"), mixer_of("BRB music"), mixer_of("Mic"), mixer_of("Cam mic"));
 	track_row(mic, &via, &state, &lane);
 	bool mic_in = via == 3 && lane == 2 && !strcmp(state, "track");
-	result(mic_in && !strcmp(saved(mic), "Voice") && !strcmp(saved(brb), ""), "trackfader 3 placed sources are in the box too, their own placements kept underneath",
+	result(mic_in && !*saved(mic) && !*saved(brb), "trackfader 3 the track replaces individual placements",
 	       "Mic via %d %s lane %d, saved Mic \"%s\" BRB \"%s\"", via, state, lane, saved(mic), saved(brb));
-	// Clear differs from taking a track off: even Mic goes to Everything else.
+	// Clear includes loose sources and empty tracks too.
 	ok = move(cam, "f:Music") && move_track(6, "f:Music");
 	ok = ok && clear_fader("Music");
 	pump_for(200);
@@ -600,15 +602,17 @@ static void scenario_trackfader(void)
 	       "clear removes tracks and sends every member and single source to Everything else", "clear %d", ok);
 	ok = ok && restore(undo);
 	pump_for(200);
-	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(track_fader(6), "Music") && !strcmp(saved(mic), "Voice") && !strcmp(mixer_of("Mic"), "Music") && !strcmp(saved(cam), "Music"),
-	       "one Undo restores both tracks, individual sources and underlying placements", "restore %d", ok);
+	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(track_fader(6), "Music") && !*saved(mic) && !strcmp(mixer_of("Mic"), "Music") && !strcmp(saved(cam), "Music"),
+	       "one Undo restores both tracks and individual sources", "restore %d", ok);
 	move_track(6, "x:rest");
 	move(cam, "x:rest");
+	result(restore(initial) && !*track_fader(3) && !strcmp(saved(mic), "Voice"), "explicit Undo of track placement restores the original fader", "Mic %s", saved(mic));
+	ok = move_track(3, "f:Music") && move(cam, "f:Game");
 	// Live: a source ticked for Track 3 later follows it.
 	obs_source_set_audio_mixers(cam, 0x5);
 	pump_for(400);
 	track_row(cam, &via, &state, &lane);
-	result(via == 3 && lane == 2 && !strcmp(mixer_of("Cam mic"), "Music"), "trackfader 4 ticked for Track 3 later, it follows (window and mixer)", "via %d lane %d, mixer \"%s\"", via, lane, mixer_of("Cam mic"));
+	result(ok && via == 3 && lane == 2 && !*saved(cam) && !strcmp(mixer_of("Cam mic"), "Music"), "trackfader 4 ticked for Track 3 later, it follows (window and mixer)", "via %d lane %d, mixer \"%s\"", via, lane, mixer_of("Cam mic"));
 	// Saved with the settings.
 	result(strstr(settings_file(), "track_faders") && strstr(settings_file(), "Music"), "trackfader 5 saved with the settings", "%s", strstr(settings_file(), "track_faders") ? "saved" : "missing");
 	// A rename follows; a fader that isn't there, or a bad track, is refused and changes nothing.
@@ -617,14 +621,14 @@ static void scenario_trackfader(void)
 	result(ok && !strcmp(track_fader(3), "Tunes"), "trackfader 6 renaming the fader keeps the track on it", "track 3 on \"%s\"", track_fader(3));
 	bool refused = !panel_move_uuid("track:2", "f:Nope") && *panel_error && !panel_move_uuid("track:7", "f:Voice") && !*track_fader(2);
 	result(refused, "trackfader 7 no such fader, no such track: refused", "\"%s\"", panel_error);
-	// Off the fader: its sources are where they'd be without it.
+	// Taking the whole track off sends all members to Everything else.
 	ok = panel_move_uuid("track:3", "x:rest");
 	pump_for(300);
 	track_row(spotify, &via, &state, &lane);
 	track_row(mic, &via, &state, &lane);
 	const int mic_lane = lane;
 	track_row(spotify, &via, &state, &lane);
-	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "rest") && lane == -1 && mic_lane == 0, "trackfader 8 off the fader: Spotify in Everything else, Mic back on Voice",
+	result(ok && !*track_fader(3) && via == 0 && !strcmp(state, "rest") && lane == -1 && mic_lane == -1 && !*mixer_of("Mic") && !*mixer_of("Cam mic"), "trackfader 8 removing the track sends original and later members to Everything else",
 	       "track 3 on \"%s\", Spotify %s lane %d, Mic lane %d", track_fader(3), state, lane, mic_lane);
 	drop(mic);
 	drop(spotify);
@@ -676,11 +680,12 @@ static void scenario_trackrules(void)
 	result(ok, "trackrules 4 Track 1 takes its own sources", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
 	// The debug report says so.
 	result(report_has("Loose (in Track 1's box)"), "trackrules 5 the debug report lists it on Voice, in Track 1's box", "");
-	// Its own placement stays underneath the box.
+	// A legacy individual placement is discarded when the active group is reconciled.
 	place(loose, "Game");
+	obs_data_release(panel());
 	pump_for(300);
-	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(saved_of(loose), "Game");
-	result(ok, "trackrules 6 placed on Game, it's still in Track 1's box on Voice", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
+	ok = !strcmp(mixer_of("Loose"), "Voice") && !*saved_of(loose);
+	result(ok, "trackrules 6 an older Game assignment is cleared in Track 1 on Voice", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
 	// A removed fader keeps the track's name (deleted); naming it again brings it back.
 	ok = panel_move_uuid("track:3", "f:Music") && set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
 	obs_data_t *p = panel();
@@ -699,7 +704,7 @@ static void scenario_trackrules(void)
 }
 
 // A track's box (Josh, Dec 11): on a fader, a track takes every source ticked for it, whatever
-// its own placement, and ones ticked later; their own placements are kept underneath. Taking one
+// its own placement, and ones ticked later; the group replaces individual placements. Taking one
 // out breaks the box: the track comes off, the others stay on that fader as single sources. A
 // split fader's source is never taken, and a track it's ticked for can't go on a fader. And no
 // source is NEW any more: never placed is Everything else.
@@ -752,7 +757,7 @@ static void scenario_boxes(void)
 	result(ok && mic_in && via == 3 && lane == 2 && !strcmp(mixer_of("Mic"), "Music") && !strcmp(mixer_of("BRB music"), "Music"),
 	       "boxes 4 Track 3 on Music takes every source ticked for it, placed or not (window and mixer)", "ok %d \"%s\", Mic in %d, BRB via %d lane %d, mixer Mic \"%s\" BRB \"%s\"", ok,
 	       error, mic_in, via, lane, mixer_of("Mic"), mixer_of("BRB music"));
-	result(!strcmp(saved_of(mic), "Voice") && !strcmp(saved_of(brb), ""), "boxes 5 their own placements are kept underneath", "Mic \"%s\", BRB \"%s\"", saved_of(mic), saved_of(brb));
+	result(!*saved_of(mic) && !*saved_of(brb), "boxes 5 the group replaces individual placements", "Mic \"%s\", BRB \"%s\"", saved_of(mic), saved_of(brb));
 	// Ticked later, a split fader's source stays where the split has it.
 	obs_source_set_audio_mixers(duet, 0x5);
 	pump_for(400);
@@ -760,9 +765,10 @@ static void scenario_boxes(void)
 	result(via == 0 && lane == 1 && !*track_fader(3), "boxes 6 a split source stays in its slot and the incomplete box dissolves", "via %d lane %d %s", via, lane, state);
 	obs_source_set_audio_mixers(duet, 0x1);
 	// Onto its own box's fader: nothing changes.
+	ok = move_track(3, "f:Music");
 	char before[64];
 	snprintf(before, sizeof(before), "%s", saved_of(spotify));
-	ok = move_track(3, "f:Music") && move(spotify, "f:Music");
+	ok = ok && move(spotify, "f:Music");
 	pump_for(300);
 	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), before) && !*undo, "boxes 7 moving a source onto its box's fader changes nothing",
 	       "ok %d, track 3 on \"%s\", Spotify saved \"%s\"", ok, track_fader(3), saved_of(spotify));
@@ -778,13 +784,13 @@ static void scenario_boxes(void)
 	       track_fader(3), mic_stays, brb_stays, saved_of(spotify));
 	result(!strcmp(mixer_of("Mic"), "Music") && !strcmp(mixer_of("BRB music"), "Music") && !strcmp(mixer_of("Spotify"), "Voice"), "boxes 9 the mixer agrees",
 	       "Mic \"%s\", BRB \"%s\", Spotify \"%s\"", mixer_of("Mic"), mixer_of("BRB music"), mixer_of("Spotify"));
-	// Off as a whole: its sources go back to their own placements.
+	// Off as a whole: even the source already on the target fader goes to Everything else.
 	ok = move_track(3, "f:Voice"); // (Game is the split fader: it takes no track)
 	pump_for(300);
 	ok = ok && move_track(3, "x:rest");
 	pump_for(300);
 	track_row(spotify, &via, &state, &lane);
-	result(ok && !*track_fader(3) && via == 0 && lane == 0 && !strcmp(mixer_of("Mic"), "Music"), "boxes 10 the track off as a whole: its sources are back where they were put",
+	result(ok && !*track_fader(3) && via == 0 && lane == -1 && !*mixer_of("Mic") && !*mixer_of("Spotify"), "boxes 10 the whole track goes to Everything else",
 	       "ok %d, Spotify via %d lane %d, Mic \"%s\"", ok, via, lane, mixer_of("Mic"));
 
 	// Overlapping boxes (Fable, Astra; Dec 11): OBS ticks every track for a new source. The track
@@ -819,12 +825,12 @@ static void scenario_boxes(void)
 	track_row(a, &via, &state, &lane);
 	track_row(b, &bvia, &state, &blane);
 	result(ok && via == 3 && lane == 2 && bvia == 3 && blane == 2 && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(b), "(none)") && !strcmp(mixer_of("Cam B"), "Music"),
-	       "boxes 13 Undo (the plugin's journal) puts the box back, and what each source had underneath", "ok %d \"%s\" journal %s, A via %d lane %d, B via %d lane %d saved \"%s\", track 3 \"%s\"",
+	       "boxes 13 Undo (the plugin's journal) puts the box back", "ok %d \"%s\" journal %s, A via %d lane %d, B via %d lane %d saved \"%s\", track 3 \"%s\"",
 	       ok, error, journal, via, lane, bvia, blane, saved_of(b), track_fader(3));
 	ok = move_track(2, "x:rest") && move_track(3, "x:rest");
 	pump_for(200);
 
-	// A track whose fader is removed takes nothing: its sources play where they were put.
+	// Removing the fader does not resurrect earlier assignments.
 	place(spotify, "Voice");
 	ok = move_track(3, "f:Music");
 	pump_for(300);
@@ -833,13 +839,12 @@ static void scenario_boxes(void)
 	ok = ok && set_faders("Voice\nGame");
 	pump_for(300);
 	track_row(spotify, &via, &state, &lane);
-	result(ok && boxed && via == 0 && lane == 0 && !strcmp(mixer_of("Spotify"), "Voice"), "boxes 14 a track whose fader is removed takes nothing: its sources play where they were put",
+	result(ok && boxed && via == 0 && lane == -1 && !*mixer_of("Spotify"), "boxes 14 removing the fader does not resurrect the earlier placement",
 	       "ok %d \"%s\", boxed %d, via %d lane %d %s, mixer \"%s\"", ok, error, boxed, via, lane, state, mixer_of("Spotify"));
 	ok = set_faders("Voice\nGame\nMusic") && move_track(3, "x:rest");
 	pump_for(200);
 
-	// Splitting a fader leaves alone a source that's only on it underneath a box (it plays in the
-	// box): it isn't made the split fader's source, and doesn't count against it.
+	// A source moved away by a track no longer counts against the old fader when splitting it.
 	ok = set_split("Game", false);
 	place(mic, "Voice");
 	ok = ok && move_track(3, "f:Music"); // Mic (Tracks 1 and 3) goes in the box; Voice looks empty
@@ -922,7 +927,7 @@ static void scenario_boxes(void)
 	       "boxes 20 overlapping move leaves only loose sources on the old fader", "B via %d lane %d, saved %s", bvia, blane, saved_of(b));
 	ok = restore(journal);
 	track_row(b, &bvia, &state, &blane);
-	result(ok && bvia == 5 && !*track_fader(6) && !strcmp(saved_of(b), "Game") && !strcmp(mixer_of("Cam A"), "Voice"),
+	result(ok && bvia == 5 && !*track_fader(6) && !*saved_of(b) && !strcmp(mixer_of("Cam A"), "Voice"),
 	       "boxes 21 Undo restores the whole previous track", "via %d, saved %s", bvia, saved_of(b));
 
 	obs_source_set_audio_mixers(a, 0x20);
