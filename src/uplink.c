@@ -182,22 +182,42 @@ static float peak_of(const float *s, size_t n)
 
 // ── Audio thread: the mixer's stems go into per-stem rings ──────────────────────────────
 
+// Copy at most two contiguous spans while holding the uplink lock. When full,
+// keep the newest audio and advance the read position past overwritten samples.
 static void ring_push(struct ring *r, const float *src, size_t n)
 {
-	for (size_t i = 0; i < n; i++) {
-		if (r->len == RING_SAMPLES) { // full: drop the oldest sample
-			r->head = (r->head + 1) % RING_SAMPLES;
-			r->len--;
-		}
-		r->buf[(r->head + r->len) % RING_SAMPLES] = src[i];
-		r->len++;
+	if (!n)
+		return;
+	if (n >= RING_SAMPLES) {
+		memcpy(r->buf, src + (n - RING_SAMPLES), sizeof(r->buf));
+		r->head = 0;
+		r->len = RING_SAMPLES;
+		return;
+	}
+	size_t tail = (r->head + r->len) % RING_SAMPLES;
+	size_t first = RING_SAMPLES - tail;
+	if (first > n)
+		first = n;
+	memcpy(r->buf + tail, src, first * sizeof(float));
+	if (first < n)
+		memcpy(r->buf, src + first, (n - first) * sizeof(float));
+	r->len += n;
+	if (r->len > RING_SAMPLES) {
+		r->head = (tail + n) % RING_SAMPLES;
+		r->len = RING_SAMPLES;
 	}
 }
 
 static void ring_pop(struct ring *r, float *dst, size_t n)
 {
-	for (size_t i = 0; i < n; i++)
-		dst[i] = r->buf[(r->head + i) % RING_SAMPLES];
+	if (!n)
+		return;
+	size_t first = RING_SAMPLES - r->head;
+	if (first > n)
+		first = n;
+	memcpy(dst, r->buf + r->head, first * sizeof(float));
+	if (first < n)
+		memcpy(dst + first, r->buf, (n - first) * sizeof(float));
 	r->head = (r->head + n) % RING_SAMPLES;
 	r->len -= n;
 }

@@ -505,8 +505,46 @@ static void check_cancel(void)
 	sending = cancelled = NULL;
 }
 
+static void check_ring(void)
+{
+	struct ring *r = bzalloc(sizeof(*r));
+	const size_t cap = RING_SAMPLES;
+	float *src = bmalloc((cap + 17) * sizeof(float));
+	float *dst = bmalloc(cap * sizeof(float));
+	for (size_t i = 0; i < cap + 17; i++)
+		src[i] = (float)i;
+
+	ring_push(r, src, cap - 3);
+	ring_pop(r, dst, cap - 5);
+	bool prefix = !memcmp(src, dst, (cap - 5) * sizeof(float));
+	ring_push(r, src + cap - 3, 10);
+	ring_pop(r, dst, 12);
+	result(prefix && !r->len && !memcmp(dst, src + cap - 5, 12 * sizeof(float)),
+	       "ring keeps sample order across a wrapped write and read", "");
+
+	ring_push(r, src, cap);
+	ring_push(r, src + cap, 7);
+	ring_push(r, src, 0);
+	ring_pop(r, dst, 0);
+	bool full = r->len == cap;
+	ring_pop(r, dst, cap);
+	result(full && !r->len && !memcmp(dst, src + 7, cap * sizeof(float)),
+	       "full ring drops only the overwritten samples", "");
+
+	ring_push(r, src, 13);
+	ring_push(r, src, cap + 17);
+	full = r->len == cap;
+	ring_pop(r, dst, cap);
+	result(full && !r->len && !memcmp(dst, src + 17, cap * sizeof(float)),
+	       "oversized write keeps the newest ring of samples", "");
+	bfree(dst);
+	bfree(src);
+	bfree(r);
+}
+
 int main(void)
 {
+	check_ring();
 	if (!obs_startup("en-US", NULL, NULL))
 		return 1;
 	struct fdr_uplink *u = new_uplink();
