@@ -563,6 +563,21 @@ static void scenario_trackfader(void)
 	bool mic_in = via == 3 && lane == 2 && !strcmp(state, "track");
 	result(mic_in && !strcmp(saved(mic), "Voice") && !strcmp(saved(brb), ""), "trackfader 3 placed sources are in the box too, their own placements kept underneath",
 	       "Mic via %d %s lane %d, saved Mic \"%s\" BRB \"%s\"", via, state, lane, saved(mic), saved(brb));
+	// Clear differs from taking a track off: even Mic goes to Everything else.
+	ok = move(cam, "f:Music") && move_track(6, "f:Music");
+	calldata_t clear = {0};
+	calldata_set_string(&clear, "fader", "Music");
+	ok = ok && call("faders_panel_clear", &clear) && calldata_bool(&clear, "ok");
+	pump_for(200);
+	result(ok && !*track_fader(3) && !*track_fader(6) && !*saved(mic) && !*saved(cam) && !*mixer_of("Mic") && !*mixer_of("Spotify") && !*mixer_of("Cam mic"),
+	       "clear removes tracks and sends every member and single source to Everything else", "clear %d", ok);
+	ok = ok && restore(calldata_string(&clear, "undo"));
+	calldata_free(&clear);
+	pump_for(200);
+	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(track_fader(6), "Music") && !strcmp(saved(mic), "Voice") && !strcmp(mixer_of("Mic"), "Music") && !strcmp(saved(cam), "Music"),
+	       "one Undo restores both tracks, individual sources and underlying placements", "restore %d", ok);
+	move_track(6, "x:rest");
+	move(cam, "x:rest");
 	// Live: a source ticked for Track 3 later follows it.
 	obs_source_set_audio_mixers(cam, 0x5);
 	pump_for(400);

@@ -392,6 +392,75 @@ private slots:
 		QCOMPARE(b.key, QStringLiteral("fdr_new_key"));
 	}
 
+	void clearKeepsFaderAndUndoesAllItsContentsTogether()
+	{
+		FakeBackend b;
+		basic(b);
+		b.sources[0].tracks = 4; // Mic has Voice underneath its box on Game.
+		b.trackFaders[2] = QStringLiteral("Game");
+		b.trackFaders[4] = QStringLiteral("Game"); // empty track
+		for (int i = 0; i < 22; ++i)
+			b.add(QString::number(i), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
+		const auto names = b.faders;
+		fdr::Window w(&b);
+		auto *game = w.lane(1);
+		QVERIFY(game->filterField());
+		game->filterField()->setText(QStringLiteral("Capture"));
+		auto *clear = action(game->laneMenu(), QStringLiteral("Clear Game"));
+		QVERIFY(clear && clear->isEnabled());
+		clear->trigger();
+		QCOMPARE(b.faders, names);
+		QCOMPARE(game->count(), 0);
+		QCOMPARE(w.lane(-1)->count(), b.sources.size());
+		QVERIFY(b.trackFaders[2].isEmpty() && b.trackFaders[4].isEmpty());
+		QVERIFY(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text().contains(QStringLiteral("Cleared Game")));
+		clear = action(game->laneMenu(), QStringLiteral("Clear Game"));
+		QVERIFY(clear && !clear->isEnabled());
+		QVERIFY(!action(w.lane(-1)->laneMenu(), QStringLiteral("Clear")));
+		QVERIFY(w.undo());
+		QCOMPARE(game->count(), 25);
+		QCOMPARE(b.sources[0].fader, QStringLiteral("Voice"));
+		QCOMPARE(b.trackFaders[2], QStringLiteral("Game"));
+		QCOMPARE(b.trackFaders[4], QStringLiteral("Game"));
+		QVERIFY(!w.undo());
+	}
+
+	void clearSplitKeepsBothSlotsAndOtherFaders()
+	{
+		FakeBackend b;
+		basic(b);
+		b.splitFader = QStringLiteral("Game");
+		b.youtubeTrack = 3;
+		b.sources[1].platform = QStringLiteral("twitch");
+		b.sources[2].platform = QStringLiteral("youtube");
+		fdr::Window w(&b);
+		auto *clear = action(w.lane(1)->laneMenu(), QStringLiteral("Clear Game"));
+		QVERIFY(clear && clear->isEnabled());
+		clear->trigger();
+		QCOMPARE(w.lane(1)->count(), 0);
+		QCOMPARE(w.lane(0)->count(), 1);
+		QCOMPARE(b.splitFader, QStringLiteral("Game"));
+		QCOMPARE(b.youtubeTrack, 3);
+		QVERIFY(b.sources[1].platform.isEmpty() && b.sources[2].platform.isEmpty());
+		QVERIFY(w.undo());
+		QCOMPARE(b.sources[1].platform, QStringLiteral("twitch"));
+		QCOMPARE(b.sources[2].platform, QStringLiteral("youtube"));
+	}
+
+	void clearEmptyTrackOnLockedFader()
+	{
+		FakeBackend b;
+		b.allowance = 2;
+		b.trackFaders[5] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		auto *clear = action(w.lane(2)->laneMenu(), QStringLiteral("Clear Music"));
+		QVERIFY(clear && clear->isEnabled());
+		clear->trigger();
+		QVERIFY(b.trackFaders[5].isEmpty());
+		QVERIFY(w.undo());
+		QCOMPARE(b.trackFaders[5], QStringLiteral("Music"));
+	}
+
 	void addAndRemoveFaders()
 	{
 		FakeBackend b;
