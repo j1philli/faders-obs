@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "window.hpp"
+#include "elide-label.hpp"
 #include "backend.hpp"
 #include "chip.hpp"
 #include "lane.hpp"
@@ -49,6 +50,7 @@ extern "C" {
 #include <QPushButton>
 #include <QScreen>
 #include <QScrollArea>
+#include <QStackedWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -142,7 +144,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	root->setContentsMargins(0, 0, 0, 0);
 	root->setSpacing(0);
 	// ── Above both pages (c-refined-1): the status line, the stream's problems, the settings
-	// (behind the status line's Settings button), and a refused move ──
+	// (behind the status line's Settings button) ──
 	buildStatus(root);
 	callouts_ = new QWidget(this);
 	calloutsLayout_ = new QVBoxLayout(callouts_);
@@ -150,24 +152,6 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	calloutsLayout_->setSpacing(0);
 	root->addWidget(callouts_);
 	buildSettings(root);
-
-	feedbackBar_ = new QFrame(this);
-	feedbackBar_->setObjectName(QStringLiteral("feedbackBar"));
-	auto *fh = new QHBoxLayout(feedbackBar_);
-	fh->setContentsMargins(10, 6, 10, 6);
-	feedback_ = new QLabel(feedbackBar_);
-	feedback_->setObjectName(QStringLiteral("feedback"));
-	feedback_->setTextFormat(Qt::PlainText);
-	feedback_->setWordWrap(true);
-	fh->addWidget(feedback_, 1);
-	auto *dismiss = new QToolButton(feedbackBar_);
-	dismiss->setText(QStringLiteral("✕"));
-	dismiss->setProperty("flat", true);
-	dismiss->setAccessibleName(QStringLiteral("Dismiss"));
-	connect(dismiss, &QToolButton::clicked, feedbackBar_, &QWidget::hide);
-	fh->addWidget(dismiss);
-	feedbackBar_->hide();
-	root->addWidget(feedbackBar_);
 
 	auto *lanesPage = new QWidget(this);
 	root->addWidget(lanesPage, 1);
@@ -193,62 +177,69 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 	auto *lc = new QVBoxLayout(lanesColumn);
 	lc->setContentsMargins(11, 9, 10, 0);
 	lc->setSpacing(7);
+	// A single header outside the scroll area. Targets stay put, even when selecting,
+	// moving, undoing the last move or reporting a refusal. Only the line below changes.
+	auto *header = new QVBoxLayout;
+	header->setSpacing(4);
 	auto *heading = new QHBoxLayout;
-	heading->setSpacing(8);
+	heading->setSpacing(6);
 	auto *fadersTitle = new QLabel(QStringLiteral("Faders"), lanesColumn);
 	fadersTitle->setFont(scaled(fadersTitle->font(), 1.15, true));
-	heading->addWidget(fadersTitle);
-	heading->addWidget(mutedLabel(QStringLiteral("Drag a source here, or select it and press its number."), lanesColumn), 1);
-	lc->addLayout(heading);
-
-	// What the last move did, with Undo (every move offers it).
-	confirmBar_ = new QFrame(lanesColumn);
-	confirmBar_->setObjectName(QStringLiteral("confirmBar"));
-	auto *cb = new QHBoxLayout(confirmBar_);
-	cb->setContentsMargins(8, 4, 8, 4);
-	lastMove_ = new QLabel(confirmBar_);
-	lastMove_->setObjectName(QStringLiteral("lastMove"));
-	lastMove_->setTextFormat(Qt::PlainText);
-	lastMove_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-	cb->addWidget(lastMove_, 1);
-	lanesUndo_ = new QPushButton(QStringLiteral("Undo"), confirmBar_);
-	lanesUndo_->setObjectName(QStringLiteral("lanesUndo"));
-	lanesUndo_->setToolTip(QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText));
-	lanesUndo_->setAutoDefault(false);
+	heading->addWidget(fadersTitle, 1);
+	auto action = [&](const QString &name, const QString &text) {
+		auto *button = new QPushButton(text, lanesColumn);
+		button->setObjectName(name);
+		button->setProperty("placementAction", true);
+		button->setAutoDefault(false);
+		heading->addWidget(button);
+		return button;
+	};
+	selectionMove_ = action(QStringLiteral("selectionMoveTo"), QStringLiteral("Move to…"));
+	selectionMove_->setProperty("primary", true);
+	connect(selectionMove_, &QPushButton::clicked, this, [this] {
+		moveMenu(selected_)->popup(selectionMove_->mapToGlobal(QPoint(0, selectionMove_->height())));
+	});
+	selectionRest_ = action(QStringLiteral("selectionToRest"), QStringLiteral("To Everything else"));
+	connect(selectionRest_, &QPushButton::clicked, this, [this] { moveSources(selected_, QStringLiteral("x:rest")); });
+	deselect_ = action(QStringLiteral("selectionClear"), QStringLiteral("Deselect"));
+	deselect_->setToolTip(QStringLiteral("Deselect without moving anything (Esc)"));
+	connect(deselect_, &QPushButton::clicked, this, &Window::clearSelection);
+	auto *divider = new QFrame(lanesColumn);
+	divider->setObjectName(QStringLiteral("actionDivider"));
+	divider->setFixedWidth(1);
+	heading->addWidget(divider);
+	lanesUndo_ = action(QStringLiteral("lanesUndo"), QStringLiteral("Undo"));
 	connect(lanesUndo_, &QPushButton::clicked, this, &Window::undo);
-	cb->addWidget(lanesUndo_);
-	confirmBar_->hide();
-	lc->addWidget(confirmBar_);
+	updateUndo();
+	header->addLayout(heading);
 
-	// The chips selected in the lanes, and what to do with them.
-	selectionBar_ = new QFrame(lanesColumn);
-	selectionBar_->setObjectName(QStringLiteral("selectionBar"));
-	auto *sb = new QHBoxLayout(selectionBar_);
-	sb->setContentsMargins(7, 5, 7, 5);
-	selectionText_ = new QLabel(selectionBar_);
+	// Reserve the tallest label's line even when idle. Elide only the paint, keeping
+	// full names, outcomes and explanations available to accessibility and hover.
+	auto *status = new QHBoxLayout;
+	status->setSpacing(12);
+	selectionText_ = new ElideLabel(lanesColumn);
 	selectionText_->setObjectName(QStringLiteral("selectionText"));
-	QFont sf = selectionText_->font();
-	sf.setBold(true);
-	selectionText_->setFont(sf);
-	sb->addWidget(selectionText_, 1);
-	auto *selMove = new QPushButton(QStringLiteral("Move to…"), selectionBar_);
-	selMove->setObjectName(QStringLiteral("selectionMoveTo"));
-	selMove->setProperty("primary", true);
-	selMove->setAutoDefault(false);
-	connect(selMove, &QPushButton::clicked, this, [this, selMove] { moveMenu(selected_)->popup(selMove->mapToGlobal(QPoint(0, selMove->height()))); });
-	sb->addWidget(selMove);
-	auto *selRest = new QPushButton(QStringLiteral("To Everything else"), selectionBar_);
-	selRest->setObjectName(QStringLiteral("selectionToRest"));
-	selRest->setAutoDefault(false);
-	connect(selRest, &QPushButton::clicked, this, [this] { moveSources(selected_, QStringLiteral("x:rest")); });
-	sb->addWidget(selRest);
-	auto *selClear = new QPushButton(QStringLiteral("Clear"), selectionBar_);
-	selClear->setObjectName(QStringLiteral("selectionClear"));
-	selClear->setAutoDefault(false);
-	connect(selClear, &QPushButton::clicked, this, &Window::clearSelection);
-	sb->addWidget(selClear);
-	selectionBar_->hide();
-	lc->addWidget(selectionBar_);
+	selectionText_->setFont(scaled(selectionText_->font(), 1.0, true));
+	selectionText_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+	status->addWidget(selectionText_, 2);
+	actionLine_ = new QStackedWidget(lanesColumn);
+	actionLine_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+	auto line = [&](const QString &name) {
+		auto *label = new ElideLabel(actionLine_, Qt::ElideMiddle);
+		label->setObjectName(name);
+		label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+		actionLine_->addWidget(label);
+		return label;
+	};
+	hint_ = line(QStringLiteral("moveHint"));
+	hint_->setProperty("muted", true);
+	lastMove_ = line(QStringLiteral("lastMove"));
+	lastMove_->setAlignment(Qt::AlignRight | Qt::AlignVCenter); // anchored under Undo even with a selection
+	feedback_ = line(QStringLiteral("feedback"));
+	feedback_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+	status->addWidget(actionLine_, 3);
+	header->addLayout(status);
+	lc->addLayout(header);
 
 	auto *scroll = new QScrollArea(lanesColumn);
 	scroll->setObjectName(QStringLiteral("lanesScroll"));
@@ -370,6 +361,7 @@ Window::Window(Backend *backend, QWidget *parent) : QWidget(parent, Qt::Window),
 		if (bar->value() != was)
 			movedUnderDrag_ = true; // what's under the pointer changed without a drag move
 	});
+	lanesColumn->installEventFilter(this);
 	split->addWidget(lanesColumn, 1);
 	lp->addLayout(split, 1);
 
@@ -996,7 +988,7 @@ void Window::followFaderChange(const QStringList &before, const QStringList &aft
 		if (!keep)
 			history_.removeAt(i);
 	}
-	lanesUndo_->setVisible(!history_.isEmpty());
+	updateUndo();
 }
 
 void Window::forgetMovesOnto(const QString &fader)
@@ -1012,7 +1004,7 @@ void Window::forgetMovesOnto(const QString &fader)
 		if (onto)
 			history_.removeAt(i);
 	}
-	lanesUndo_->setVisible(!history_.isEmpty());
+	updateUndo();
 }
 
 void Window::setFaders(const QStringList &names)
@@ -1331,20 +1323,22 @@ bool Window::finishMove(const Move &m, const QStringList &errors)
 		if (history_.size() > 100)
 			history_.removeFirst();
 		lastMove_->setText(QStringLiteral("✓ ") + m.text);
-		lanesUndo_->setVisible(!history_.isEmpty());
-		confirmBar_->show();
+		updateUndo();
+		// A button that becomes disabled mustn't send focus into an unrelated lane.
+		if (selectionMove_->hasFocus() || selectionRest_->hasFocus() || deselect_->hasFocus())
+			lanesUndo_->setFocus(Qt::OtherFocusReason);
 		selected_.clear(); // a move is done with what was selected
 		anchor_.clear();
 	}
 	const QString refused = errors.isEmpty() ? QString() : errors.size() == 1 ? errors[0] : QStringLiteral("%1 (and %2 more)").arg(errors[0]).arg(errors.size() - 1);
-	feedback_->setText(refused);
-	feedbackBar_->setVisible(!refused.isEmpty());
+	feedback_->setText(refused.isEmpty() || m.undo.isEmpty() ? refused : QStringLiteral("%1 Not moved: %2").arg(lastMove_->text(), refused));
 	refresh();
 	// Said once, after focus has moved with the source (a focus change would cut it short): what
 	// moved and what didn't, together, so a refusal doesn't drown out the part that worked.
-	const QString done = m.undo.isEmpty() ? QString() : lastMove_->text();
-	if (!done.isEmpty() || !refused.isEmpty())
-		announce(done.isEmpty() ? refused : refused.isEmpty() ? done : QStringLiteral("%1. Not moved: %2").arg(done, refused), !refused.isEmpty());
+	if (!refused.isEmpty())
+		announce(feedback_->text(), true);
+	else if (!m.undo.isEmpty())
+		announce(lastMove_->text());
 	return errors.isEmpty();
 }
 
@@ -1363,18 +1357,39 @@ bool Window::undo()
 		ok = one && ok;
 	}
 	const QString undone = ok ? QStringLiteral("Undone: %1").arg(m.text) : QStringLiteral("Couldn't undo all of that. %1").arg(why.isEmpty() ? QStringLiteral("A fader may be gone.") : why);
-	lastMove_->setText(undone);
-	lanesUndo_->setVisible(!history_.isEmpty());
-	confirmBar_->show();
+	lastMove_->setText(ok ? undone : QString());
+	feedback_->setText(ok ? QString() : undone);
+	updateUndo();
 	refresh();
-	announce(lastMove_->text(), !ok);
+	announce(undone, !ok);
 	return ok;
+}
+
+void Window::updateUndo()
+{
+	const bool available = !history_.isEmpty();
+	const QString shortcut = QKeySequence(QKeySequence::Undo).toString(QKeySequence::NativeText);
+	const QString what = available ? QStringLiteral("Undo: %1").arg(history_.last().text) : QStringLiteral("Nothing to undo");
+	lanesUndo_->setAccessibleDescription(what);
+	lanesUndo_->setToolTip(available ? QStringLiteral("%1 (%2)").arg(what, shortcut) : what);
+	lanesUndo_->setEnabled(available);
+}
+
+void Window::updateActionLine()
+{
+	// Selection and history can coexist. A refusal gets the whole line to explain
+	// what went wrong, without changing the selection or moving any controls.
+	const bool picked = !selected_.isEmpty();
+	selectionText_->setVisible(picked && feedback_->text().isEmpty());
+	hint_->setText(picked ? QString() : QStringLiteral("Drag a source here, or select it and press a fader number."));
+	QLabel *result = lastMove_->text().isEmpty() ? hint_ : lastMove_;
+	actionLine_->setCurrentWidget(feedback_->text().isEmpty() ? result : feedback_);
 }
 
 void Window::showFeedback(const QString &text)
 {
 	feedback_->setText(text);
-	feedbackBar_->setVisible(!text.isEmpty());
+	updateActionLine();
 	if (!text.isEmpty())
 		announce(text, true);
 }
@@ -1500,7 +1515,7 @@ void Window::focusChip(const QString &uuid)
 // followed by its chips, Everything else, the locked faders, and Close.
 void Window::fixTabOrder()
 {
-	QVector<QWidget *> order{settingsToggle_, enabled_, key_, onlyLive_};
+	QVector<QWidget *> order{settingsToggle_, enabled_, key_, onlyLive_, selectionMove_, selectionRest_, deselect_, lanesUndo_};
 	auto addLane = [&](Lane *l) {
 		order << l->header();
 		for (Chip *c : l->tabChips())
@@ -1532,23 +1547,38 @@ Lane *Window::laneOf(const QString &uuid) const
 
 void Window::setSelection(const QStringList &uuids)
 {
+	if (selected_ != uuids)
+		feedback_->clear();
+	if (uuids.isEmpty() && !selected_.isEmpty() && (deselect_->hasFocus() || selectionMove_->hasFocus() || selectionRest_->hasFocus()))
+		focusChip(selected_.first());
 	selected_ = uuids;
 	for (auto it = chips_.cbegin(); it != chips_.cend(); ++it)
 		if (it.value())
 			it.value()->setSelected(selected_.contains(it.key()));
-	if (selected_.isEmpty()) {
-		selectionBar_->hide();
-		return;
-	}
-	Lane *common = laneOf(selected_.first());
-	for (const auto &u : selected_)
-		if (laneOf(u) != common)
+	const bool picked = !selected_.isEmpty();
+	selectionMove_->setEnabled(picked);
+	deselect_->setEnabled(picked);
+	// Taking a track off restores its members' own placements. Only sources can
+	// actually be sent to Everything else. The track menu names the correct action.
+	bool tracks = false, onFader = false;
+	Lane *common = picked ? laneOf(selected_.first()) : nullptr;
+	for (const auto &u : selected_) {
+		Lane *lane = laneOf(u);
+		tracks |= u.startsWith(QLatin1String("track:"));
+		onFader |= lane && lane->index() >= 0;
+		if (lane != common)
 			common = nullptr;
+	}
+	selectionRest_->setEnabled(onFader && !tracks);
+	selectionRest_->setToolTip(tracks ? QStringLiteral("Use Move to… to take a track off its fader and restore its sources’ placements.")
+					  : QStringLiteral("Move the selected sources to Everything else (0)"));
+	updateActionLine();
+	if (!picked)
+		return;
 	QString where;
 	if (common)
 		where = common->index() < 0 ? QStringLiteral(" in Everything else") : QStringLiteral(" in %1").arg(snap_.faders.value(common->index()).name);
 	selectionText_->setText(QStringLiteral("%1 selected%2").arg(selected_.size()).arg(where));
-	selectionBar_->show();
 }
 
 void Window::clearSelection()
@@ -1699,7 +1729,8 @@ bool Window::handleKey(QKeyEvent *e, bool fromPalette)
 		return false;
 	// The move keys are for the lanes and the Sources list: not a checkbox in the settings.
 	const bool inLanes = lanesScroll_->isAncestorOf(focus);
-	if (!fromPalette && !inLanes && !e->matches(QKeySequence::Find) && e->key() != Qt::Key_Escape)
+	const bool inActions = focus == lanesUndo_ || focus == selectionMove_ || focus == selectionRest_ || focus == deselect_;
+	if (!fromPalette && !inLanes && !e->matches(QKeySequence::Find) && e->key() != Qt::Key_Escape && !(inActions && e->matches(QKeySequence::Undo)))
 		return false;
 	const auto mods = e->modifiers() & ~Qt::KeypadModifier;
 	const int key = e->key();
@@ -1912,6 +1943,12 @@ void Window::stopAutoScroll()
 
 bool Window::eventFilter(QObject *watched, QEvent *event)
 {
+	// Large system fonts and OBS themes can need more than the design minimum.
+	// The result line ignores text width, so only the controls determine this bound.
+	if ((event->type() == QEvent::Show || event->type() == QEvent::LayoutRequest) && lanesScroll_ && watched == lanesScroll_->parentWidget()) {
+		const int needed = palette_->width() + lanesScroll_->parentWidget()->minimumSizeHint().width();
+		setMinimumWidth(std::max(DESIGN_WIDTH, needed));
+	}
 	// The collapsed locked row: a drop there is refused, and it says why.
 	if (watched == lockedGroup_ && (event->type() == QEvent::DragEnter || event->type() == QEvent::DragMove)) {
 		auto *e = static_cast<QDragMoveEvent *>(event);

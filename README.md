@@ -30,7 +30,7 @@ transitions). Your Twitch stream is not touched.
   - **Moving sources:**
     - Drag chips or Sources rows onto a lane.
     - Or select (click, Ctrl/⌘ or Shift click, Space, Ctrl/⌘+A) and press 1–9 for a fader, or 0 or Delete for Everything else. **Move to…** does the same.
-    - Every move is said in words, with **Undo** (Ctrl/⌘+Z). A refused move says why.
+    - Above the faders, **Move to…**, **To Everything else**, **Deselect** and **Undo** (Ctrl/⌘+Z) stay in place. **Deselect** leaves every source where it is. The line below the buttons shows the selection and the last move, or explains why a move was refused.
   - **The footer:** the version, links, **Debug info…** and **Close**.
   - **Debug info…:**
     - A preview of exactly what would be shared, with switches for source and channel names and for the recent plugin log (both on by default).

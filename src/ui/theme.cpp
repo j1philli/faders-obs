@@ -128,7 +128,7 @@ QString Theme::styleSheet() const
 {
 	return QStringLiteral(
 		       "#statusBar, #settingsPanel { border-bottom: 1px solid %1; }"
-		       "#feedbackBar { background: %2; border-bottom: 1px solid %1; }"
+		       "QLabel#feedback { color: %13; }"
 		       "#palette { border-right: 1px solid %1; }"
 		       "QFrame#lane { border: 1px solid %3; border-radius: 4px; background: %4; }"
 		       "QFrame#lane[locked=\"true\"], QFrame#lockedGroup { border: 1px dashed %3; border-radius: 4px; background: transparent; }"
@@ -147,12 +147,18 @@ QString Theme::styleSheet() const
 		       "QLabel[tag=\"live\"] { color: white; background: %8; border-radius: 2px; padding: 0 3px; font-weight: bold; }"
 		       "QPushButton[primary=\"true\"] { background: %5; color: %9; border: 1px solid %5; border-radius: 3px; padding: 2px 9px; }"
 		       "QPushButton[flat=\"true\"], QToolButton[flat=\"true\"] { background: transparent; border: none; color: %10; padding: 0 4px; }"
-		       "#confirmBar { background: %11; border-bottom: 1px solid %1; }"
+		       "QFrame#actionDivider { background: %3; }"
+		       "QPushButton[placementAction=\"true\"] { background: %11; color: %10; border: 1px solid %3; border-radius: 3px; padding: 3px 9px; }"
+		       "QPushButton[placementAction=\"true\"][primary=\"true\"] { background: %5; color: %9; border-color: %5; }"
+		       "QPushButton[placementAction=\"true\"]:enabled:hover { border-color: %15; }"
+		       "QPushButton[placementAction=\"true\"]:enabled:pressed { background: %2; color: %10; }"
+		       "QPushButton[placementAction=\"true\"]:focus { border: 2px solid %15; padding: 2px 8px; }"
+		       "QPushButton[placementAction=\"true\"]:disabled { background: transparent; color: %6; border-color: %1; }"
 		       "QPushButton#showAll { background: transparent; border: 1px solid %12; border-radius: 3px; padding: 1px 8px; color: %10; }"
 		       "QToolButton#settingsToggle { padding: 1px 8px; }"
 		       "QPushButton#upgrade { color: %7; text-decoration: underline; }")
 		.arg(c(border), c(hiSoft), c(border2), c(alt), c(hi), c(muted), c(fresh), c(live), c(hiText))
-		.arg(c(text2), c(dark ? QColor("#1d3329") : QColor("#e5f5eb")), c(chipBorder))
+		.arg(c(text2), c(btn), c(chipBorder))
 		.arg(c(err), c(mix(win, err, dark ? 0.18 : 0.1)), c(focus)); // the drop target: the ring's colour, which reads
 }
 

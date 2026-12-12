@@ -12,6 +12,7 @@
 #include "dragdrop.hpp"
 
 #include <QAbstractItemModel>
+#include <QApplication>
 #include <QComboBox>
 #include <QGuiApplication>
 #include <QHBoxLayout>
@@ -25,6 +26,7 @@
 #include <QPushButton>
 #include <QSortFilterProxyModel>
 #include <QStyledItemDelegate>
+#include <QStackedWidget>
 #include <QTreeView>
 #include <QVBoxLayout>
 
@@ -411,9 +413,15 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	});
 	v->addWidget(view_, 1);
 
-	selectionBar_ = new QFrame(this);
+	// The hint and multi-selection controls share a slot so the list never resizes.
+	footer_ = new QStackedWidget(this);
+	footer_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+	auto *keys = new QLabel(QStringLiteral("Keys: 1–8 move · 0 Everything else · M menu"), footer_);
+	keys->setProperty("muted", true);
+	footer_->addWidget(keys);
+	selectionBar_ = new QFrame(footer_);
 	auto *sb = new QHBoxLayout(selectionBar_);
-	sb->setContentsMargins(8, 4, 8, 4);
+	sb->setContentsMargins(0, 0, 0, 0);
 	selectedCount_ = new QLabel(selectionBar_);
 	selectedCount_->setObjectName(QStringLiteral("selectedCount"));
 	QFont bold = selectedCount_->font();
@@ -425,16 +433,13 @@ SourcesPalette::SourcesPalette(QWidget *parent) : QWidget(parent)
 	moveTo->setAutoDefault(false);
 	connect(moveTo, &QPushButton::clicked, this, [this, moveTo] { emit moveMenuRequested(selectedUuids(), moveTo->mapToGlobal(QPoint(0, moveTo->height()))); });
 	sb->addWidget(moveTo);
-	auto *clear = new QPushButton(QStringLiteral("Clear"), selectionBar_);
+	auto *clear = new QPushButton(QStringLiteral("Deselect"), selectionBar_);
 	clear->setObjectName(QStringLiteral("paletteClear"));
 	clear->setAutoDefault(false);
 	connect(clear, &QPushButton::clicked, this, &SourcesPalette::clearSelection);
 	sb->addWidget(clear);
-	selectionBar_->hide();
-	v->addWidget(selectionBar_);
-	auto *keys = new QLabel(QStringLiteral("Keys: 1–8 move · 0 Everything else · M menu"), this);
-	keys->setProperty("muted", true);
-	v->addWidget(keys);
+	footer_->addWidget(selectionBar_);
+	v->addWidget(footer_);
 	setMinimumWidth(280);
 }
 
@@ -564,7 +569,9 @@ void SourcesPalette::updateSelectionBar()
 {
 	const int n = int(selectedUuids().size());
 	selectedCount_->setText(QStringLiteral("%1 selected").arg(n));
-	selectionBar_->setVisible(n > 1);
+	if (n <= 1 && selectionBar_->isAncestorOf(QApplication::focusWidget()))
+		view_->setFocus(Qt::OtherFocusReason);
+	footer_->setCurrentIndex(n > 1 ? 1 : 0);
 }
 
 } // namespace fdr

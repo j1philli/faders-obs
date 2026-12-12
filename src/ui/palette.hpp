@@ -25,6 +25,7 @@ class QLabel;
 class QLineEdit;
 class QPushButton;
 class QSortFilterProxyModel;
+class QStackedWidget;
 class QAbstractItemView;
 
 namespace fdr {
@@ -82,6 +83,7 @@ private:
 	QLineEdit *search_;
 	QComboBox *show_;
 	QLabel *title_, *selectedCount_;
+	QStackedWidget *footer_;
 	QWidget *selectionBar_;
 	int onFaders_ = 0, rest_ = 0, all_ = 0;
 	int showMode_ = 0, baseMode_ = 0; // palette.cpp's Show: now, and Sources/Tracks/All (kept)

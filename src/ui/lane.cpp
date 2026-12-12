@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "lane.hpp"
+#include "elide-label.hpp"
 #include "chip.hpp"
 #include "flowlayout.hpp"
 #include "dragdrop.hpp"
@@ -202,23 +203,6 @@ QAccessibleInterface *laneHeaderAccessible(const QString &, QObject *object)
 		return new HeaderAccessible(h);
 	return nullptr;
 }
-
-// A one-line label that shortens its text with "…" instead of pushing the lane wider.
-class ElideLabel : public QLabel {
-public:
-	using QLabel::QLabel;
-	QSize minimumSizeHint() const override { return QSize(0, QLabel::minimumSizeHint().height()); }
-
-protected:
-	void paintEvent(QPaintEvent *) override
-	{
-		QPainter p(this);
-		p.setPen(palette().color(foregroundRole()));
-		const QString shown = fontMetrics().elidedText(text(), Qt::ElideRight, contentsRect().width());
-		p.drawText(contentsRect(), int(alignment()) | Qt::TextSingleLine, shown);
-		setToolTip(shown == text() ? QString() : text());
-	}
-};
 
 namespace {
 QFont smaller(QFont f, double by, bool bold = false)

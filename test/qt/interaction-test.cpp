@@ -206,7 +206,10 @@ private slots:
 		QCOMPARE(positions(), idle);
 		QVERIFY(!w.moveSources(w.selectedChips(), QStringLiteral("f:Missing")));
 		QCOMPARE(positions(), idle);
-		QVERIFY(w.findChild<QLabel *>("feedback")->isVisible());
+		auto *feedback = w.findChild<QLabel *>("feedback");
+		QVERIFY(feedback->isVisible());
+		QCOMPARE(feedback->width(), scroll->width());
+		QCOMPARE(w.selectedChips().size(), 3);
 		rest->click();
 		QCOMPARE(positions(), idle);
 		QVERIFY(undo->isEnabled() && !move->isEnabled() && !rest->isEnabled() && !deselect->isEnabled());
