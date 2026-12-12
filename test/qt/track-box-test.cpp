@@ -134,12 +134,14 @@ private slots:
 	{
 		FakeBackend b;
 		basic(b);
+		b.byName(QStringLiteral("BRB music"))->at = ++b.clock;
 		fdr::Window w(&b);
 		show(w);
 		{
 			DialogAnswer no(QStringLiteral("Cancel"));
 			QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
 			QVERIFY2(no.shown, "nothing asked");
+			QVERIFY(!no.text.contains(QStringLiteral("BRB music")) && !no.text.contains(QStringLiteral("Everything else")));
 			QVERIFY2(no.text.contains(QStringLiteral("Mic")) && no.text.contains(QStringLiteral("Voice")), qPrintable(no.text));
 			QVERIFY(b.trackFaders[2].isEmpty());
 		}
@@ -200,7 +202,7 @@ private slots:
 		QVERIFY(w.lane(-1)->chip(uuid(b, "Cam A")));
 		QVERIFY2(w.lane(2)->chip(uuid(b, "Cam B")) && !box(w.lane(2), 3), "Cam B isn't on Music on its own");
 		QVERIFY2(!box(w.lane(1), 2) || !w.lane(1)->chip(uuid(b, "Cam B")), "Cam B fell into Track 2's box");
-		QCOMPARE(b.trackFaders[1], QStringLiteral("Game"));
+		QVERIFY(b.trackFaders[1].isEmpty());
 		// Undo puts back exactly what that move changed (the backend's journal).
 		QVERIFY(w.undo());
 		QVERIFY(box(w.lane(2), 3) && w.lane(2)->chip(uuid(b, "Cam A")) && w.lane(2)->chip(uuid(b, "Cam B")));
@@ -325,8 +327,7 @@ private slots:
 		QCOMPARE(b.byName(QStringLiteral("Band"))->fader, QStringLiteral("Voice"));
 	}
 
-	// A source put in Everything else is placed: a track taking it asks first, as from a fader (Fable).
-	void aTrackTakingFromEverythingElseAsks()
+	void everythingElseNeverPrompts()
 	{
 		FakeBackend b;
 		basic(b);
@@ -334,9 +335,41 @@ private slots:
 		show(w);
 		QVERIFY(w.moveSources({uuid(b, "Mic")}, QStringLiteral("x:rest")));
 		DialogAnswer no(QStringLiteral("Cancel"));
-		QVERIFY(!w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
-		QVERIFY2(no.shown && no.text.contains(QStringLiteral("Mic")) && no.text.contains(QStringLiteral("Everything else")), qPrintable(no.text));
-		QVERIFY(b.trackFaders[2].isEmpty());
+		QVERIFY(w.moveSources({QStringLiteral("track:3")}, QStringLiteral("f:Music")));
+		QVERIFY(!no.shown);
+		QVERIFY(box(w.lane(2), 3)->isAncestorOf(w.lane(2)->chip(uuid(b, "Mic"))));
+	}
+
+	void takingPartOfAnotherTrackDissolvesIt()
+	{
+		FakeBackend b;
+		basic(b);
+		b.byName(QStringLiteral("Spotify"))->tracks |= 2;
+		b.trackFaders[2] = QStringLiteral("Music");
+		fdr::Window w(&b);
+		show(w);
+		DialogAnswer yes(QStringLiteral("Move"));
+		QVERIFY(w.moveSources({QStringLiteral("track:2")}, QStringLiteral("f:Game")));
+		QVERIFY(yes.shown);
+		QVERIFY(!box(w.lane(2), 3) && !w.lane(2)->chip(QStringLiteral("track:3")));
+		QVERIFY(w.lane(2)->chip(uuid(b, "Mic")) && w.lane(2)->chip(uuid(b, "BRB music")));
+		QVERIFY(box(w.lane(1), 2)->isAncestorOf(w.lane(1)->chip(uuid(b, "Spotify"))));
+		QVERIFY(w.undo());
+		QVERIFY(!box(w.lane(1), 2));
+		QVERIFY(box(w.lane(2), 3)->isAncestorOf(w.lane(2)->chip(uuid(b, "Spotify"))));
+		QCOMPARE(b.byName(QStringLiteral("Mic"))->fader, QStringLiteral("Voice"));
+	}
+
+	void overlappingTracksCannotBePlacedTogether()
+	{
+		FakeBackend b;
+		basic(b);
+		fdr::Window w(&b);
+		show(w);
+		DialogAnswer yes(QStringLiteral("Move"));
+		QVERIFY(!w.moveSources({QStringLiteral("track:1"), QStringLiteral("track:3")}, QStringLiteral("f:Game")));
+		QVERIFY(!yes.shown && !b.moves);
+		QVERIFY(w.findChild<QLabel *>(QStringLiteral("feedback"))->text().contains(QStringLiteral("share")));
 	}
 
 	// Unticking "Two sources" moves only the split's chosen YouTube source, as the plugin does; a

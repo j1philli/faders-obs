@@ -623,16 +623,16 @@ static void scenario_trackrules(void)
 	// A refused move changes no other track.
 	ok = !panel_move_uuid("track:2", "f:Nope") && !strcmp(track_fader(3), "Music") && !*track_fader(2);
 	result(ok, "trackrules 2 a refused move leaves the other tracks", "track 3 \"%s\", track 2 \"%s\"", track_fader(3), track_fader(2));
-	// Two tracks: the lowest-numbered decides, in the mixer too.
+	// Taking the only member dissolves the older track.
 	panel_move_uuid("track:2", "f:Game");
 	pump_for(300);
-	ok = !strcmp(mixer_of("Both"), "Game");
+	ok = !strcmp(mixer_of("Both"), "Game") && !*track_fader(3);
 	result(ok, "trackrules 3 on Tracks 2 and 3: Track 2's fader (window and mixer)", "mixer \"%s\"", mixer_of("Both"));
 	// Track 1 on Voice catches every source never placed that's ticked for it.
 	panel_move_uuid("track:1", "f:Voice");
 	pump_for(300);
 	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(mixer_of("Both"), "Game");
-	result(ok, "trackrules 4 Track 1 catches what no other box takes (the lowest track still wins)", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
+	result(ok, "trackrules 4 Track 1 takes its own sources", "Loose \"%s\", Both \"%s\"", mixer_of("Loose"), mixer_of("Both"));
 	// The debug report says so.
 	result(report_has("Loose (in Track 1's box)"), "trackrules 5 the debug report lists it on Voice, in Track 1's box", "");
 	// Its own placement stays underneath the box.
@@ -641,7 +641,7 @@ static void scenario_trackrules(void)
 	ok = !strcmp(mixer_of("Loose"), "Voice") && !strcmp(saved_of(loose), "Game");
 	result(ok, "trackrules 6 placed on Game, it's still in Track 1's box on Voice", "mixer \"%s\", saved \"%s\"", mixer_of("Loose"), saved_of(loose));
 	// A removed fader keeps the track's name (deleted); naming it again brings it back.
-	ok = set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
+	ok = panel_move_uuid("track:3", "f:Music") && set_faders("Voice\nGame") && !strcmp(track_fader(3), "Music");
 	obs_data_t *p = panel();
 	obs_data_array_t *arr = obs_data_get_array(p, "track_faders");
 	bool deleted = false;
@@ -716,12 +716,14 @@ static void scenario_boxes(void)
 	obs_source_set_audio_mixers(duet, 0x5);
 	pump_for(400);
 	track_row(duet, &via, &state, &lane);
-	result(via == 0 && lane == 1, "boxes 6 a split fader's source ticked later isn't taken", "via %d lane %d %s", via, lane, state);
+	result(via == 0 && lane == 1 && !*track_fader(3), "boxes 6 a split source stays in its slot and the incomplete box dissolves", "via %d lane %d %s", via, lane, state);
 	obs_source_set_audio_mixers(duet, 0x1);
 	// Onto its own box's fader: nothing changes.
-	ok = move(spotify, "f:Music");
+	char before[64];
+	snprintf(before, sizeof(before), "%s", saved_of(spotify));
+	ok = move_track(3, "f:Music") && move(spotify, "f:Music");
 	pump_for(300);
-	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), "(none)"), "boxes 7 moving a source onto its box's fader changes nothing",
+	result(ok && !strcmp(track_fader(3), "Music") && !strcmp(saved_of(spotify), before) && !*undo, "boxes 7 moving a source onto its box's fader changes nothing",
 	       "ok %d, track 3 on \"%s\", Spotify saved \"%s\"", ok, track_fader(3), saved_of(spotify));
 	// Taking one out breaks the box.
 	ok = move(spotify, "f:Voice");
@@ -757,7 +759,7 @@ static void scenario_boxes(void)
 	track_row(a, &via, &state, &lane);
 	result(ok && via == 3 && lane == 2, "boxes 11 ticked for two tracks on faders, a source is in the box put on last", "ok %d \"%s\", via %d lane %d", ok, error, via, lane);
 	// Out of the newer box: it goes where it was sent, the rest stay on Music as single sources
-	// (not dropped into Track 2's older box), and Track 2 stays on Voice.
+	// (not dropped into Track 2's older box), and Track 2 is already off Voice.
 	ok = move(a, "x:rest");
 	char journal[sizeof(undo)];
 	snprintf(journal, sizeof(journal), "%s", undo);
@@ -765,7 +767,7 @@ static void scenario_boxes(void)
 	int bvia, blane;
 	track_row(a, &via, &state, &lane);
 	track_row(b, &bvia, &state, &blane);
-	result(ok && via == 0 && lane == -1 && bvia == 0 && blane == 2 && !*track_fader(3) && !strcmp(track_fader(2), "Voice") && !strcmp(mixer_of("Cam B"), "Music") &&
+	result(ok && via == 0 && lane == -1 && bvia == 0 && blane == 2 && !*track_fader(3) && !*track_fader(2) && !strcmp(mixer_of("Cam B"), "Music") &&
 		       !strcmp(mixer_of("Cam A"), ""),
 	       "boxes 12 out of the newer box: it goes where it was sent, the rest stay on Music on their own, not in Track 2's box",
 	       "ok %d \"%s\", A via %d lane %d, B via %d lane %d, track 3 \"%s\", track 2 \"%s\", mixer A \"%s\" B \"%s\"", ok, error, via, lane, bvia, blane, track_fader(3), track_fader(2),
@@ -867,7 +869,37 @@ static void scenario_boxes(void)
 	pump_for(200);
 	bool undone = restore(gone_journal);
 	result(ok && !undone && *error, "boxes 19 Undo says so when a source it would put back is gone", "ok %d, undone %d \"%s\"", ok, undone, error);
+	// A track taking one member of another must retire that box in the same journal.
+	obs_source_set_audio_mixers(a, 0x30);
+	obs_source_set_audio_mixers(b, 0x10);
+	pump_for(300);
+	ok = move(b, "f:Game") && move_track(5, "f:Voice") && move_track(6, "f:Music");
+	snprintf(journal, sizeof(journal), "%s", undo);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && !*track_fader(5) && bvia == 0 && blane == 0 && !strcmp(saved_of(b), "Voice") &&
+		       !strcmp(mixer_of("Cam B"), "Voice") && !strcmp(mixer_of("Cam A"), "Music"),
+	       "boxes 20 overlapping move leaves only loose sources on the old fader", "B via %d lane %d, saved %s", bvia, blane, saved_of(b));
+	ok = restore(journal);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && bvia == 5 && !*track_fader(6) && !strcmp(saved_of(b), "Game") && !strcmp(mixer_of("Cam A"), "Voice"),
+	       "boxes 21 Undo restores the whole previous track", "via %d, saved %s", bvia, saved_of(b));
+
+	obs_source_set_audio_mixers(a, 0x20);
+	pump_for(400);
+	track_row(b, &bvia, &state, &blane);
+	result(!*track_fader(5) && bvia == 0 && blane == 0 && !strcmp(saved_of(b), "Voice"),
+	       "boxes 22 unticking a member leaves the others loose", "via %d lane %d", bvia, blane);
+	ok = move_track(5, "f:Voice") && move_track(6, "f:Music");
+	obs_source_set_audio_mixers(b, 0x30);
+	pump_for(400);
+	track_row(b, &bvia, &state, &blane);
+	result(ok && !*track_fader(5) && bvia == 6 && blane == 2 && !strcmp(mixer_of("Cam B"), "Music"),
+	       "boxes 23 ticking into a second box retires the first", "via %d lane %d", bvia, blane);
 	drop(a);
+	pump_for(400);
+	track_row(b, &bvia, &state, &blane);
+	result(!*track_fader(6) && !bvia && blane == 2 && !strcmp(saved_of(b), "Music") && !strcmp(mixer_of("Cam B"), "Music"),
+	       "boxes 24 removing a member from OBS retires the box even with the window closed", "via %d lane %d", bvia, blane);
 	drop(b);
 	drop(duet);
 	drop(mic);
