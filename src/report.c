@@ -414,6 +414,16 @@ static const char *split_why(const char *why)
 }
 
 // One warning code (split.c) in words, as Tools → Faders says it.
+// Listed under this fader, as the window lists it: on it, locked on it or dropped from it, or in a
+// track's box there (placement.h's fdr_place_listed).
+static bool listed_on(const struct fdr_report_source *s, const char *fader)
+{
+	if (!(is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped") || is_state(s, "track")))
+		return false;
+	const char *on = s->listed ? s->listed : is_state(s, "track") ? s->plays : s->saved;
+	return on && !strcmp(on, fader);
+}
+
 static void split_warning(struct out *o, const char *code, size_t n, int stream_track, int youtube_track)
 {
 	if (n == 26 && !strncmp(code, "twitch-source-not-on-track", n))
@@ -664,15 +674,13 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		int k = 0;
 		for (int i = 0; i < ns; i++) {
 			const struct fdr_report_source *s = &in->sources[i];
-			bool here = ((is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped")) && s->saved && !strcmp(s->saved, in->faders[f].name)) ||
-				    (is_state(s, "track") && s->plays && !strcmp(s->plays, in->faders[f].name));
-			if (!here)
+			if (!listed_on(s, in->faders[f].name))
 				continue;
 			out_str(&o, k++ ? ", " : "");
 			out_text(&o, src[i]);
 			if (is_state(s, "dropped"))
 				out_str(&o, " (dropped for this stream)");
-			else if (is_state(s, "track"))
+			else if (s->via_track > 0)
 				out_fmt(&o, " (in Track %d's box)", s->via_track);
 			else if (split_ticked && !strcmp(sp->fader, in->faders[f].name) && sp->twitch_source && !strcmp(s->name, sp->twitch_source))
 				out_str(&o, " (Twitch)");
@@ -833,7 +841,7 @@ int fdr_report_build(const struct fdr_report_input *in, char **result)
 		int k = 0;
 		for (int i = 0; i < ns; i++) {
 			const struct fdr_report_source *s = &in->sources[i];
-			if (!(is_state(s, "ok") || is_state(s, "locked") || is_state(s, "dropped")) || !s->saved || strcmp(s->saved, in->faders[f].name))
+			if (!listed_on(s, in->faders[f].name))
 				continue;
 			out_str(&o, k++ ? ", " : "");
 			out_json(&o, src[i]);

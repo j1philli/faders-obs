@@ -30,6 +30,9 @@ typedef struct fdr_mixer fdr_mixer_t;
 // Everything else; absent = never placed, also Everything else (see placement.h).
 // Nothing is ever placed for the streamer: not by kind of source, not by OBS track.
 #define FDR_FADER_SETTING "faders_fader"
+// Private setting (int): when it was last placed, on the plugin's placement clock (placement.h:
+// the last action wins between a source's own placement and a track's box). Absent = 0.
+#define FDR_PLACED_AT_SETTING "faders_placed_at"
 // Test hook (private setting, bool): include the source even if the gate says no. Used to
 // inject a mismatch and watch the oracle drop it.
 #define FDR_FORCE_SETTING "faders_test_force"
@@ -49,9 +52,10 @@ void fdr_mixer_set_transition_duration(fdr_mixer_t *m, int duration_ms);
 // allowance: faders past max_stems are folded into Everything else, never dropped.
 void fdr_mixer_set_faders(fdr_mixer_t *m, const char *const *names, int n, int max_stems);
 // Tracks on faders: faders[t - 1] is the fader OBS's Track t is on (NULL or "" = none; 6 entries,
-// placement.h's FDR_TRACKS). A source never placed and ticked for one plays on it. Stored only:
-// call fdr_mixer_set_faders (which rebuilds) after it.
-void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders);
+// placement.h's FDR_TRACKS), at[t - 1] when it was put there (the placement clock). A source
+// ticked for one plays on it (its box) unless placed since. Stored only: call
+// fdr_mixer_set_faders (which rebuilds) after it.
+void fdr_mixer_set_track_faders(fdr_mixer_t *m, const char *const *faders, const long long *at);
 // Something the mixer can't see changed (a source's track ticks): rebuild soon, off this thread.
 void fdr_mixer_mark_dirty(fdr_mixer_t *m);
 // Re-read the sources and their assignments (after a change the mixer didn't see itself).
@@ -65,9 +69,6 @@ const char *fdr_mixer_fader_name(fdr_mixer_t *m, int i);
 const char *fdr_mixer_effective_fader(fdr_mixer_t *m, obs_source_t *src);
 // Whether the oracle dropped this source for the stream (it then plays in Everything else).
 bool fdr_mixer_is_dropped(fdr_mixer_t *m, obs_source_t *src);
-// Set a source's saved placement (fader name, "" for Everything else; NULL erases it, the same) and rebuild.
-// Unchecked: callers check the move first (fdr_place_check).
-void fdr_mixer_assign(fdr_mixer_t *m, obs_source_t *src, const char *fader);
 
 // The split fader's side of the mixer (splitmix.h): configure it with fdr_splitmix_set, then
 // fdr_mixer_rebuild (fdr_mixer_set_faders rebuilds too).

@@ -162,7 +162,7 @@ private slots:
 		// The lane counts sources, not the track's chip; the confirmation counts what's in the box.
 		QVERIFY2(w.lane(2)->header()->accessibleName().contains(QStringLiteral("2 sources")), qPrintable(w.lane(2)->header()->accessibleName()));
 		QVERIFY2(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text().contains(QStringLiteral("its box has 2 sources")), qPrintable(w.findChild<QLabel *>(QStringLiteral("lastMove"))->text()));
-		// Track 2 (lower) takes Spotify from Track 3's box on Music: asked first, then said.
+		// Track 2, put on last, takes Spotify from Track 3's box on Music: asked first, then said.
 		b.byName(QStringLiteral("Spotify"))->tracks = 0x6;
 		w.refresh();
 		DialogAnswer yes(QStringLiteral("Move"));
@@ -178,8 +178,9 @@ private slots:
 		b.trackFaders[2] = QStringLiteral("Gone");
 		fdr::Window w(&b);
 		show(w);
+		// Its fader is gone: the track takes nothing (placement.h), Spotify plays where it was put.
 		const QString name = w.lane(-1)->chip(uuid(b, "Spotify"))->accessibleName();
-		QVERIFY2(name.contains(QStringLiteral("Track 3's fader \"Gone\" is gone")), qPrintable(name));
+		QVERIFY2(!name.contains(QStringLiteral("Track 3")), qPrintable(name));
 		// Locked (a downgrade): the box stays listed under Music, and plays in Everything else.
 		b.trackFaders[2] = QStringLiteral("Music");
 		b.allowance = 2;

@@ -14,6 +14,7 @@
 #pragma once
 #include "model.hpp"
 
+#include <QByteArray>
 #include <QHash>
 #include <QObject>
 #include <QVector>
@@ -38,8 +39,10 @@ public:
 	// value: "f:<fader>", "x:rest", "tw:<fader>", "yt:<fader>" (placement.h, split.h); uuid
 	// "track:N" puts OBS's Track N on a fader ("f:") or takes it off ("x:rest"). A source moved out
 	// of its track's box breaks the box, in this one call. False: refused, nothing changed, *error
-	// says why.
-	virtual bool move(const QString &uuid, const QString &value, QString *error) = 0;
+	// says why. *undo (if given): what the move changed, for restore() (empty: nothing changed).
+	virtual bool move(const QString &uuid, const QString &value, QString *error, QByteArray *undo = nullptr) = 0;
+	// Undo: put back what a move changed (its *undo), as it was, unchecked.
+	virtual bool restore(const QByteArray &undo, QString *error) = 0;
 	// The whole fader list in order; a name changed in place keeps its sources.
 	virtual bool setFaders(const QStringList &names, QString *error) = 0;
 	virtual bool setSplit(const QString &fader, bool on, QString *error) = 0;

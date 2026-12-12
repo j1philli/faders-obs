@@ -241,14 +241,14 @@ static void place(obs_source_t *s, const char *fader)
 	obs_data_set_string(priv, "faders_fader", fader);
 	obs_data_release(priv);
 }
-// The stored placement: a fader name, "" (placed in Everything else) or "(new)" (none saved).
+// The stored placement: a fader name, "" (placed in Everything else) or "(never placed)" (none saved).
 static const char *saved(obs_source_t *s)
 {
 	static char bufs[8][96];
 	static int next;
 	char *out = bufs[next++ % 8];
 	obs_data_t *priv = obs_source_get_private_settings(s);
-	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(never placed)");
 	obs_data_release(priv);
 	return out;
 }
@@ -397,7 +397,7 @@ static void scenario_model(void)
 	bool ok = true;
 	for (int i = 0; i < n; i++) {
 		const char *name = obs_source_get_name(all[i]);
-		bool one = strcmp(saved(all[i]), "(new)") == 0 && rest_has(name) && strcmp(mixer_fader_of(name), "") == 0 && strcmp(placement(all[i]), "rest||rest") == 0;
+		bool one = strcmp(saved(all[i]), "(never placed)") == 0 && rest_has(name) && strcmp(mixer_fader_of(name), "") == 0 && strcmp(placement(all[i]), "rest||rest") == 0;
 		if (!one)
 			dstr_catf(&why, "[\"%s\": saved %s, placement %s, listed %s, mixer \"%s\"] ", name, saved(all[i]), placement(all[i]), listing(name), mixer_fader_of(name));
 		ok = ok && one;
@@ -535,7 +535,7 @@ static void scenario_duplicate(void)
 	panel_read();
 	fetch_stats();
 	result(loaded && strcmp(saved(loaded), "Music") == 0 && in_block("Music", "Clip") && imported && strcmp(saved(imported), "Game") == 0 && in_block("Game", "Imported placed") && imported_new &&
-		       strcmp(saved(imported_new), "(new)") == 0 && rest_has("Imported new") && strcmp(mixer_fader_of("Imported new"), "") == 0 && strcmp(saved(again), "(new)") == 0 && rest_has("Clip 3"),
+		       strcmp(saved(imported_new), "(never placed)") == 0 && rest_has("Imported new") && strcmp(mixer_fader_of("Imported new"), "") == 0 && strcmp(saved(again), "(never placed)") == 0 && rest_has("Clip 3"),
 	       "duplicate 3 load keeps it; an import is in Everything else unless placed there", "loaded \"%s\"; imported placed \"%s\"; imported unplaced \"%s\" (mixer \"%s\"); new source \"%s\"; Everything else: %s", loaded ? saved(loaded) : "-",
 	       imported ? saved(imported) : "-", imported_new ? saved(imported_new) : "-", mixer_fader_of("Imported new"), saved(again), panel_rest());
 	drop(loaded);
@@ -563,7 +563,7 @@ static void scenario_validate(void)
 	bool by_value = place_value(spotify, "f:Alerts");
 	char err_locked[512];
 	snprintf(err_locked, sizeof(err_locked), "%s", place_error);
-	result(!by_value && *err_locked && panel_locked("Alerts") && !panel_locked("Game") && strcmp(saved(spotify), "(new)") == 0 && strcmp(placement(bell), "Alerts||locked") == 0 &&
+	result(!by_value && *err_locked && panel_locked("Alerts") && !panel_locked("Game") && strcmp(saved(spotify), "(never placed)") == 0 && strcmp(placement(bell), "Alerts||locked") == 0 &&
 		       strcmp(listing("Bell"), "Alerts|locked|Alerts") == 0,
 	       "validate 1 a locked fader takes nothing new", "f:Alerts taken %d (\"%s\"); Alerts locked %d; Spotify saved \"%s\"; Bell %s, listed %s", by_value, err_locked, panel_locked("Alerts"), saved(spotify),
 	       placement(bell), listing("Bell"));
@@ -571,7 +571,7 @@ static void scenario_validate(void)
 	bool dropped = panel_move_to(spotify, "Alerts");
 	pump_for(300);
 	panel_read();
-	result(!dropped && strcmp(saved(spotify), "(new)") == 0 && strstr(panel_error, "Spotify") && strstr(panel_error, "Alerts"),
+	result(!dropped && strcmp(saved(spotify), "(never placed)") == 0 && strstr(panel_error, "Spotify") && strstr(panel_error, "Alerts"),
 	       "validate 2 a move onto a locked fader is refused, and said so", "moved %d; Spotify saved \"%s\"; error \"%s\"", dropped, saved(spotify), panel_error);
 
 	// Deleted: Game goes. What was on it keeps its saved fader but plays in Everything else.
@@ -581,12 +581,12 @@ static void scenario_validate(void)
 	obs_source_t *mic = make("wasapi_input_capture", "Mic");
 	configure("Voice,Music,Alerts", false);
 	bool deleted_state = strcmp(placement(spotify), "Game||deleted") == 0;
-	bool refused = !place_value(mic, "f:Game") && strcmp(saved(mic), "(new)") == 0;
+	bool refused = !place_value(mic, "f:Game") && strcmp(saved(mic), "(never placed)") == 0;
 	char err_missing[512];
 	snprintf(err_missing, sizeof(err_missing), "%s", place_error);
 	// Stale: a drop on Game from a window drawn before Game went (it hasn't read the model again).
 	bool stale = panel_move_to(mic, "Game");
-	bool stale_refused = !stale && strcmp(saved(mic), "(new)") == 0;
+	bool stale_refused = !stale && strcmp(saved(mic), "(never placed)") == 0;
 	char err_stale[512];
 	snprintf(err_stale, sizeof(err_stale), "%s", panel_error);
 	pump_for(300);

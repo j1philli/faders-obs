@@ -109,7 +109,7 @@ protected:
 
 private:
 	struct Move {
-		QVector<QPair<QString, QString>> items; // uuid, where it was (a placement value)
+		QVector<QByteArray> undo; // the plugin's journal of each move in it (Backend::move), in order
 		QString text;
 	};
 

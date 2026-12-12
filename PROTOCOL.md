@@ -201,12 +201,23 @@ an OBS audio track (1–6) on a fader (`faders_panel_move("track:3", "f:Music")`
 it off). It's a box on that fader: every source ticked for the track plays there (state `track`,
 `via_track` in the snapshot), whatever its own placement, live as OBS ticks change (one ticked
 later joins). Own placements are kept underneath: taking the track off puts each source back
-where it was put. Ticked for several assigned tracks, the lowest-numbered decides, the stream's
-track last (OBS ticks it for everything streamed). Moving a source out of its box (anywhere but
+where it was put. The last action wins: every placement (`faders_placed_at`, private per source)
+and every track put on a fader (`at` in `track_faders`) is stamped with the plugin's placement
+clock, and a box takes a source only if its track went on at or after the source was last
+placed; of several, the one put on last (equal: the lower-numbered). So a source moved anywhere
+stays where it was sent, even ticked for a track on a fader (OBS ticks every track for a new
+source). A track whose fader is gone takes nothing. Moving a source out of its box (anywhere but
 the box's fader) breaks the box in the same move: the track comes off, and the box's other
-sources are placed on that fader one by one. The window asks before putting a track on a fader
-when its box would take sources from another fader. A split fader's two sources are never in a
-box, and a track one of them is ticked for can't go on a fader. The mixer, the window and the
-debug report resolve placement with the same function (`fdr_place_resolve`). Not onto a locked
-fader (refused), nor onto the split fader (one source per platform); a fader carrying a track
-can't be split. Renames follow; a removed fader keeps the name (`deleted`), as for sources.
+sources are placed on that fader, stamped with that move. The window asks before putting a
+track on a fader when its box would take sources from another fader. A split fader's two
+sources (a platform tag and saved on the split fader, `fdr_split_held`) are never in a box, and
+a track one of them is ticked for can't go on a fader. The mixer, the window and the debug report
+resolve placement with the same function (`fdr_place_resolve`). Not onto a locked fader
+(refused), nor onto the split fader (one source per platform); a fader carrying a track can't be
+split. Renames follow; a removed fader keeps the name (`deleted`), as for sources.
+
+Undo (`faders_panel_move`'s `undo` out, `faders_panel_restore`): each move returns a journal of
+what it changed, every source's and track's value from before it (placement, platform tag, stamp),
+and restore writes that back as it was, unchecked, in one mixer rebuild. The window keeps the
+journals (renaming a fader rewrites them; removing one forgets a move that would put something
+back on it) and restores the last move's in reverse.

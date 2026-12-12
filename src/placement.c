@@ -64,32 +64,40 @@ static int on_fader(const struct fdr_fader_list *l, const char *name, bool dropp
 	return idx;
 }
 
-int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers)
+bool fdr_place_same_name(const char *a, const char *b)
 {
-	if (!tracks)
-		return 0;
-	for (int t = 0; t < FDR_TRACKS; t++)
-		if (t + 1 != tracks->stream && (mixers & (1u << t)) && tracks->fader[t] && *tracks->fader[t])
-			return t + 1;
-	const int s = tracks->stream;
-	if (s >= 1 && s <= FDR_TRACKS && (mixers & (1u << (s - 1))) && tracks->fader[s - 1] && *tracks->fader[s - 1])
-		return s;
-	return 0;
+	return a && b && casecmp(a, b) == 0;
 }
 
-int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, enum fdr_saved saved, const char *name, uint32_t mixers, bool dropped, enum fdr_state *state,
-		      int *track)
+int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s)
+{
+	if (!tracks || !s || s->split_held)
+		return 0;
+	int best = 0;
+	for (int t = 0; t < FDR_TRACKS; t++) {
+		const char *f = tracks->fader[t];
+		if (!(s->mixers & (1u << t)) || !f || !*f || tracks->at[t] < s->at)
+			continue; // not ticked, on no fader, or the source was placed since
+		if (l && fdr_place_find(l, f) < 0)
+			continue; // its fader is gone: it takes nothing
+		if (!best || tracks->at[t] > tracks->at[best - 1])
+			best = t + 1; // the one put on last (equal: the lower-numbered)
+	}
+	return best;
+}
+
+int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s, bool dropped, enum fdr_state *state, int *track)
 {
 	enum fdr_state st;
 	int idx = -1;
 	// A track's box takes it first, whatever its own placement (kept underneath).
-	const int via = fdr_place_track_of(tracks, mixers);
+	const int via = fdr_place_track_of(l, tracks, s);
 	if (via) {
 		idx = on_fader(l, tracks->fader[via - 1], dropped, FDR_STATE_TRACK, &st);
-	} else if (saved == FDR_SAVED_REST || !name || !*name) {
+	} else if (!s || s->saved == FDR_SAVED_REST || !s->name || !*s->name) {
 		st = FDR_STATE_REST;
 	} else {
-		idx = on_fader(l, name, dropped, FDR_STATE_ON_FADER, &st);
+		idx = on_fader(l, s->name, dropped, FDR_STATE_ON_FADER, &st);
 	}
 	if (state)
 		*state = st;
@@ -114,7 +122,8 @@ bool fdr_place_leaves_box(const struct fdr_track_map *tracks, int via, enum fdr_
 
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
 {
-	return fdr_place_resolve(l, NULL, saved, name, 0, dropped, state, NULL);
+	const struct fdr_place_source s = {saved, name, 0, 0, false};
+	return fdr_place_resolve(l, NULL, &s, dropped, state, NULL);
 }
 
 const char *fdr_state_name(enum fdr_state s)

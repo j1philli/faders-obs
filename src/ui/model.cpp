@@ -11,6 +11,7 @@
 #include "model.hpp"
 extern "C" {
 #include "../placement.h"
+#include "../split.h"
 }
 
 #include <QJsonArray>
@@ -117,40 +118,43 @@ int Snapshot::countIn(int lane) const
 
 int Snapshot::laneOf(const QString &fader) const
 {
+	const QByteArray want = fader.toUtf8();
 	for (int i = 0; i < faders.size(); i++)
-		if (faders[i].name.compare(fader, Qt::CaseInsensitive) == 0)
-			return i;
+		if (fdr_place_same_name(faders[i].name.toUtf8().constData(), want.constData()))
+			return i; // as the plugin compares names (ASCII letters without case)
 	return -1;
+}
+
+bool Snapshot::splitHeld(const Source &s) const
+{
+	return fdr_split_held(split.fader.toUtf8().constData(), s.savedKind == QLatin1String("fader") ? s.saved.toUtf8().constData() : "", s.platform.toUtf8().constData());
 }
 
 QVector<Snapshot::Taken> Snapshot::tracksWouldTake(const QVector<int> &tracks, int lane) const
 {
 	QVector<Taken> out;
 	// A move the plugin refuses takes nothing (so nothing is asked): a fader that's gone, locked or
-	// split, or a track a split fader's source is ticked for (plugin-main.c's place_track).
+	// split, or a track a split fader's source is ticked for (plugin-main.c's place_track; the
+	// window moves each track on its own, so one refused leaves the others).
 	if (lane < 0 || lane >= faders.size() || faders[lane].locked || (lane == split.lane && !split.fader.isEmpty()))
 		return out;
-	for (const auto &s : sources)
-		for (int t : tracks)
-			if (!s.platform.isEmpty() && t >= 1 && t <= FDR_TRACKS && (s.tracks & (1 << (t - 1))))
-				return out;
-	// The tracks on faders after the move, as placement.c sees them (lowest-numbered box first).
-	QByteArray names[FDR_TRACKS];
-	struct fdr_track_map map = {};
-	map.stream = streamTrack;
-	for (const auto &t : trackFaders)
-		if (t.track >= 1 && t.track <= FDR_TRACKS && t.lane >= 0)
-			names[t.track - 1] = t.fader.toUtf8();
-	for (int t : tracks)
-		if (t >= 1 && t <= FDR_TRACKS)
-			names[t - 1] = faders[lane].name.toUtf8();
-	for (int i = 0; i < FDR_TRACKS; i++)
-		map.fader[i] = names[i].isEmpty() ? nullptr : names[i].constData();
-	for (const auto &s : sources) {
-		if (s.uuid.startsWith(QLatin1String("track:")) || !s.platform.isEmpty())
-			continue; // a split fader's slot keeps its source: no box takes it
-		if (!tracks.contains(fdr_place_track_of(&map, uint32_t(s.tracks))) || s.lane < 0 || s.lane == lane)
+	uint32_t going = 0;
+	for (int t : tracks) {
+		if (t < 1 || t > FDR_TRACKS)
 			continue;
+		bool refused = false;
+		for (const auto &s : sources)
+			refused = refused || (splitHeld(s) && (s.tracks & (1 << (t - 1))));
+		if (!refused)
+			going |= 1u << (t - 1);
+	}
+	// Put on now, they're the last action (placement.h): each takes every source ticked for it
+	// but the split fader's own, whatever box or fader it's in.
+	for (const auto &s : sources) {
+		if (s.uuid.startsWith(QLatin1String("track:")) || splitHeld(s) || !(uint32_t(s.tracks) & going))
+			continue;
+		if (s.lane < 0 || s.lane == lane)
+			continue; // from Everything else, or there already: nothing to ask
 		const QString on = faders.value(s.lane).name;
 		out.push_back({&s, s.viaTrack > 0 ? QStringLiteral("in Track %1's box on %2").arg(s.viaTrack).arg(on) : QStringLiteral("on %1").arg(on)});
 	}

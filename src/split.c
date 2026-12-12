@@ -284,6 +284,11 @@ enum fdr_split_role fdr_split_role(const struct fdr_split_state *s, const char *
 	return s && s->on ? FDR_SPLIT_ROLE_YOUTUBE : FDR_SPLIT_ROLE_PARKED;
 }
 
+bool fdr_split_held(const char *split, const char *saved_fader, const char *platform_tag)
+{
+	return has_split(split) && saved_fader && same_name(split, saved_fader) && fdr_platform_parse(platform_tag) != FDR_PLATFORM_ALL;
+}
+
 const char *fdr_split_role_name(enum fdr_split_role r)
 {
 	switch (r) {

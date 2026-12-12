@@ -36,8 +36,11 @@ extern "C" {
 
 char *fdr_panel_snapshot(void); // JSON; bfree() it
 // A move (placement.h values, plus "tw:<fader>" / "yt:<fader>" for the split fader). False: refused,
-// nothing changed, and error says why in words for the window.
-bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size);
+// nothing changed, and error says why in words for the window. *undo (bfree it; NULL if nothing
+// changed): what the move changed, for fdr_panel_restore.
+bool fdr_panel_move(const char *uuid, const char *value, char *error, size_t error_size, char **undo);
+// Put back what a move changed: its *undo from fdr_panel_move, written as it was, unchecked.
+bool fdr_panel_restore(const char *undo, char *error, size_t error_size);
 // The whole fader list, in order: renaming one in place keeps its sources. False: a name breaks a
 // rule (src/names.h), nothing changed.
 bool fdr_panel_set_faders(const char *const *names, int n, char *error, size_t error_size);

@@ -221,14 +221,14 @@ static void place(obs_source_t *s, const char *fader)
 	obs_data_set_string(priv, "faders_fader", fader);
 	obs_data_release(priv);
 }
-// The stored placement: a fader name, "" (placed in Everything else) or "(new)" (none saved).
+// The stored placement: a fader name, "" (placed in Everything else) or "(never placed)" (none saved).
 static const char *saved(obs_source_t *s)
 {
 	static char bufs[8][96];
 	static int next;
 	char *out = bufs[next++ % 8];
 	obs_data_t *priv = obs_source_get_private_settings(s);
-	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(new)");
+	snprintf(out, sizeof(bufs[0]), "%s", obs_data_has_user_value(priv, "faders_fader") ? obs_data_get_string(priv, "faders_fader") : "(never placed)");
 	obs_data_release(priv);
 	return out;
 }

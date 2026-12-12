@@ -366,16 +366,16 @@ static void scenario_onlytwo(void)
 	result(!strcmp(settings_string("split_fader"), "Music") && !strcmp(tag(spotify), "twitch") && !strcmp(slot("twitch"), "Spotify") && !strcmp(slot("youtube"), "(none)"),
 	       "onlytwo 2 its one source becomes the Twitch source", "saved \"%s\", Spotify %s/%s, twitch list \"%s\"", settings_string("split_fader"), saved(spotify), tag(spotify), slot("twitch"));
 	bool dropped = panel_move_to(other, "Music");
-	result(!dropped && strcmp(saved(other), "(new)") == 0 && strstr(panel_error, "Twitch") && strstr(panel_error, "YouTube"), "onlytwo 3 a drop on the split fader in the window is refused, with why",
+	result(!dropped && strcmp(saved(other), "(never placed)") == 0 && strstr(panel_error, "Twitch") && strstr(panel_error, "YouTube"), "onlytwo 3 a drop on the split fader in the window is refused, with why",
 	       "taken %d, saved %s, \"%s\"", dropped, saved(other), panel_error);
 	bool moved = place_value(other, "f:Music");
-	result(!moved && strcmp(saved(other), "(new)") == 0 && strstr(place_error, "Twitch") && strstr(place_error, "YouTube"), "onlytwo 4 moving another source onto it is refused, with why",
+	result(!moved && strcmp(saved(other), "(never placed)") == 0 && strstr(place_error, "Twitch") && strstr(place_error, "YouTube"), "onlytwo 4 moving another source onto it is refused, with why",
 	       "taken %d, saved %s, \"%s\"", moved, saved(other), place_error);
 	bool tw_by_value = place_value(ytm, "yt:Music");
 	result(tw_by_value && !strcmp(saved(ytm), "Music") && !strcmp(tag(ytm), "youtube"), "onlytwo 5 yt:Music picks the YouTube source",
 	       "taken %d (%s), YT Music %s/%s", tw_by_value, place_error, saved(ytm), tag(ytm));
 	bool wrong = place_value(other, "tw:Voice");
-	result(!wrong && strcmp(saved(other), "(new)") == 0, "onlytwo 6 a platform pick for another fader is refused", "taken %d \"%s\"", wrong, place_error);
+	result(!wrong && strcmp(saved(other), "(never placed)") == 0, "onlytwo 6 a platform pick for another fader is refused", "taken %d \"%s\"", wrong, place_error);
 	// A new Twitch pick replaces the old one, which goes to Everything else.
 	panel_read();
 	pick_slot(other, "tw:Music");

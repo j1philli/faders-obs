@@ -53,28 +53,45 @@ struct fdr_fader_list {
 
 // The fader called `name` (ASCII case-insensitive), or -1.
 int fdr_place_find(const struct fdr_fader_list *l, const char *name);
+// Two fader names the same, as the plugin compares them (ASCII letters without case, like OBS's
+// astrcmpi; everything else byte for byte).
+bool fdr_place_same_name(const char *a, const char *b);
 // A track on a fader (Josh, Dec 8; a box, Dec 11): OBS's audio track t (1–6) put on a fader, by
 // name; fader[t - 1] NULL or "" = that track is on no fader. The window shows it as a "Track t" box
 // on that fader. While it's there, every source ticked for the track plays on that fader, whatever
 // its own placement says (kept underneath), live: whatever OBS ticks now, so one ticked later
-// joins. Ticked for several, the lowest-numbered assigned track decides, except the stream's
-// track: OBS ticks it for everything streamed, so it only catches what no other assigned track
-// does. A split fader's two sources are never in a box: callers pass them with no tracks (mixers
-// 0), and a track one of them is ticked for can't go on a fader (plugin-main.c's place_track).
-// Taking a source out of its box breaks the box (fdr_place_leaves_box): the track comes off the
-// fader, and the box's other sources are placed on that fader, one by one.
+// joins.
+//
+// The last action wins (Dec 11, after Fable's and Astra's reviews: OBS ticks every track for a new
+// source, so boxes overlap). Every placement and every track put on a fader is stamped with the
+// plugin's placement clock (`at`, later = higher). A box takes a source only if its track went on
+// at or after the source was last placed; of several that do, the one put on last. So a source
+// moved anywhere stays where it was sent, and a box's leftovers placed on its fader when it breaks
+// aren't taken by an older box. A track whose fader is gone takes nothing.
+//
+// A split fader's two sources are never in a box (fdr_split_held, split.h), and a track one of
+// them is ticked for can't go on a fader (plugin-main.c's place_track). Taking a source out of its
+// box breaks the box (fdr_place_leaves_box): the track comes off the fader, and the box's other
+// sources are placed on that fader.
 #define FDR_TRACKS 6
 struct fdr_track_map {
 	const char *fader[FDR_TRACKS];
-	int stream; // the track the stream carries (1–6, 0 = not known): the catch-all, after the others
+	long long at[FDR_TRACKS]; // when it went on that fader (the placement clock)
 };
-// The track (1–6) whose box takes a source ticked for `mixers` (OBS's bits, bit 0 = Track 1), or 0.
-int fdr_place_track_of(const struct fdr_track_map *tracks, uint32_t mixers);
+// A source, as the rule sees it.
+struct fdr_place_source {
+	enum fdr_saved saved;
+	const char *name;   // the fader it was put on (saved FDR_SAVED_FADER)
+	long long at;       // when it was last placed (the placement clock; 0 = never)
+	uint32_t mixers;    // the OBS tracks it's ticked for (bit 0 = Track 1)
+	bool split_held;    // the split fader's own source (split.h's fdr_split_held): in no box
+};
+// The track (1–6) whose box takes it, or 0. l may be NULL (then a gone fader isn't noticed).
+int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s);
 
 // Where a source plays: the fader's index, or -1 for Everything else; *state says why, *track
-// (if given) which track it plays through (0 = its own placement, or none). tracks may be NULL.
-int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, enum fdr_saved saved, const char *name, uint32_t mixers, bool dropped, enum fdr_state *state,
-		      int *track);
+// (if given) which track's box it's in (0 = none: its own placement). tracks may be NULL.
+int fdr_place_resolve(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s, bool dropped, enum fdr_state *state, int *track);
 // Where the window lists a source: where it plays, except that a source whose fader is past the
 // plan or dropped by the oracle stays listed under that fader (its own, or its track's).
 int fdr_place_listed(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, int effective, enum fdr_state state, const char *name, int track);

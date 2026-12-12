@@ -57,7 +57,7 @@ static void place_proc(calldata_t *cd, const char *value)
 	obs_source_t *src = obs_get_source_by_name(calldata_string(cd, "source"));
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct dstr error = {0};
-	bool ok = place_source(settings, src, value, &error);
+	bool ok = place_source(NULL, settings, src, value, &error);
 	calldata_set_bool(cd, "ok", ok);
 	calldata_set_string(cd, "error", error.array ? error.array : "");
 	dstr_free(&error);
@@ -140,7 +140,17 @@ static void proc_panel_move_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	char error[512];
-	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error)));
+	char *undo = NULL;
+	calldata_set_bool(cd, "ok", fdr_panel_move(calldata_string(cd, "uuid"), calldata_string(cd, "value"), error, sizeof(error), &undo));
+	calldata_set_string(cd, "error", error);
+	calldata_set_string(cd, "undo", undo ? undo : "");
+	bfree(undo);
+}
+static void proc_panel_restore_ui(void *unused, calldata_t *cd)
+{
+	UNUSED_PARAMETER(unused);
+	char error[512];
+	calldata_set_bool(cd, "ok", fdr_panel_restore(calldata_string(cd, "undo"), error, sizeof(error)));
 	calldata_set_string(cd, "error", error);
 }
 static void proc_panel_set_faders_ui(void *unused, calldata_t *cd)
@@ -210,6 +220,7 @@ static void on_ui(void (*fn)(void *, calldata_t *), calldata_t *cd)
 	}
 UI_PROC(proc_panel)
 UI_PROC(proc_panel_move)
+UI_PROC(proc_panel_restore)
 UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)
 UI_PROC(proc_panel_set)

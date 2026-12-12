@@ -12,6 +12,7 @@
 #include "ui/backend.hpp"
 
 #include <QHash>
+#include <QJsonArray>
 #include <QVector>
 
 extern "C" {
@@ -50,7 +51,7 @@ public:
 	long long clock = 0;       // the last stamp given
 	QString key = QStringLiteral("fdr_test_key_123456");
 	bool enabled = true, onlyLive = true;
-	int moves = 0, refusals = 0, snapshots = 0, boxBreaks = 0;
+	int moves = 0, refusals = 0, snapshots = 0, boxBreaks = 0, restores = 0;
 	// Meters: each fader's peak then Everything else's (linear), each watched source's peak.
 	QVector<float> lanes;
 	QHash<QString, float> sourcePeaks;
@@ -86,7 +87,8 @@ public:
 	}
 
 	Snapshot snapshot() override;
-	bool move(const QString &uuid, const QString &value, QString *error) override;
+	bool move(const QString &uuid, const QString &value, QString *error, QByteArray *undo = nullptr) override;
+	bool restore(const QByteArray &undo, QString *error) override;
 	bool moveTrack(int track, const QString &value, QString *error);
 	int boxOf(const FakeSource &s) const;
 	bool setFaders(const QStringList &names, QString *error) override;
@@ -114,9 +116,17 @@ public:
 	void notify() { emit changed(); }
 
 private:
-	uint32_t boxMixers(const FakeSource &s) const;
+	struct Placed { // a source as placement.c sees it, and the bytes it points into
+		QByteArray name;
+		fdr_place_source src;
+	};
+	void placed(const FakeSource &s, Placed *out) const;
 	void trackMap(fdr_track_map *map, QByteArray bytes[6]) const;
-	void breakBox(int track, const FakeSource *leaving);
+	void breakBox(int track, const FakeSource *leaving, long long at);
+	// What the move being made changed, as plugin-main.c journals it for Undo.
+	QJsonArray journal_;
+	void journalSource(const FakeSource &s);
+	void journalTrack(int t);
 
 public:
 

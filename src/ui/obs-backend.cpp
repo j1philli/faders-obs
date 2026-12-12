@@ -26,10 +26,23 @@ Snapshot ObsBackend::snapshot()
 	return s;
 }
 
-bool ObsBackend::move(const QString &uuid, const QString &value, QString *error)
+bool ObsBackend::move(const QString &uuid, const QString &value, QString *error, QByteArray *undo)
 {
 	char e[512] = "";
-	const bool ok = fdr_panel_move(uuid.toUtf8().constData(), value.toUtf8().constData(), e, sizeof(e));
+	char *journal = nullptr;
+	const bool ok = fdr_panel_move(uuid.toUtf8().constData(), value.toUtf8().constData(), e, sizeof(e), &journal);
+	if (error)
+		*error = QString::fromUtf8(e);
+	if (undo)
+		*undo = journal ? QByteArray(journal) : QByteArray();
+	bfree(journal);
+	return ok;
+}
+
+bool ObsBackend::restore(const QByteArray &undo, QString *error)
+{
+	char e[512] = "";
+	const bool ok = fdr_panel_restore(undo.constData(), e, sizeof(e));
 	if (error)
 		*error = QString::fromUtf8(e);
 	return ok;

@@ -43,6 +43,9 @@ bool fdr_splitmix_refresh(fdr_splitmix_t *s, const char *const *names, int n_wir
 // else): the split fader's YouTube source, and anything else saved on the split fader besides its
 // Twitch source. Mixer lock held.
 bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src);
+// Whether a source saved on `saved_fader` with this platform tag is one of the split fader's own
+// (split.h's fdr_split_held: a track's box never takes it). Mixer lock held.
+bool fdr_splitmix_holds(fdr_splitmix_t *s, const char *saved_fader, const char *platform_tag);
 // The mixer's stem announcement (wire fader names). True when the split's layout was announced
 // (the mixer then announces nothing itself). Mixer lock held.
 bool fdr_splitmix_announce(fdr_splitmix_t *s, const char *const *names, int n_wire);

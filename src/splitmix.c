@@ -311,6 +311,16 @@ bool fdr_splitmix_parks(fdr_splitmix_t *s, obs_source_t *src)
 	return role != FDR_SPLIT_ROLE_NONE && role != FDR_SPLIT_ROLE_TWITCH;
 }
 
+bool fdr_splitmix_holds(fdr_splitmix_t *s, const char *saved_fader, const char *platform_tag)
+{
+	if (!s)
+		return false;
+	pthread_mutex_lock(&s->mu);
+	bool held = fdr_split_held(s->fader, saved_fader, platform_tag);
+	pthread_mutex_unlock(&s->mu);
+	return held;
+}
+
 bool fdr_splitmix_announce(fdr_splitmix_t *s, const char *const *names, int n_wire)
 {
 	if (!s)

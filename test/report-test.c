@@ -270,6 +270,27 @@ int main(int argc, char **argv)
 	result(has(none_report, "- **Per-platform fader**: none\n") && has(none_report, "\"split\": {\"fader\": \"\", \"ticked\": false, \"on\": false, \"why\": \"none\""), "no split: says none", "%s", "");
 	free(none_report);
 
+	// A track's box is listed on the box's fader, in the text and the JSON: one that plays there,
+	// and one on a locked fader (the window's rule, fdr_place_listed), not under its own fader.
+	{
+		struct fdr_report_source boxed[N_SOURCES + 2];
+		memcpy(boxed, sources, sizeof(sources));
+		boxed[N_SOURCES] = (struct fdr_report_source){"Cam A", "ffmpeg_source", "Voice", "Game", "track", false, "none", 0x5, true, 3, "Game"};
+		boxed[N_SOURCES + 1] = (struct fdr_report_source){"Cam B", "ffmpeg_source", "Voice", "", "locked", false, "none", 0x11, true, 5, "Alerts"};
+		struct fdr_report_input bx = fixture(true);
+		bx.sources = boxed;
+		bx.n_sources = bx.audio_total = N_SOURCES + 2;
+		char *bx_report = NULL;
+		fdr_report_build(&bx, &bx_report);
+		bool text = has(bx_report, "**Game**: Game Capture, Cam A (in Track 3's box)\n") && has(bx_report, "Alert Box (browser), Cam B (in Track 5's box)\n") &&
+			    has(bx_report, "**Voice**: Mic/Aux\n");
+		bool json = has(bx_report, "{\"name\": \"Game\", \"on_wire\": true, \"sources\": [\"Game Capture\", \"Cam A\"]}") &&
+			    has(bx_report, "{\"name\": \"Alerts\", \"on_wire\": false, \"sources\": [\"Alert Box (browser)\", \"Cam B\"]}") &&
+			    has(bx_report, "{\"name\": \"Voice\", \"on_wire\": true, \"sources\": [\"Mic/Aux\"]}");
+		result(text && json, "a track's box is listed on its fader (text and JSON), locked too", "text %d json %d", text, json);
+		free(bx_report);
+	}
+
 	// The same snapshot gives the same bytes.
 	char *again = NULL;
 	fdr_report_build(&on, &again);

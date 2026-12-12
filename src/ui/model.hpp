@@ -111,6 +111,8 @@ struct Snapshot {
 		QString from; // "on Game", "in Track 2's box on Game"
 	};
 	QVector<Taken> tracksWouldTake(const QVector<int> &tracks, int lane) const;
+	// One of the split fader's own two sources (split.h's fdr_split_held): no box takes it.
+	bool splitHeld(const Source &s) const;
 };
 
 } // namespace fdr

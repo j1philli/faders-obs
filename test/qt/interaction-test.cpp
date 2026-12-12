@@ -325,7 +325,7 @@ private slots:
 		QApplication::sendEvent(music, &leave);
 		QVERIFY(!hint->isVisibleTo(music));
 		QVERIFY(dropOn(music, at, {uuid(b, "Spotify"), uuid(b, "Raid alert"), uuid(b, "Mic")}));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
+		QTRY_COMPARE(fader(b, "Spotify"), QStringLiteral("Music")); // once the drag is over
 		QCOMPARE(fader(b, "Mic"), QStringLiteral("Music"));
 		QTRY_COMPARE(w.lane(2)->count(), 3);
 		QVERIFY(w.undo()); // a drop is undone like any move
@@ -372,7 +372,7 @@ private slots:
 		QVERIFY(!voice->expanded());
 		QTRY_VERIFY_WITH_TIMEOUT(voice->expanded(), 1500); // springs open after 600 ms
 		QVERIFY(dropOn(header, at, {uuid(b, "Spotify")}));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
+		QTRY_COMPARE(fader(b, "Spotify"), QStringLiteral("Voice"));
 	}
 
 	void dropOnTheSplitFadersSlots()
@@ -384,7 +384,7 @@ private slots:
 		show(w);
 		QWidget *tw = w.lane(2)->slotFor(QStringLiteral("twitch"));
 		QVERIFY(dropOn(tw, tw->rect().center(), {uuid(b, "Spotify")}));
-		QCOMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
+		QTRY_COMPARE(fader(b, "Spotify"), QStringLiteral("Music"));
 		QCOMPARE(b.byName(QStringLiteral("Spotify"))->platform, QStringLiteral("twitch"));
 		// Two at once can't fill one slot.
 		QVERIFY(!dropOn(w.lane(2)->slotFor(QStringLiteral("youtube")), QPoint(5, 5), {uuid(b, "Raid alert"), uuid(b, "Alert Box")}));
