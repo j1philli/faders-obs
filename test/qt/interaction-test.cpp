@@ -214,6 +214,8 @@ private slots:
 		QTest::mouseClick(w.lane(0)->chip(uuid(b, "Mic")), Qt::LeftButton);
 		QCOMPARE(positions(), idle);
 		QVERIFY(undo->isEnabled() && move->isEnabled());
+		QVERIFY(w.findChild<QLabel *>("selectionText")->isVisible());
+		QVERIFY(w.findChild<QLabel *>("lastMove")->isVisible());
 		deselect->setFocus();
 		deselect->click();
 		QCOMPARE(positions(), idle);
@@ -225,6 +227,59 @@ private slots:
 		QCOMPARE(w.lane(1)->count(), 3);
 		for (auto *button : {move, rest, deselect, undo})
 			QVERIFY(button->isVisible() && !button->isEnabled());
+	}
+
+	void largeTypeKeepsTheHeaderStable()
+	{
+		FakeBackend b;
+		basic(b);
+		b.sources[0].name = QStringLiteral("🎙 Mic");
+		const QFont original = qApp->font();
+		auto restore = qScopeGuard([&] { qApp->setFont(original); });
+		QFont large = original;
+		large.setPixelSize(24);
+		qApp->setFont(large);
+		fdr::Window w(&b);
+		w.resize(fdr::Window::designSize());
+		show(w);
+		auto *scroll = w.findChild<QScrollArea *>("lanesScroll");
+		const auto area = scroll->geometry();
+		for (const auto *name : {"selectionMoveTo", "selectionToRest", "selectionClear", "lanesUndo"}) {
+			auto *button = w.findChild<QAbstractButton *>(name);
+			QVERIFY2(button->width() >= button->fontMetrics().horizontalAdvance(button->text()) + 12, name);
+		}
+		QVERIFY(w.moveSources({b.sources[0].uuid}, QStringLiteral("f:Game")));
+		QCoreApplication::processEvents();
+		QCOMPARE(scroll->geometry(), area);
+		QVERIFY(w.undo());
+		QCoreApplication::processEvents();
+		QCOMPARE(scroll->geometry(), area);
+	}
+
+	void selectionDoesNotScrollADenseList()
+	{
+		FakeBackend b;
+		basic(b);
+		for (int i = 0; i < 100; i++)
+			b.add(QStringLiteral("Source %1").arg(i), QStringLiteral("ffmpeg_source"), QStringLiteral("Game"));
+		fdr::Window w(&b);
+		w.resize(fdr::Window::designSize());
+		show(w);
+		auto *scroll = w.findChild<QScrollArea *>("lanesScroll");
+		auto *bar = scroll->verticalScrollBar();
+		auto *game = w.lane(1);
+		game->setExpanded(true);
+		game->showAllButton()->click();
+		QTRY_VERIFY(bar->maximum() > 0);
+		bar->setValue(bar->maximum());
+		const auto before = bar->value();
+		auto *chip = game->tabChips().last();
+		QTest::mouseClick(chip, Qt::LeftButton);
+		QCoreApplication::processEvents();
+		QCOMPARE(bar->value(), before);
+		w.clearSelection();
+		QCoreApplication::processEvents();
+		QCOMPARE(bar->value(), before);
 	}
 
 	void longMoveKeepsTheViewportAndUndoTarget()
