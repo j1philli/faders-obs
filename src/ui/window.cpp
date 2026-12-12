@@ -557,7 +557,15 @@ void Window::refresh()
 	QString focusedChip;
 	if (auto *c = qobject_cast<Chip *>(QApplication::focusWidget()); c && isAncestorOf(c))
 		focusedChip = c->uuid();
+	const QStringList namesBefore = faderNames();
+	const QString splitBefore = snap_.split.fader;
 	snap_ = backend_->snapshot();
+	// Undo's journals name faders: follow a change made anywhere (a script too), and forget a move
+	// that would put a source back onto a fader split since (it takes one per platform).
+	if (namesBefore != faderNames())
+		followFaderChange(namesBefore, faderNames());
+	if (!snap_.split.fader.isEmpty() && !sameFader(snap_.split.fader, splitBefore))
+		forgetMovesOnto(snap_.split.fader);
 	applyStatus();
 	applySettings();
 	applyLanes();
@@ -990,6 +998,22 @@ void Window::followFaderChange(const QStringList &before, const QStringList &aft
 	lanesUndo_->setVisible(!history_.isEmpty());
 }
 
+void Window::forgetMovesOnto(const QString &fader)
+{
+	for (int i = int(history_.size()) - 1; i >= 0; i--) {
+		bool onto = false;
+		for (const auto &j : history_[i].undo)
+			for (const auto &v : QJsonDocument::fromJson(j).object().value(QLatin1String("undo")).toArray()) {
+				const QJsonObject x = v.toObject();
+				const bool names = x.contains(QLatin1String("track")) || x.value(QLatin1String("had")).toBool();
+				onto = onto || (names && sameFader(x.value(QLatin1String("fader")).toString(), fader));
+			}
+		if (onto)
+			history_.removeAt(i);
+	}
+	lanesUndo_->setVisible(!history_.isEmpty());
+}
+
 void Window::setFaders(const QStringList &names)
 {
 	QString error;
@@ -1216,8 +1240,9 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 		QString error;
 		QByteArray undo;
 		if (backend_->move(uuid, value, &error, &undo)) {
-			if (!undo.isEmpty())
-				m.undo.push_back(undo);
+			if (undo.isEmpty())
+				continue; // nothing changed (in its box on that fader already): not said, no Undo
+			m.undo.push_back(undo);
 			moved << uuid;
 			previous << before;
 		} else {
@@ -1252,11 +1277,9 @@ bool Window::moveSources(const QStringList &requested, const QString &value)
 				m.text += QStringLiteral(" (%1 from %2)").arg(taken).arg(from.join(QStringLiteral(", ")));
 			m.text += QLatin1Char('.');
 		}
-		if (!m.undo.isEmpty()) {
-			history_.push_back(m);
-			if (history_.size() > 100)
-				history_.removeFirst();
-		}
+		history_.push_back(m);
+		if (history_.size() > 100)
+			history_.removeFirst();
 		lastMove_->setText(QStringLiteral("✓ ") + m.text);
 		lanesUndo_->setVisible(!history_.isEmpty());
 		confirmBar_->show();

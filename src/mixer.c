@@ -728,8 +728,11 @@ static int resolve_fader(const struct fdr_fader_list *list, fdr_splitmix_t *spli
 	}
 	// A track on a fader takes every source ticked for it, as OBS ticks them now (its box),
 	// except one placed since and the split fader's own two (placement.h).
-	const struct fdr_place_source s = {*name ? FDR_SAVED_FADER : FDR_SAVED_REST, name, obs_data_get_int(priv, FDR_PLACED_AT_SETTING),
-					   obs_source_get_audio_mixers(src), fdr_splitmix_holds(split, name, obs_data_get_string(priv, FDR_PLATFORM_SETTING))};
+	// The split fader's own two are held only while it is one of the faders (a removed split fader
+	// holds nothing).
+	struct fdr_place_source s = {*name ? FDR_SAVED_FADER : FDR_SAVED_REST, name, obs_data_get_int(priv, FDR_PLACED_AT_SETTING), obs_source_get_audio_mixers(src),
+				     fdr_place_find(list, name) >= 0 && fdr_splitmix_holds(split, name, obs_data_get_string(priv, FDR_PLATFORM_SETTING)), {0}};
+	fdr_read_ticked_at(priv, s.ticked_at);
 	int via = 0;
 	int idx = fdr_place_resolve(list, &tracks, &s, false, state, &via);
 	obs_data_release(priv);

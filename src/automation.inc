@@ -65,7 +65,7 @@ static void place_proc(calldata_t *cd, const char *value)
 	obs_source_release(src);
 }
 
-static void proc_assign(void *unused, calldata_t *cd)
+static void proc_assign_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	const char *fader = calldata_string(cd, "fader");
@@ -77,7 +77,7 @@ static void proc_assign(void *unused, calldata_t *cd)
 	place_proc(cd, value);
 }
 
-static void proc_place(void *unused, calldata_t *cd)
+static void proc_place_ui(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
 	place_proc(cd, calldata_string(cd, "value"));
@@ -224,6 +224,9 @@ UI_PROC(proc_panel_restore)
 UI_PROC(proc_panel_set_faders)
 UI_PROC(proc_panel_set_split)
 UI_PROC(proc_panel_set)
+// Scripts place from any thread: on the UI thread, like the window (the placement clock is its).
+UI_PROC(proc_assign)
+UI_PROC(proc_place)
 
 // Meters, for the headless tests: faders_panel_levels(out json {running, levels: [{peak}]}),
 // faders_panel_watch(in "\n"-joined uuids), faders_panel_source_levels(out json {sources: [{uuid,

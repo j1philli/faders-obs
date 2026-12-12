@@ -146,6 +146,7 @@ private:
 	QString describe(const QStringList &uuids, const QString &value, const QStringList &previous) const;
 	void setFaders(const QStringList &names);
 	void followFaderChange(const QStringList &before, const QStringList &after);
+	void forgetMovesOnto(const QString &fader); // Undo history: drop moves putting something on it
 	QStringList faderNames() const;
 	Chip *chipFor(const Source &s);
 

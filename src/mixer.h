@@ -20,6 +20,7 @@
 // and a push of every stem to the uplink.
 #pragma once
 #include <obs.h>
+#include <stdio.h>
 #include <util/dstr.h>
 #include "uplink.h"
 #include "splitmix.h"
@@ -33,6 +34,17 @@ typedef struct fdr_mixer fdr_mixer_t;
 // Private setting (int): when it was last placed, on the plugin's placement clock (placement.h:
 // the last action wins between a source's own placement and a track's box). Absent = 0.
 #define FDR_PLACED_AT_SETTING "faders_placed_at"
+// Private settings (int) "faders_ticked_at_1".."_6": when it was last ticked for each track in OBS
+// (placement.h: one ticked for a track later joins its box). Absent = 0.
+#define FDR_TICKED_AT_PREFIX "faders_ticked_at_"
+static inline void fdr_read_ticked_at(obs_data_t *priv, long long out[6])
+{
+	for (int t = 0; t < 6; t++) {
+		char key[32];
+		snprintf(key, sizeof(key), FDR_TICKED_AT_PREFIX "%d", t + 1);
+		out[t] = obs_data_get_int(priv, key);
+	}
+}
 // Test hook (private setting, bool): include the source even if the gate says no. Used to
 // inject a mismatch and watch the oracle drop it.
 #define FDR_FORCE_SETTING "faders_test_force"

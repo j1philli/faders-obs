@@ -31,6 +31,7 @@ struct FakeSource {
 	int tracks = 1; // the OBS tracks it's ticked for (bit 0 = Track 1)
 	bool monitorOnly = false; // Audio Monitoring: Monitor Only (not in the stream)
 	long long at = 0;         // when it was last placed (placement.h's clock; 0 = never)
+	long long tickedAt[6] = {}; // when it was last ticked for each track (placement.h)
 };
 
 class FakeBackend : public Backend {

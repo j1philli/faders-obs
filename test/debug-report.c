@@ -118,6 +118,13 @@ static obs_source_t *make(const char *kind, const char *name)
 	return s;
 }
 
+// OBS runs UI tasks on its UI thread; here there's one thread: run them at once.
+static void run_ui_task(obs_task_t task, void *param, bool wait)
+{
+	UNUSED_PARAMETER(wait);
+	task(param);
+}
+
 int main(void)
 {
 	char config_dir[512];
@@ -137,6 +144,7 @@ int main(void)
 	for (size_t i = 0; i < sizeof(kinds) / sizeof(*kinds); i++)
 		obs_register_source(&kinds[i]);
 	obs_module_t *mod = NULL;
+	obs_set_ui_task_handler(run_ui_task);
 	if (obs_open_module(&mod, FADERS_PLUGIN_BIN, FADERS_PLUGIN_DATA) != MODULE_SUCCESS || !obs_init_module(mod))
 		return 1;
 	calldata_t cd = {0};

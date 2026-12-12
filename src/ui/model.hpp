@@ -50,6 +50,7 @@ struct Source {
 	QStringList scenes;
 	int tracks = 0;   // the OBS tracks it's ticked for (bit 0 = Track 1)
 	int viaTrack = 0; // in this track's box on a fader (0 = no): see placement.h
+	bool placed = false; // the streamer put it somewhere (Everything else too); false = never placed
 	bool monitorOnly = false; // Audio Monitoring is Monitor Only: not in the stream
 };
 
@@ -108,7 +109,7 @@ struct Snapshot {
 	// plugin would refuse the move.
 	struct Taken {
 		const Source *source;
-		QString from; // "on Game", "in Track 2's box on Game"
+		QString from; // "on Game", "in Track 2's box on Game", "in Everything else"
 	};
 	QVector<Taken> tracksWouldTake(const QVector<int> &tracks, int lane) const;
 	// One of the split fader's own two sources (split.h's fdr_split_held): no box takes it.

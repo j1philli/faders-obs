@@ -87,6 +87,7 @@ Snapshot Snapshot::fromJson(const QByteArray &json)
 		src.lane = x.value(QLatin1String("lane")).toInt(-1);
 		src.tracks = x.value(QLatin1String("tracks")).toInt();
 		src.viaTrack = x.value(QLatin1String("via_track")).toInt();
+		src.placed = x.value(QLatin1String("placed")).toBool();
 		src.monitorOnly = x.value(QLatin1String("monitor_only")).toBool();
 		// obs_data arrays hold objects: [{"value": "Gameplay"}, …]
 		for (const auto &sc : x.value(QLatin1String("scenes")).toArray())
@@ -153,8 +154,12 @@ QVector<Snapshot::Taken> Snapshot::tracksWouldTake(const QVector<int> &tracks, i
 	for (const auto &s : sources) {
 		if (s.uuid.startsWith(QLatin1String("track:")) || splitHeld(s) || !(uint32_t(s.tracks) & going))
 			continue;
-		if (s.lane < 0 || s.lane == lane)
-			continue; // from Everything else, or there already: nothing to ask
+		if (s.lane == lane || (s.lane < 0 && !s.placed))
+			continue; // there already, or never placed: nothing to ask
+		if (s.lane < 0) {
+			out.push_back({&s, QStringLiteral("in Everything else")}); // put there
+			continue;
+		}
 		const QString on = faders.value(s.lane).name;
 		out.push_back({&s, s.viaTrack > 0 ? QStringLiteral("in Track %1's box on %2").arg(s.viaTrack).arg(on) : QStringLiteral("on %1").arg(on)});
 	}

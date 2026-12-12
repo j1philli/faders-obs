@@ -74,14 +74,19 @@ int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_ma
 	if (!tracks || !s || s->split_held)
 		return 0;
 	int best = 0;
+	long long best_when = 0;
 	for (int t = 0; t < FDR_TRACKS; t++) {
 		const char *f = tracks->fader[t];
-		if (!(s->mixers & (1u << t)) || !f || !*f || tracks->at[t] < s->at)
+		// The box's last action for this source: the track put on, or the source ticked for it.
+		const long long when = tracks->at[t] > s->ticked_at[t] ? tracks->at[t] : s->ticked_at[t];
+		if (!(s->mixers & (1u << t)) || !f || !*f || when < s->at)
 			continue; // not ticked, on no fader, or the source was placed since
 		if (l && fdr_place_find(l, f) < 0)
 			continue; // its fader is gone: it takes nothing
-		if (!best || tracks->at[t] > tracks->at[best - 1])
-			best = t + 1; // the one put on last (equal: the lower-numbered)
+		if (!best || when > best_when) {
+			best = t + 1; // the latest (equal: the lower-numbered)
+			best_when = when;
+		}
 	}
 	return best;
 }
@@ -122,7 +127,7 @@ bool fdr_place_leaves_box(const struct fdr_track_map *tracks, int via, enum fdr_
 
 int fdr_place_effective(const struct fdr_fader_list *l, enum fdr_saved saved, const char *name, bool dropped, enum fdr_state *state)
 {
-	const struct fdr_place_source s = {saved, name, 0, 0, false};
+	const struct fdr_place_source s = {saved, name, 0, 0, false, {0}};
 	return fdr_place_resolve(l, NULL, &s, dropped, state, NULL);
 }
 

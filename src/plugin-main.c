@@ -141,22 +141,32 @@ struct track_set {
 	char fader[FDR_TRACKS][FDR_STEM_NAME_MAX];
 	long long at[FDR_TRACKS];
 };
-static void track_faders(obs_data_t *s, struct track_set *out)
+// As saved (track_faders_saved: what a change writes back, so a track hidden by the split fader
+// isn't lost), or as it counts (track_faders).
+static void track_faders_saved(obs_data_t *s, struct track_set *out)
 {
 	memset(out, 0, sizeof(*out));
-	const char *split = obs_data_get_string(s, FDR_SPLIT_FADER_KEY);
 	obs_data_array_t *arr = obs_data_get_array(s, S_TRACK_FADERS);
 	for (size_t i = 0; arr && i < obs_data_array_count(arr); i++) {
 		obs_data_t *x = obs_data_array_item(arr, i);
 		const long long t = obs_data_get_int(x, "track");
-		const char *fader = obs_data_get_string(x, "fader");
-		if (t >= 1 && t <= FDR_TRACKS && !(*split && !astrcmpi(split, fader))) {
-			snprintf(out->fader[t - 1], FDR_STEM_NAME_MAX, "%s", fader);
+		if (t >= 1 && t <= FDR_TRACKS) {
+			snprintf(out->fader[t - 1], FDR_STEM_NAME_MAX, "%s", obs_data_get_string(x, "fader"));
 			out->at[t - 1] = obs_data_get_int(x, "at");
 		}
 		obs_data_release(x);
 	}
 	obs_data_array_release(arr);
+}
+static void track_faders(obs_data_t *s, struct track_set *out)
+{
+	track_faders_saved(s, out);
+	const char *split = obs_data_get_string(s, FDR_SPLIT_FADER_KEY);
+	for (int t = 0; t < FDR_TRACKS; t++)
+		if (*split && !astrcmpi(split, out->fader[t])) {
+			out->fader[t][0] = 0;
+			out->at[t] = 0;
+		}
 }
 static obs_data_array_t *track_faders_array(const struct track_set *tracks)
 {
@@ -172,18 +182,6 @@ static obs_data_array_t *track_faders_array(const struct track_set *tracks)
 		obs_data_release(x);
 	}
 	return arr;
-}
-
-// The placement clock (placement.h: the last action wins between a source's own placement and a
-// track's box). One stamp per move, later = higher. Milliseconds since 1970 or one past the last
-// stamp, whichever is more: it needs no saving and keeps counting up across restarts (stamps live
-// on the sources, in the scene collection). Main/UI thread.
-static long long placement_clock;
-static long long next_at(void)
-{
-	const long long now = (long long)time(NULL) * 1000;
-	placement_clock = now > placement_clock ? now : placement_clock + 1;
-	return placement_clock;
 }
 
 // Every audio input, each with a reference: read and changed after OBS's source list is unlocked
@@ -220,6 +218,40 @@ static void inputs_free(struct inputs *in)
 		obs_source_release(in->s[i]);
 	bfree(in->s);
 	memset(in, 0, sizeof(*in));
+}
+
+// The placement clock (placement.h: the last action wins between a source's own placement and a
+// track's box). One stamp per action, later = higher: milliseconds since 1970, or one past the
+// highest stamp saved anywhere (sources, tracks) if that's more, so it never goes back, whatever
+// the system clock or the scene collection does. UI thread.
+static long long placement_clock;
+static long long next_at(void)
+{
+	long long high = placement_clock;
+	struct inputs in;
+	inputs_get(&in);
+	for (size_t i = 0; i < in.n; i++) {
+		obs_data_t *priv = obs_source_get_private_settings(in.s[i]);
+		long long ticked[FDR_TRACKS];
+		fdr_read_ticked_at(priv, ticked);
+		const long long placed = obs_data_get_int(priv, FDR_PLACED_AT_SETTING);
+		high = placed > high ? placed : high;
+		for (int t = 0; t < FDR_TRACKS; t++)
+			high = ticked[t] > high ? ticked[t] : high;
+		obs_data_release(priv);
+	}
+	inputs_free(&in);
+	if (settings_source) {
+		obs_data_t *settings = obs_source_get_settings(settings_source);
+		struct track_set tf;
+		track_faders_saved(settings, &tf);
+		for (int t = 0; t < FDR_TRACKS; t++)
+			high = tf.at[t] > high ? tf.at[t] : high;
+		obs_data_release(settings);
+	}
+	const long long now = (long long)time(NULL) * 1000;
+	placement_clock = now > high ? now : high + 1;
+	return placement_clock;
 }
 
 // The fader list as of the last update (main thread), to tell a rename from other edits.
@@ -742,13 +774,51 @@ static void on_source_signal(void *unused, calldata_t *cd)
 // lists which sources each track has (Show → Tracks), so it reads the model again; and a track on
 // a fader takes the sources ticked for it, so the mixer re-reads them (watch_status).
 static volatile bool tracks_ticked;
+// Ticking a track for a source is an action on the placement clock (placement.h): one ticked for a
+// track on a fader joins its box, even if it was placed since the track went on. The stamp is
+// written on the UI thread, where the clock is.
+struct ticked {
+	obs_weak_source_t *source;
+	uint32_t tracks; // the ones just ticked
+};
+static void mixer_reread(void);
+static void stamp_ticks(void *param)
+{
+	struct ticked *k = param;
+	obs_source_t *s = obs_weak_source_get_source(k->source);
+	if (s && !obs_source_removed(s)) {
+		const long long at = next_at();
+		obs_data_t *priv = obs_source_get_private_settings(s);
+		for (int t = 0; t < FDR_TRACKS; t++)
+			if (k->tracks & (1u << t)) {
+				char key[32];
+				snprintf(key, sizeof(key), FDR_TICKED_AT_PREFIX "%d", t + 1);
+				obs_data_set_int(priv, key, at);
+			}
+		obs_data_release(priv);
+		mixer_reread();
+	}
+	obs_source_release(s);
+	obs_weak_source_release(k->source);
+	bfree(k);
+}
 static void on_track_tick(void *unused, calldata_t *cd)
 {
 	UNUSED_PARAMETER(unused);
-	if (is_audio_input(calldata_ptr(cd, "source"))) {
-		os_atomic_set_bool(&sources_changed, true);
-		os_atomic_set_bool(&tracks_ticked, true);
-	}
+	obs_source_t *s = calldata_ptr(cd, "source");
+	if (!is_audio_input(s))
+		return;
+	os_atomic_set_bool(&sources_changed, true);
+	os_atomic_set_bool(&tracks_ticked, true);
+	// libobs signals before it stores the new ticks: the old ones are still the source's. Loading a
+	// scene collection sets them from OBS's default (all), which ticks nothing new.
+	const uint32_t now = (uint32_t)calldata_int(cd, "mixers"), ticked = now & ~obs_source_get_audio_mixers(s) & 0x3f;
+	if (!ticked)
+		return;
+	struct ticked *k = bzalloc(sizeof(*k));
+	k->source = obs_source_get_weak_source(s);
+	k->tracks = ticked;
+	obs_queue_task(OBS_TASK_UI, stamp_ticks, k, false);
 }
 // Audio Monitoring (Advanced Audio Properties) is a source's own signal too: Monitor Only takes it
 // out of the stream, which an open window says. The mixer checks it every tick by itself.
@@ -949,7 +1019,9 @@ static void current_faders(obs_data_t *settings, struct fader_set *f)
 		f->tracks.fader[t] = f->track_set.fader[t];
 		f->tracks.at[t] = f->track_set.at[t];
 	}
-	snprintf(f->split, sizeof(f->split), "%s", obs_data_get_string(settings, FDR_SPLIT_FADER_KEY));
+	// A split fader that's been removed holds nothing (its sources play where they're listed).
+	const int split = fdr_place_find(&f->list, obs_data_get_string(settings, FDR_SPLIT_FADER_KEY));
+	snprintf(f->split, sizeof(f->split), "%s", split >= 0 ? f->names[split] : "");
 }
 // A struct fader_set copied by value points into the original: point it at its own copy.
 static void faders_own(struct fader_set *f)
@@ -977,7 +1049,8 @@ static void place_source_of(const struct fader_set *f, obs_source_t *s, char nam
 	obs_data_t *priv = obs_source_get_private_settings(s);
 	snprintf(name, FDR_STEM_NAME_MAX, "%s", obs_data_get_string(priv, FDR_FADER_SETTING));
 	*out = (struct fdr_place_source){*name ? FDR_SAVED_FADER : FDR_SAVED_REST, name, obs_data_get_int(priv, FDR_PLACED_AT_SETTING),
-					 obs_source_get_audio_mixers(s), fdr_split_held(f->split, name, obs_data_get_string(priv, FDR_PLATFORM_SETTING))};
+					 obs_source_get_audio_mixers(s), fdr_split_held(f->split, name, obs_data_get_string(priv, FDR_PLATFORM_SETTING)), {0}};
+	fdr_read_ticked_at(priv, out->ticked_at);
 	obs_data_release(priv);
 }
 
@@ -1334,7 +1407,7 @@ static void write_tracks(obs_data_t *settings, const struct track_set *tracks)
 static void store_track_fader(struct journal *j, obs_data_t *settings, int t, const char *fader, long long at)
 {
 	struct track_set tf;
-	track_faders(settings, &tf);
+	track_faders_saved(settings, &tf);
 	journal_track(j, &tf, t);
 	snprintf(tf.fader[t - 1], sizeof(tf.fader[t - 1]), "%s", fader);
 	tf.at[t - 1] = *fader ? at : 0;
@@ -1580,7 +1653,7 @@ static void follow_renames(obs_data_t *settings, const char names[][FDR_STEM_NAM
 			if (!astrcmpi(obs_data_get_string(settings, FDR_SPLIT_FADER_KEY), r.from))
 				obs_data_set_string(settings, FDR_SPLIT_FADER_KEY, r.to); // still the split fader
 			struct track_set tf;
-			track_faders(settings, &tf);
+			track_faders_saved(settings, &tf);
 			bool moved = false;
 			for (int t = 0; t < FDR_TRACKS; t++)
 				if (tf.fader[t][0] && !astrcmpi(tf.fader[t], r.from)) {
@@ -1706,6 +1779,11 @@ static void panel_add_source(struct panel_build *b, obs_source_t *s)
 	obs_data_set_string(ps->data, "platform", fdr_platform_name(platform_of(s)));
 	obs_data_set_int(ps->data, "tracks", obs_source_get_audio_mixers(s) & 0x3f); // OBS's Track 1–6 ticks
 	obs_data_set_int(ps->data, "via_track", via);                                // plays through a track on a fader
+	{
+		obs_data_t *priv = obs_source_get_private_settings(s);
+		obs_data_set_bool(ps->data, "placed", obs_data_has_user_value(priv, FDR_FADER_SETTING)); // put somewhere, Everything else too
+		obs_data_release(priv);
+	}
 	// Monitor Only keeps it out of the stream (the mixer leaves it out too): the window says so.
 	obs_data_set_bool(ps->data, "monitor_only", obs_source_get_monitoring_type(s) == OBS_MONITORING_TYPE_MONITOR_ONLY);
 }
@@ -2038,8 +2116,9 @@ bool fdr_panel_restore(const char *json, char *error, size_t error_size)
 	}
 	obs_data_t *settings = obs_source_get_settings(settings_source);
 	struct track_set tf;
-	track_faders(settings, &tf);
+	track_faders_saved(settings, &tf);
 	bool tracks = false;
+	int gone = 0;
 	for (size_t i = 0; i < obs_data_array_count(arr); i++) {
 		obs_data_t *x = obs_data_array_item(arr, i);
 		const long long t = obs_data_get_int(x, "track");
@@ -2050,6 +2129,8 @@ bool fdr_panel_restore(const char *json, char *error, size_t error_size)
 			if (s && is_audio_input(s) && !obs_source_removed(s))
 				write_placement(NULL, s, obs_data_get_bool(x, "had") ? obs_data_get_string(x, "fader") : NULL,
 						fdr_platform_parse(obs_data_get_string(x, "platform")), obs_data_get_int(x, "at"));
+			else
+				gone++; // removed from OBS since (or another scene collection)
 			obs_source_release(s);
 		} else if (t >= 1 && t <= FDR_TRACKS) {
 			snprintf(tf.fader[t - 1], sizeof(tf.fader[t - 1]), "%s", obs_data_get_string(x, "fader"));
@@ -2062,14 +2143,14 @@ bool fdr_panel_restore(const char *json, char *error, size_t error_size)
 		write_tracks(settings, &tf); // rebuilds the mixer
 	else
 		mixer_reread();
-	fdr_log(LOG_INFO, "a move undone");
+	fdr_log(LOG_INFO, gone ? "a move undone, but for %d source(s) removed since" : "a move undone", gone);
 	obs_data_array_release(arr);
 	obs_data_release(root);
 	obs_data_release(settings);
 	if (error && error_size)
-		error[0] = 0;
+		snprintf(error, error_size, "%s", gone ? "Some of that couldn't be put back: a source it moved isn't in OBS any more." : "");
 	notify_window();
-	return true;
+	return !gone;
 }
 
 // The lane meters: each fader's level since the last read, then Everything else's. Faders past

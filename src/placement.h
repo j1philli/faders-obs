@@ -63,11 +63,12 @@ bool fdr_place_same_name(const char *a, const char *b);
 // joins.
 //
 // The last action wins (Dec 11, after Fable's and Astra's reviews: OBS ticks every track for a new
-// source, so boxes overlap). Every placement and every track put on a fader is stamped with the
-// plugin's placement clock (`at`, later = higher). A box takes a source only if its track went on
-// at or after the source was last placed; of several that do, the one put on last. So a source
-// moved anywhere stays where it was sent, and a box's leftovers placed on its fader when it breaks
-// aren't taken by an older box. A track whose fader is gone takes nothing.
+// source, so boxes overlap). Every placement, every track put on a fader and every tick of a track
+// for a source in OBS is stamped with the plugin's placement clock (`at`, later = higher). A box
+// takes a source only if its track went on, or the source was ticked for it, at or after the source
+// was last placed; of several that do, the latest. So a source moved anywhere stays where it was
+// sent until it's ticked for a track on a fader again, and a box's leftovers placed on its fader
+// when it breaks aren't taken by an older box. A track whose fader is gone takes nothing.
 //
 // A split fader's two sources are never in a box (fdr_split_held, split.h), and a track one of
 // them is ticked for can't go on a fader (plugin-main.c's place_track). Taking a source out of its
@@ -85,6 +86,7 @@ struct fdr_place_source {
 	long long at;       // when it was last placed (the placement clock; 0 = never)
 	uint32_t mixers;    // the OBS tracks it's ticked for (bit 0 = Track 1)
 	bool split_held;    // the split fader's own source (split.h's fdr_split_held): in no box
+	long long ticked_at[FDR_TRACKS]; // when it was last ticked for each track in OBS (0 = not since loaded)
 };
 // The track (1–6) whose box takes it, or 0. l may be NULL (then a gone fader isn't noticed).
 int fdr_place_track_of(const struct fdr_fader_list *l, const struct fdr_track_map *tracks, const struct fdr_place_source *s);

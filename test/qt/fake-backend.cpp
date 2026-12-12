@@ -57,9 +57,12 @@ struct List {
 void FakeBackend::placed(const FakeSource &s, Placed *out) const
 {
 	out->name = s.fader.toUtf8();
-	const QByteArray split = splitFader.toUtf8(), plat = s.platform.toUtf8();
+	// A split fader that's been removed holds nothing.
+	const QByteArray split = asciiContains(faders, splitFader) ? splitFader.toUtf8() : QByteArray(), plat = s.platform.toUtf8();
 	out->src = {s.fader.isEmpty() ? FDR_SAVED_REST : FDR_SAVED_FADER, out->name.constData(), s.at, uint32_t(s.tracks),
-		    fdr_split_held(split.constData(), out->name.constData(), plat.constData())};
+		    fdr_split_held(split.constData(), out->name.constData(), plat.constData()), {0}};
+	for (int t = 0; t < 6; t++)
+		out->src.ticked_at[t] = s.tickedAt[t];
 }
 
 // The map placement.c resolves with: the plugin's track_faders (the split fader carries none).
@@ -213,6 +216,7 @@ Snapshot FakeBackend::snapshot()
 		int via = 0;
 		int lane = fdr_place_resolve(&l.list, &tmap, &p.src, false, &state, &via);
 		o.viaTrack = via;
+		o.placed = src.at > 0 || !src.fader.isEmpty();
 		lane = fdr_place_listed(&l.list, &tmap, lane, state, fname.constData(), via); // the plugin's own rule
 		o.state = QString::fromUtf8(fdr_state_name(state));
 		if (state == FDR_STATE_ON_FADER && !splitFader.isEmpty()) {
@@ -425,15 +429,26 @@ bool FakeBackend::setSplit(const QString &fader, bool on, QString *error)
 {
 	if (!on) {
 		if (asciiSame(splitFader, fader)) {
+			// As toggle_split: the chosen Twitch source stays on it, the chosen YouTube source
+			// goes to Everything else, both untagged; anything else keeps its place and tag.
 			const long long at = ++clock;
+			FakeSource *tw = nullptr, *yt = nullptr;
 			for (auto &s : sources)
-				if (asciiSame(s.fader, fader) && !s.platform.isEmpty()) {
-					if (s.platform == QLatin1String("youtube"))
-						s.fader.clear();
-					s.at = at;
+				if (asciiSame(s.fader, fader)) {
+					if (s.platform == QLatin1String("twitch") && !tw)
+						tw = &s;
+					if (s.platform == QLatin1String("youtube") && !yt)
+						yt = &s;
 				}
-			for (auto &s : sources)
-				s.platform.clear();
+			if (tw) {
+				tw->platform.clear();
+				tw->at = at;
+			}
+			if (yt) {
+				yt->fader.clear();
+				yt->platform.clear();
+				yt->at = at;
+			}
 			splitFader.clear();
 		}
 		emit changed();
