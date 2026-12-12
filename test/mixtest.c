@@ -43,7 +43,7 @@
 struct tone {
 	obs_source_t *source;
 	double freq, amp, phase;
-	bool clock; // phase taken from the clock: two such tones of one frequency are the same audio
+	uint64_t start_ns; // shared first sample timestamp for duplicate captures
 	pthread_t thread;
 	volatile bool stop;
 };
@@ -57,9 +57,8 @@ static void *tone_thread(void *param)
 	struct tone *t = param;
 	const size_t block = RATE / 100;
 	float l[RATE / 100], r[RATE / 100];
-	uint64_t t0 = os_gettime_ns();
-	if (t->clock)
-		t->phase = fmod(2.0 * M_PI * t->freq * (double)(t0 % 1000000000ULL) / 1e9, 2.0 * M_PI);
+	uint64_t t0 = t->start_ns ? t->start_ns : os_gettime_ns();
+	const uint64_t lead = t->start_ns ? 5 : (uint64_t)tone_lead_blocks;
 	for (uint64_t n = 0; !t->stop; n++) {
 		for (size_t i = 0; i < block; i++) {
 			float v = (float)(t->amp * sin(t->phase));
@@ -78,8 +77,8 @@ static void *tone_thread(void *param)
 			.timestamp = t0 + n * 10000000ULL,
 		};
 		obs_source_output_audio(t->source, &a);
-		if (n + 1 >= (uint64_t)tone_lead_blocks)
-			os_sleepto_ns(t0 + (n + 1 - (uint64_t)tone_lead_blocks) * 10000000ULL);
+		if (n + 1 >= lead)
+			os_sleepto_ns(t0 + (n + 1 - lead) * 10000000ULL);
 	}
 	return NULL;
 }
@@ -90,7 +89,7 @@ static void *tone_create(obs_data_t *settings, obs_source_t *source)
 	t->source = source;
 	t->freq = obs_data_get_double(settings, "freq");
 	t->amp = obs_data_get_double(settings, "amp");
-	t->clock = obs_data_get_bool(settings, "clock");
+	t->start_ns = (uint64_t)obs_data_get_int(settings, "start_ns");
 	pthread_create(&t->thread, NULL, tone_thread, t);
 	return t;
 }
@@ -979,12 +978,11 @@ int main(int argc, char **argv)
 	obs_source_t *twin_a = NULL, *twin_b = NULL;
 	{
 		obs_data_t *ts = obs_data_create();
-		// Whole cycles per second, so the clock's second boundary doesn't matter. A low tone: the
-		// two copies can reach the mix a few samples apart, which at 1 kHz is enough phase to
-		// take the correlation under the threshold now and then; at 100 Hz it is a degree or two.
+		// Both captures start on the same sample and queue five blocks ahead. Independent
+		// thread wake-ups must not introduce a phase difference in the duplicate signal.
 		obs_data_set_double(ts, "freq", 100);
 		obs_data_set_double(ts, "amp", 0.2);
-		obs_data_set_bool(ts, "clock", true);
+		obs_data_set_int(ts, "start_ns", (int64_t)os_gettime_ns());
 		twin_a = obs_source_create("faders_test_tone", "twin-a", ts, NULL);
 		twin_b = obs_source_create("faders_test_tone", "twin-b", ts, NULL);
 		obs_data_release(ts);
